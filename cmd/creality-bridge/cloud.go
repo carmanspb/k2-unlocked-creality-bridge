@@ -135,8 +135,14 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	// Keep Moonraker work and QoS acknowledgments out of Paho's message callback.
 	incoming := make(chan mqtt.Message, 32)
 	rpcDone := make(chan struct{})
+	subscriptionsReady := make(chan struct{})
 	go func() {
 		defer close(rpcDone)
+		select {
+		case <-ctx.Done():
+			return
+		case <-subscriptionsReady:
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -187,10 +193,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			dispatcher.transfers.resetSession()
 		}
 	}()
-	subscription := client.SubscribeMultiple(map[string]byte{
-		attributesTopic: 1, attributesTopic + "/response/+": 1,
-		requestPrefix + "+": 1, responsePrefix + "+": 1,
-	}, func(_ mqtt.Client, message mqtt.Message) {
+	handleMessage := func(_ mqtt.Client, message mqtt.Message) {
 		if len(message.Payload()) > maxRPCBody || message.Retained() || (!strings.HasPrefix(message.Topic(), requestPrefix) && (dispatcher.video == nil || message.Topic() != attributesTopic)) {
 			return
 		}
@@ -199,21 +202,23 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		default:
 			cancel()
 		}
-	})
-	if err := waitMQTT(ctx, subscription); err != nil {
-		return err
 	}
-	accepted := subscription.(*mqtt.SubscribeToken).Result()
-	required := []string{requestPrefix + "+"}
-	if dispatcher.video != nil {
-		required = append(required, attributesTopic)
+	topics := []string{attributesTopic, attributesTopic + "/response/+", requestPrefix + "+", responsePrefix + "+"}
+	subscriptions := make([]mqtt.Token, len(topics))
+	for i, topic := range topics {
+		subscriptions[i] = client.Subscribe(topic, 1, handleMessage)
 	}
-	for _, topic := range required {
-		if qos, exists := accepted[topic]; !exists || qos > 1 {
+	for i, subscription := range subscriptions {
+		if err := waitMQTT(ctx, subscription); err != nil {
+			return err
+		}
+		qos, exists := subscription.(*mqtt.SubscribeToken).Result()[topics[i]]
+		if !exists || qos > 1 {
 			return errors.New("Creality Cloud rejected a required MQTT subscription")
 		}
 	}
 	*readyAt = time.Now()
+	close(subscriptionsReady)
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
 
 	device := declaration(cfg)

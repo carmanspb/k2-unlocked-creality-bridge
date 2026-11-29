@@ -19,14 +19,18 @@ import (
 )
 
 func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
-	testCloudSession(t, false)
+	testCloudSession(t, "")
 }
 
-func TestCloudSessionRejectsMissingRPCSubscription(t *testing.T) {
-	testCloudSession(t, true)
+func TestCloudSessionRejectsMissingSubscription(t *testing.T) {
+	for _, topic := range []string{attributesTopic, attributesTopic + "/response/+", requestPrefix + "+", responsePrefix + "+"} {
+		t.Run(topic, func(t *testing.T) {
+			testCloudSession(t, topic)
+		})
+	}
 }
 
-func testCloudSession(t *testing.T, rejectRPC bool) {
+func testCloudSession(t *testing.T, rejectedTopic string) {
 	t.Helper()
 	var pauses atomic.Int32
 	var ready, invalidateNextSnapshot atomic.Bool
@@ -118,28 +122,34 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 		t.Fatal("unexpected MQTT session setup")
 	}
 	send(packets.NewControlPacket(packets.Connack))
-	subscribe, ok := read().(*packets.SubscribePacket)
-	if !ok {
-		t.Fatal("expected MQTT subscription")
-	}
-	suback := packets.NewControlPacket(packets.Suback).(*packets.SubackPacket)
-	suback.MessageID = subscribe.MessageID
-	suback.ReturnCodes = make([]byte, len(subscribe.Topics))
-	for i, topic := range subscribe.Topics {
-		suback.ReturnCodes[i] = 1
-		if rejectRPC && topic == requestPrefix+"+" {
-			suback.ReturnCodes[i] = 0x80
+
+	topics := []string{attributesTopic, attributesTopic + "/response/+", requestPrefix + "+", responsePrefix + "+"}
+	acks := make([]*packets.SubackPacket, 0, len(topics))
+	for i, topic := range topics {
+		subscribe, ok := read().(*packets.SubscribePacket)
+		if !ok || len(subscribe.Topics) != 1 || subscribe.Topics[0] != topic ||
+			len(subscribe.Qoss) != 1 || subscribe.Qoss[0] != 1 {
+			t.Fatalf("expected individual QoS 1 subscription to %s", topic)
 		}
+		ack := packets.NewControlPacket(packets.Suback).(*packets.SubackPacket)
+		ack.MessageID = subscribe.MessageID
+		ack.ReturnCodes = []byte{byte(i % 2)}
+		if topic == rejectedTopic {
+			ack.ReturnCodes[0] = 0x80
+		}
+		acks = append(acks, ack)
 	}
-	send(suback)
-	if rejectRPC {
+	for _, ack := range acks {
+		send(ack)
+	}
+	if rejectedTopic != "" {
 		select {
 		case err := <-done:
 			if err == nil || err.Error() != "Creality Cloud rejected a required MQTT subscription" {
 				t.Fatalf("unexpected rejected subscription result: %v", err)
 			}
 		case <-ctx.Done():
-			t.Fatal("session stayed connected without its RPC subscription")
+			t.Fatal("session stayed connected after a subscription was rejected")
 		}
 		return
 	}
