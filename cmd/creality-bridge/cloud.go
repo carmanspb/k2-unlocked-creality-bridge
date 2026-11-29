@@ -120,12 +120,17 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 	// Keep Moonraker work and QoS acknowledgments out of Paho's message callback.
 	incoming := make(chan mqtt.Message, 32)
+	rpcDone := make(chan struct{})
 	go func() {
+		defer close(rpcDone)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case message := <-incoming:
+				if ctx.Err() != nil {
+					return
+				}
 				if message.Topic() == attributesTopic {
 					if dispatcher.video != nil {
 						dispatcher.video.sharedToken(message.Payload())
@@ -148,6 +153,10 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		}
+	}()
+	defer func() {
+		cancel()
+		<-rpcDone
 	}()
 	if err := waitMQTT(ctx, client.SubscribeMultiple(map[string]byte{
 		attributesTopic: 1, attributesTopic + "/response/+": 1,
