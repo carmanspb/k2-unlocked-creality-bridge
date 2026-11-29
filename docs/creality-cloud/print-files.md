@@ -118,3 +118,5 @@ Set `cloud.file_rename` to `true` to accept the TK request `opGcodeFile: "rename
 The bridge accepts the stock `get pFileList` request with a positive, one-based page number. This form returns up to ten entries and publishes the catalog attributes before the RPC acknowledgment. It uses the same Moonraker catalog as the other file-list formats.
 
 In app listings, names with a colon or semicolon appear in the structured file arrays. The bridge omits those entries from the delimited text fields, which have no escaping. The legacy-only TK listing rejects a refresh containing an ambiguous filename.
+
+The bridge includes `filamentColorUsedList` when the backend supplies a valid `used_mm` value for every tool in `print_info.tools`. Entries follow the same order as `filamentsList`. The PC emulator supplies these values, including the reference fixture's 1200 value. The current native Klipper mapping reports tool identity without usage length. The emulator verifies the reply shape, and client verification is still needed for the displayed units.

@@ -48,6 +48,7 @@ func decodePrintAssignments(raw json.RawMessage) ([]printAssignment, bool) {
 type nativePrintTool struct {
 	Tool            *int
 	Color, Material string
+	UsedMM          *float64 `json:"used_mm"`
 }
 
 type nativePrintStatus struct {

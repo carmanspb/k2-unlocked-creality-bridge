@@ -286,6 +286,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if d.cfg.Printer.Controls.NativeCFS {
 			if box, err := d.backend.inspectPrint(ctx, name); err == nil && len(box.Info.Tools) > 0 {
 				tools := make([]map[string]string, 0, len(box.Info.Tools))
+				usage := make([]float64, 0, len(box.Info.Tools))
 				for _, tool := range box.Info.Tools {
 					entry := map[string]string{"filamentId": printSourceID(*tool.Tool)}
 					if printColor.MatchString(tool.Color) {
@@ -295,8 +296,14 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 						entry["filamentType"] = tool.Material
 					}
 					tools = append(tools, entry)
+					if tool.UsedMM != nil && *tool.UsedMM > 0 && *tool.UsedMM <= 1e9 {
+						usage = append(usage, *tool.UsedMM)
+					}
 				}
 				details["filamentsList"] = tools
+				if len(usage) == len(tools) {
+					details["filamentColorUsedList"] = usage
+				}
 			}
 		}
 		return rpcDataReply(details), nil, true

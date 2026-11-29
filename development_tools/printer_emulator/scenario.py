@@ -45,7 +45,7 @@ class PrinterScenario(PCSimulatorTransport):
                         ('fixture_multicolor.gcode',24000),('fixture_benchy.gcode',36000)))}
         self.file_tools = {
             name: [
-                {'tool': tool, 'color': '#' + MATERIALS[tool][1], 'material': MATERIALS[tool][0]}
+                {'tool': tool, 'color': '#' + MATERIALS[tool][1], 'material': MATERIALS[tool][0], 'used_mm': 1200.0 if tool == 0 else 600.0}
                 for tool in range(2 if name == 'fixture_multicolor.gcode' else 1)
             ] for name in self.files
         }

@@ -33,7 +33,7 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 				"boxes":[{"address":1,"online":true,"slots":[0,1,2,3]}],
 				"slots":[{"index":0},{"index":1},{"index":2},{"index":3},{"index":16,"external":true}],
 				"print_mapping_version":1,"print_info":{"filename":"part.gcode","tools":[
-				  {"tool":0,"color":"#123456","material":"PLA"},{"tool":1,"color":"#FFFFFF","material":"PETG"}
+				  {"tool":0,"color":"#123456","material":"PLA","used_mm":1200},{"tool":1,"color":"#FFFFFF","material":"PETG","used_mm":600}
 				]}
 			}}}}`)
 		default:
@@ -54,7 +54,7 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 		Code   *int
 		Result json.RawMessage
 	}
-	const expected = `{"filamentsList":[{"filamentId":"T1A","filamentType":"PLA","filamentsColor":"#FF123456"},{"filamentId":"T1B","filamentType":"PETG","filamentsColor":"#FFFFFFFF"}],"progress":100,"state":2,"url":"/local/part.gcode"}`
+	const expected = `{"filamentColorUsedList":[1200,600],"filamentsList":[{"filamentId":"T1A","filamentType":"PLA","filamentsColor":"#FF123456"},{"filamentId":"T1B","filamentType":"PETG","filamentsColor":"#FFFFFFFF"}],"progress":100,"state":2,"url":"/local/part.gcode"}`
 	if json.Unmarshal(detail, &details) != nil || details.Code == nil || *details.Code != 0 || string(details.Result) != expected {
 		t.Fatalf("unexpected file detail: %s", detail)
 	}
