@@ -311,6 +311,12 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app bool) ([]byt
 				if !strings.ContainsAny(reference, ":;") {
 					fmt.Fprintf(&appRecords, "/local:%s:%d::%d::%s;", file.Path, file.Size, timestamp, reference)
 				}
+				if d.cfg.Cloud.FilePreviews && d.uploader != nil && d.video != nil {
+					id := mediaRecordID("gcodes", file)
+					if preview := d.uploader.preview(ctx, id, image, file.Path, d.video.currentToken()); preview.URL != "" {
+						image = preview.URL
+					}
+				}
 				row["cxy_thumbnail"] = image
 				row["thumbnail"] = "/mnt/UDISK/creality/local_gcode/original/" + strings.TrimSuffix(file.Path, path.Ext(file.Path)) + ".png"
 				native = append(native, map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,

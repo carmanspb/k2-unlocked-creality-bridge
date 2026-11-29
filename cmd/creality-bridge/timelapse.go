@@ -76,7 +76,7 @@ func (d *rpcDispatcher) timelapseFiles(ctx context.Context) ([]timelapseFile, bo
 	return files, true
 }
 
-func timelapseID(root string, clip timelapseFile) string {
+func mediaRecordID(root string, clip gcodeFile) string {
 	sum := sha256.Sum256([]byte(root + "\x00" + clip.Path + "\x00" +
 		strconv.FormatFloat(clip.Modified, 'f', -1, 64) + "\x00" + strconv.FormatInt(clip.Size, 10)))
 	return hex.EncodeToString(sum[:12])
@@ -96,8 +96,8 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 	if clip.Duration != nil && *clip.Duration >= 0 && *clip.Duration <= 1<<31-1 {
 		media["duration"] = int(*clip.Duration)
 	}
-	id := timelapseID(root, clip)
-	if d.uploader != nil {
+	id := mediaRecordID(root, clip.gcodeFile)
+	if d.cfg.Cloud.TimelapseUpload && d.uploader != nil {
 		if record := d.uploader.record(id); record != "" {
 			media["upload"] = 1
 			media["cloudElapseVideoId"], media["cloudElapseVideold"] = record, record
@@ -110,7 +110,7 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
 		if _, thumbnail := d.preview(ctx, clip.Gcode); thumbnail != "" {
 			item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
-			if d.uploader != nil && d.video != nil {
+			if d.cfg.Cloud.TimelapseUpload && d.uploader != nil && d.video != nil {
 				if preview := d.uploader.preview(ctx, id, thumbnail, clip.Gcode, d.video.currentToken()); preview.URL != "" {
 					item["printId"] = preview.ID
 					for _, field := range []string{"thumbnail", "preview", "cxy_thumbnail"} {
@@ -128,7 +128,7 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 	fields, valid := rpcObject(json.NewDecoder(bytes.NewReader(raw)))
 	upload := string(fields["cmd"]) == `"upload"`
 	if root == "" || !valid || (!upload && (len(fields) != 3 || string(fields["cmd"]) != `"remove"`)) ||
-		(upload && (d.uploader == nil || d.video == nil || len(fields) != 4 || fields["token"] == nil)) {
+		(upload && (!d.cfg.Cloud.TimelapseUpload || d.uploader == nil || d.video == nil || len(fields) != 4 || fields["token"] == nil)) {
 		return false
 	}
 	var id, target string
@@ -140,7 +140,7 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 		return false
 	}
 	for _, clip := range files {
-		localID := timelapseID(root, clip)
+		localID := mediaRecordID(root, clip.gcodeFile)
 		if (localID != id && (d.uploader == nil || !d.uploader.previewMatches(localID, id))) || (!upload && !strings.Contains(clip.Permissions, "w")) {
 			continue
 		}

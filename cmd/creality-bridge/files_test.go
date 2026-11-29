@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -57,6 +58,18 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 		len(attrs) != 2 || len(page.PFileList) != 1 ||
 		page.PFileList[0].ThumbnailURL != "http://media.example.invalid:17128/gcodes/sub/.thumbs/bracket%20+%20lid.png" {
 		t.Fatalf("catalog reply=%s attributes=%d", reply, len(attrs))
+	}
+	bridgePreview := "https://fixture.oss-cn-shanghai.aliyuncs.com/part.png"
+	file := gcodeFile{Path: "sub/bracket + lid.gcode", Size: 20480, Modified: 1785508800}
+	d.uploader = &timelapseUploads{previews: map[string]cloudPreview{
+		mediaRecordID("gcodes", file): {ID: "fixture-job", URL: bridgePreview},
+	}}
+	d.video = newCloudVideo("global", "")
+	d.cfg.Cloud.FilePreviews = true
+	_, reply, attrs = d.dispatch(ctx, requestPrefix+"99", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	if json.Unmarshal(reply, &page) != nil || len(page.PFileList) != 1 || page.PFileList[0].ThumbnailURL != bridgePreview ||
+		len(attrs) != 2 || !bytes.Contains(attrs[0], []byte(bridgePreview)) || !bytes.Contains(attrs[1], []byte(bridgePreview)) {
+		t.Fatalf("hosted catalog reply=%s attrs=%s", reply, attrs)
 	}
 	for i, message := range []string{
 		`{"method":"set","params":{"parseLocalGCodeFile":"printbox:/local/sub/bracket + lid.gcode"}}`,

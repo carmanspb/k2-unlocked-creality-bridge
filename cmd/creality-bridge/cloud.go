@@ -58,10 +58,10 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	transfers := newCloudTransfers(cfg.Cloud.DownloadHosts, backend, logger)
 	defer transfers.close()
 	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, transfers: transfers, completed: make(map[string]rpcReply)}
-	if cfg.Printer.CameraBaseURL != "" || cfg.Cloud.TimelapseUpload {
+	if cfg.Printer.CameraBaseURL != "" || cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
 		dispatcher.video = newCloudVideo(cfg.Cloud.Region, cfg.Printer.CameraBaseURL)
 	}
-	if cfg.Cloud.TimelapseUpload {
+	if cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
 		dispatcher.uploader = newTimelapseUploads(cfg, backend.client, logger)
 		defer dispatcher.uploader.close()
 	}

@@ -41,6 +41,7 @@ type ControlConfig struct {
 }
 
 type CloudConfig struct {
+	FilePreviews    bool     `json:"file_previews"`
 	TimelapseUpload bool     `json:"timelapse_upload"`
 	Region          string   `json:"region"`
 	TKFile          string   `json:"tk_file"`
@@ -116,6 +117,9 @@ func (cfg Config) validate() error {
 		if len(host) > 253 || !downloadHostname.MatchString(host) {
 			return errors.New("cloud.download_hosts must contain lowercase dotted DNS names without ports or wildcards")
 		}
+	}
+	if cfg.Cloud.FilePreviews && cfg.Printer.MediaBaseURL == "" {
+		return errors.New("cloud.file_previews requires printer.media_base_url")
 	}
 	if cfg.Cloud.TimelapseUpload && cfg.Printer.TimelapseRoot == "" {
 		return errors.New("cloud.timelapse_upload requires printer.timelapse_root")
