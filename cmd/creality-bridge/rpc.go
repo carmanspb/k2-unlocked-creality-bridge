@@ -28,16 +28,17 @@ type rpcReply struct {
 }
 
 type rpcDispatcher struct {
-	mu          sync.Mutex
-	completed   map[string]rpcReply
-	order       []string
-	cachedBytes int
-	tkCatalog   []gcodeFile
-	backend     *moonraker
-	cfg         registration.Config
-	transfers   *cloudTransfers
-	video       *cloudVideo
-	uploader    *timelapseUploads
+	mu                sync.Mutex
+	backendCompatible bool
+	completed         map[string]rpcReply
+	order             []string
+	cachedBytes       int
+	tkCatalog         []gcodeFile
+	backend           *moonraker
+	cfg               registration.Config
+	transfers         *cloudTransfers
+	video             *cloudVideo
+	uploader          *timelapseUploads
 }
 
 func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained bool, body []byte) (string, []byte, [][]byte) {
@@ -58,6 +59,9 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	defer d.mu.Unlock()
 	if ctx.Err() != nil {
 		return "", nil, nil
+	}
+	if d.cfg.Printer.BackendProfile != "" && !d.backendCompatible {
+		return response, controlReply(false), nil
 	}
 	if previous, exists := d.completed[id]; exists {
 		if previous.fingerprint != fingerprint {

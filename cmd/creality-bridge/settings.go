@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
 func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
@@ -13,6 +15,7 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 		return false
 	}
 	controls := d.cfg.Printer.Controls
+	profile := selectedBackend(controls)
 	var script string
 	switch key {
 	case "cAutoFeed", "cSelfTest":
@@ -37,12 +40,12 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 		}
 		script = fmt.Sprintf("_BOX_SET_RUNOUT_SWAP ENABLE=%d", value)
 	case "nozzleTemp2", "bedTemp2", "boxTemp2":
-		object, format := "extruder", "M104 S%d"
+		object, format := profile.Heaters["nozzle"], profile.HeaterCommands["nozzle"]
 		switch key {
 		case "bedTemp2":
-			object, format = "heater_bed", "M140 S%d"
+			object, format = profile.Heaters["bed"], profile.HeaterCommands["bed"]
 		case "boxTemp2":
-			object, format = d.cfg.ChamberHeater, "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%d"
+			object, format = d.cfg.ChamberHeater, profile.HeaterCommands["chamber"]
 			if object == "" {
 				return false
 			}
@@ -60,56 +63,18 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 		if value == 0 || value > controls.MaxSpeedPercent {
 			return false
 		}
-		script = fmt.Sprintf("M220 S%d", value)
+		script = fmt.Sprintf(profile.SpeedCommand, value)
 	case "setFlowratePct":
 		if value == 0 || value > controls.MaxFlowPercent {
 			return false
 		}
-		script = fmt.Sprintf("M221 S%d", value)
+		script = fmt.Sprintf(profile.FlowCommand, value)
 	default:
-		script = peripheralCommand(controls.PeripheralProfile, key, value)
+		script = profile.peripheralCommand(key, value)
 	}
 	return script != "" && d.backend.script(ctx, script) == nil
 }
 
 func peripheralCommand(profile, key string, value int) string {
-	if profile == "" || value > 100 {
-		return ""
-	}
-	if key == "led" {
-		brightness := float64(value) / 100
-		if value == 1 {
-			brightness = 1 // The binary switch also sends 1 for full brightness.
-		}
-		pin := "LED"
-		if profile == "native-k2" {
-			pin = "chamber_led"
-		}
-		return fmt.Sprintf("SET_PIN PIN=%s VALUE=%.2f", pin, brightness)
-	}
-	if key == "fan" {
-		key = "modelFanPct"
-	}
-	duty := int(float64(value) / 100 * 255)
-	if profile == "stock-k2" {
-		switch key {
-		case "modelFanPct":
-			return fmt.Sprintf("M106 P0 S%d F1", duty)
-		case "caseFanPct":
-			return fmt.Sprintf("M106 P1 S%d F1", duty)
-		case "auxiliaryFanPct":
-			return fmt.Sprintf("M106 P2 S%d F1", duty)
-		}
-	}
-	if profile == "native-k2" {
-		switch key {
-		case "modelFanPct":
-			return fmt.Sprintf("M106 S%d", duty)
-		case "caseFanPct":
-			return fmt.Sprintf("SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=%.2f", float64(value)/100)
-		case "auxiliaryFanPct":
-			return fmt.Sprintf("SET_FAN_SPEED FAN=auxiliary_fan SPEED=%.2f", float64(value)/100)
-		}
-	}
-	return ""
+	return selectedBackend(registration.ControlConfig{PeripheralProfile: profile}).peripheralCommand(key, value)
 }

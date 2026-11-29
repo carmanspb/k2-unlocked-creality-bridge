@@ -328,8 +328,18 @@ func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawM
 	if len(params) != 1 {
 		return controlReply(false)
 	}
+	if d.cfg.Printer.Controls.BackendProfile == "stock-k2" && string(params["cfsList"]) == "1" {
+		var status struct{ Box json.RawMessage }
+		if d.backend.query(ctx, url.Values{"box": {stockCFSFields}}, &status) == nil {
+			if inventory, _ := stockCFSInventory(status.Box); inventory != nil {
+				return rpcDataReply(inventory)
+			}
+		}
+		return controlReply(false)
+	}
 	if !d.cfg.Printer.Controls.NativeCFS {
-		if d.cfg.Printer.Controls.PeripheralProfile == "native-k2" && (params["cfsList"] != nil || params["cId"] != nil) {
+		profile := d.cfg.Printer.Controls.BackendProfile
+		if (profile == "k2-openklipper" || profile == "" && d.cfg.Printer.Controls.PeripheralProfile == "native-k2") && (params["cfsList"] != nil || params["cId"] != nil) {
 			return d.readOpenCFS(ctx, params)
 		}
 		return controlReply(false)

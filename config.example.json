@@ -6,7 +6,7 @@
     "camera_port": 1984,
     "timelapse_root": "timelapse",
     "media_port": 17128,
-    "commands_profile": "stock-k2"
+    "backend_profile": "k2-unlocked"
   },
   "cloud": {
     "region": "global",

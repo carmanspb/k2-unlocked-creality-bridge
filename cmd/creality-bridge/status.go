@@ -55,10 +55,10 @@ func configuredBackendLimits(ctx context.Context, backend *moonraker) map[string
 
 var chamberHeaterName = regexp.MustCompile(`^heater_generic [A-Za-z0-9_-]+$`)
 
-func configuredChamber(limits map[string]backendLimits) string {
+func configuredChamber(limits map[string]backendLimits, fallback string) string {
 	name := limits["ptc_power_limiter"].Chamber
 	if name == "" {
-		name = "heater_generic chamber_heater"
+		name = fallback
 	}
 	if value := limits[name].MaxTemp; chamberHeaterName.MatchString(name) && value >= 1 && value <= 1000 {
 		return name
@@ -94,27 +94,36 @@ type heaterReading struct {
 var jobStates = map[string]int{"standby": 0, "printing": 1, "complete": 2, "error": 3, "cancelled": 4, "paused": 5}
 
 func snapshot(ctx context.Context, backend *moonraker, chamber string, controls registration.ControlConfig) (map[string]any, map[string]int, error) {
+	profile := selectedBackend(controls)
 	objects := url.Values{
 		"webhooks": {"state"}, "print_stats": {"state,filename,print_duration,info"},
-		"virtual_sdcard": {"progress"}, "extruder": {"temperature,target"}, "heater_bed": {"temperature,target"},
+		"virtual_sdcard": {"progress"}, profile.Heaters["nozzle"]: {"temperature,target"}, profile.Heaters["bed"]: {"temperature,target"},
 	}
 	if chamber != "" {
 		objects.Set(chamber, "temperature,target")
 	}
-	pins := peripheralQuery(objects, controls.PeripheralProfile)
+	pins := profile.queryPeripherals(objects)
 	readMovement := controls.PeripheralProfile != "" || controls.MaxSpeedPercent > 0 || controls.MaxFlowPercent > 0
 	if readMovement {
 		objects.Set("gcode_move", "speed_factor,gcode_position,extrude_factor")
 	}
-	if controls.NativeCFS {
-		fields := nativeCFSFields + ",operation"
-		if controls.PeripheralProfile == "stock-k2" {
-			fields += ",cloud_cfs_settings"
-		}
-		objects.Set("box", fields)
-		if controls.PeripheralProfile == "native-k2" {
+	if controls.NativeCFS || controls.BackendProfile != "" {
+		switch {
+		case controls.BackendProfile == "stock-k2":
+			objects.Set("box", stockCFSFields)
+		case controls.BackendProfile == "k2-openklipper":
 			objects.Set("k2_cfs", openCFSFields)
 			objects.Set("hark_cfs_slots", "slots")
+		default:
+			fields := nativeCFSFields + ",operation"
+			if controls.PeripheralProfile == "stock-k2" {
+				fields += ",cloud_cfs_settings"
+			}
+			objects.Set("box", fields)
+			if controls.BackendProfile == "" && controls.PeripheralProfile == "native-k2" {
+				objects.Set("k2_cfs", openCFSFields)
+				objects.Set("hark_cfs_slots", "slots")
+			}
 		}
 	}
 	var status struct {
@@ -171,15 +180,24 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	if job.Info.Layer != nil {
 		attributes["layer"] = *job.Info.Layer
 	}
+	var extras map[string]json.RawMessage
+	if (chamber != "" || readMovement || controls.NativeCFS || controls.BackendProfile != "") && json.Unmarshal(raw, &extras) != nil {
+		return nil, nil, errors.New("invalid Moonraker peripheral status")
+	}
+	if controls.BackendProfile != "" {
+		if !profile.matches(extras) {
+			return nil, nil, errBackendProfileMismatch
+		}
+		if json.Unmarshal(extras[profile.Heaters["nozzle"]], &status.Extruder) != nil ||
+			json.Unmarshal(extras[profile.Heaters["bed"]], &status.Bed) != nil {
+			return nil, nil, errors.New("invalid Moonraker nozzle or bed status")
+		}
+	}
 	if err := addHeater(attributes, telemetry, "nozzleTemp", status.Extruder); err != nil {
 		return nil, nil, err
 	}
 	if err := addHeater(attributes, telemetry, "bedTemp", status.Bed); err != nil {
 		return nil, nil, err
-	}
-	var extras map[string]json.RawMessage
-	if (chamber != "" || readMovement || controls.NativeCFS) && json.Unmarshal(raw, &extras) != nil {
-		return nil, nil, errors.New("invalid Moonraker peripheral status")
 	}
 	if chamber != "" {
 		var reading heaterReading
@@ -266,25 +284,35 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 			}
 		}
 	}
-	if _, nativeBox := attributes["autoRefill"]; !nativeBox && controls.NativeCFS && controls.PeripheralProfile == "native-k2" {
+	if controls.BackendProfile == "stock-k2" {
+		if inventory, boxes := stockCFSInventory(extras["box"]); inventory != nil {
+			publishLegacyCFS(attributes, inventory, boxes)
+		}
+	}
+	if _, nativeBox := attributes["autoRefill"]; !nativeBox && (controls.BackendProfile == "k2-openklipper" ||
+		controls.BackendProfile == "" && controls.NativeCFS && controls.PeripheralProfile == "native-k2") {
 		var open openCFS
 		if json.Unmarshal(extras["k2_cfs"], &open.Box) == nil &&
 			json.Unmarshal(extras["hark_cfs_slots"], &open.Profile) == nil {
 			if inventory, boxes := open.inventory(); inventory != nil {
-				present := 0
-				if *open.Box.Fitted && *open.Box.Online {
-					present = 1
-				}
-				attributes["cfsConnect"], attributes["cfsInsert"], attributes["multicolor"] = present, present, 1
-				attributes["boxsInfo"] = boxes
-				for key, value := range inventory {
-					attributes[key] = value
-				}
+				publishLegacyCFS(attributes, inventory, boxes)
 			}
 		}
 	}
 
 	return attributes, telemetry, nil
+}
+
+func publishLegacyCFS(attributes, inventory, boxes map[string]any) {
+	present := 0
+	if len(inventory["cfsList"].([]map[string]any)) != 0 {
+		present = 1
+	}
+	attributes["cfsConnect"], attributes["cfsInsert"], attributes["multicolor"] = present, present, 1
+	attributes["boxsInfo"] = boxes
+	for key, value := range inventory {
+		attributes[key] = value
+	}
 }
 
 func addHeater(attrs map[string]any, values map[string]int, name string, reading heaterReading) error {

@@ -178,4 +178,4 @@ The PC emulator exposes preloading settings through the Moonraker-style `box.clo
 
 ## OpenKlipper inventory
 
-With the `native-k2` commands profile, the bridge can read an OpenKlipper backend that exposes `k2_cfs` and `hark_cfs_slots`. It uses the controller for online state, selection, humidity, and temperature, and the slot object for filament profiles. It reports slots A–D as T1A–T1D and slot E as the external holder. Inventory and slot-detail requests are read-only for this backend. Refill, RFID refresh, material edits, and load/unload require separate command mappings.
+With the `k2-openklipper` backend profile, the bridge can read an OpenKlipper backend that exposes `k2_cfs` and `hark_cfs_slots`. It uses the controller for online state, selection, humidity, and temperature, and the slot object for filament profiles. It reports slots A–D as T1A–T1D and slot E as the external holder. Inventory and slot-detail requests are read-only for this backend. Refill, RFID refresh, material edits, and load/unload require separate command mappings.

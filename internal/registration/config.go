@@ -23,6 +23,7 @@ type Config struct {
 }
 
 type PrinterConfig struct {
+	BackendProfile  string        `json:"backend_profile"`
 	CommandsProfile string        `json:"commands_profile"`
 	CameraPort      int           `json:"camera_port"`
 	CameraBaseURL   string        `json:"camera_base_url"`
@@ -37,6 +38,7 @@ type PrinterConfig struct {
 }
 
 type ControlConfig struct {
+	BackendProfile    string `json:"-"`
 	NativeCFS         bool   `json:"native_cfs"`
 	CFSModel          string `json:"cfs_model"`
 	PeripheralProfile string `json:"peripheral_profile"`
@@ -82,6 +84,7 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.Printer.CommandsProfile != "" {
 		cfg.Printer.Controls.PeripheralProfile = cfg.Printer.CommandsProfile
 	}
+	cfg.Printer.Controls.BackendProfile = cfg.Printer.BackendProfile
 	base := filepath.Dir(path)
 	if !filepath.IsAbs(cfg.Cloud.TKFile) {
 		cfg.Cloud.TKFile = filepath.Join(base, cfg.Cloud.TKFile)
@@ -152,6 +155,14 @@ func (cfg Config) validate() error {
 	controls := cfg.Printer.Controls
 	if controls.CFSModel != "" && !validText(controls.CFSModel, 64) {
 		return errors.New("printer.controls.cfs_model must be a printable accessory model")
+	}
+	switch cfg.Printer.BackendProfile {
+	case "", "stock-k2", "k2-openklipper", "k2-unlocked":
+	default:
+		return errors.New("printer.backend_profile must be stock-k2, k2-openklipper, or k2-unlocked")
+	}
+	if cfg.Printer.BackendProfile != "" && (cfg.Printer.CommandsProfile != "" || controls.PeripheralProfile != "") {
+		return errors.New("printer.backend_profile cannot be combined with a legacy commands profile")
 	}
 	switch cfg.Printer.CommandsProfile {
 	case "", "stock-k2", "native-k2":

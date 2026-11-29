@@ -1,0 +1,66 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"testing"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+)
+
+func TestEmbeddedBackendProfiles(t *testing.T) {
+	stock := map[string]json.RawMessage{
+		"output_pin fan0": json.RawMessage(`{"value":0}`), "output_pin fan1": json.RawMessage(`{"value":0}`),
+		"output_pin fan2": json.RawMessage(`{"value":0}`), "output_pin LED": json.RawMessage(`{"value":1}`),
+		"box": json.RawMessage(`{"enable":1}`),
+	}
+	open := map[string]json.RawMessage{
+		"fan": json.RawMessage(`{"speed":0}`), "fan_generic auxiliary_fan": json.RawMessage(`{"speed":0}`),
+		"fan_generic exhaust_fan": json.RawMessage(`{"speed":0}`), "output_pin chamber_led": json.RawMessage(`{"value":1}`),
+		"k2_cfs": json.RawMessage(`{"fitted":true}`), "hark_cfs_slots": json.RawMessage(`{"slots":{}}`),
+	}
+	unlocked := map[string]json.RawMessage{
+		"fan": json.RawMessage(`{"speed":0}`), "fan_generic auxiliary_fan": json.RawMessage(`{"speed":0}`),
+		"temperature_fan chamber_exhaust_fans": json.RawMessage(`{"speed":0}`), "output_pin chamber_led": json.RawMessage(`{"value":1}`),
+		"box": json.RawMessage(`{"api_version":1}`),
+	}
+	for _, test := range []struct {
+		name, exhaustObject, exhaustCommand string
+		status                              map[string]json.RawMessage
+	}{
+		{"stock-k2", "output_pin fan1", "M106 P1 S127 F1", stock},
+		{"k2-openklipper", "fan_generic exhaust_fan", "SET_FAN_SPEED FAN=exhaust_fan SPEED=0.50", open},
+		{"k2-unlocked", "temperature_fan chamber_exhaust_fans", "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.50", unlocked},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for name, profile := range backendProfiles {
+				if profile.matches(test.status) != (name == test.name) {
+					t.Errorf("profile %s incorrectly matched fixture %s", name, test.name)
+				}
+			}
+			p := selectedBackend(registration.ControlConfig{BackendProfile: test.name})
+			objects := make(url.Values)
+			p.queryPeripherals(objects)
+			if objects.Get(test.exhaustObject) != p.FanField || p.peripheralCommand("caseFanPct", 50) != test.exhaustCommand {
+				t.Fatal("unexpected exhaust fan mapping")
+			}
+			if p.Heaters["bed"] != "heater_bed" || p.HeaterCommands["bed"] != "M140 S%d" ||
+				p.Heaters["nozzle"] != "extruder" || p.HeaterCommands["nozzle"] != "M104 S%d" ||
+				p.Heaters["chamber"] != "heater_generic chamber_heater" ||
+				p.HeaterCommands["chamber"] != "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%d" {
+				t.Fatal("unexpected heater mapping")
+			}
+		})
+	}
+}
+
+func TestConfiguredBackendBlocksRPCBeforeVerification(t *testing.T) {
+	d := rpcDispatcher{cfg: registration.Config{Printer: registration.PrinterConfig{BackendProfile: "k2-openklipper"}}}
+	ctx := context.Background()
+	body := []byte(`{"method":"set","params":{"pause":1}}`)
+	_, reply, _ := d.dispatch(ctx, requestPrefix+"1", false, body)
+	if string(reply) != string(controlReply(false)) || len(d.completed) != 0 {
+		t.Fatalf("unverified backend returned %s", reply)
+	}
+}

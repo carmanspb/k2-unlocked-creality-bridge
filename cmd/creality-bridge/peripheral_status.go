@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
 type peripheralObjects struct {
@@ -14,15 +16,16 @@ type peripheralObjects struct {
 }
 
 func peripheralQuery(objects url.Values, profile string) peripheralObjects {
-	var pins peripheralObjects
-	switch profile {
-	case "stock-k2":
-		pins = peripheralObjects{[3]string{"output_pin fan0", "output_pin fan1", "output_pin fan2"}, "value", "output_pin LED"}
-		objects.Set("gcode_macro PRINTER_PARAM", "fan0_min,fan1_min,fan2_min")
-	case "native-k2":
-		pins = peripheralObjects{[3]string{"fan", "temperature_fan chamber_exhaust_fans", "fan_generic auxiliary_fan"}, "speed", "output_pin chamber_led"}
-	default:
+	return selectedBackend(registration.ControlConfig{PeripheralProfile: profile}).queryPeripherals(objects)
+}
+
+func (p backendProfile) queryPeripherals(objects url.Values) peripheralObjects {
+	pins := peripheralObjects{p.FanObjects, p.FanField, p.LEDObject}
+	if pins.fanField == "" {
 		return pins
+	}
+	if pins.fanField == "value" {
+		objects.Set("gcode_macro PRINTER_PARAM", "fan0_min,fan1_min,fan2_min")
 	}
 	for _, fan := range pins.fans {
 		objects.Set(fan, pins.fanField)

@@ -299,7 +299,7 @@ class PrinterScenario(PCSimulatorTransport):
             }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
-        unavailable = self.inactive_peripherals | {'k2_cfs', 'hark_cfs_slots'}
+        unavailable = self.inactive_peripherals | {'k2_cfs', 'hark_cfs_slots', 'fan_generic exhaust_fan'}
         if path == '/printer/objects/query' and valid_status_query(params) and unavailable.intersection(params):
             params = {key: value for key, value in params.items() if key not in unavailable}
             if not params:

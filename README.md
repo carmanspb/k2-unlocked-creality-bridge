@@ -38,7 +38,7 @@ The bridge discovers the chamber heater from Moonraker’s heater configuration,
 
 | Setting | When to set it |
 | --- | --- |
-| `printer.commands_profile` | Select the profile matching the backend's fans and LED. |
+| `printer.backend_profile` | Select the embedded `stock-k2`, `k2-openklipper`, or `k2-unlocked` mapping. A backend mismatch blocks bridge requests. |
 | `printer.media_port` | Listen for Creality app file downloads backed by Moonraker. |
 | `printer.media_base_url` | Optional external media origin for existing deployments. Use either this setting or `printer.media_port`. |
 | `printer.timelapse_root` | Set the name of the registered Moonraker timelapse root served by the media origin. |
@@ -49,6 +49,8 @@ The bridge discovers the chamber heater from Moonraker’s heater configuration,
 Use the [verification handoff](docs/creality-cloud/verification.md) for client checks and current protocol gaps.
 
 ## Development
+
+The example selects `k2-unlocked`. For emulator testing with it, start the emulator with `--commands-profile native-k2 --cfs-schema native-v1`. To test `stock-k2`, use `--commands-profile stock-k2 --cfs-schema stock-t1`. Legacy configs using `printer.commands_profile` retain their existing behavior during migration.
 
 Run the [printer emulator](development_tools/printer_emulator/README.md) for a local synthetic Moonraker backend with repeatable printer states, CFS data, and profiling. Use the [replay fixtures](docs/creality-cloud/fixtures/README.md) to check selected Cloud message exchanges.
 

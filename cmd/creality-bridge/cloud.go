@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net"
@@ -94,6 +95,9 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, cloudStatusInterval, &readyAt)
 		if ctx.Err() != nil {
 			break
+		}
+		if errors.Is(err, errBackendProfileMismatch) {
+			return fmt.Errorf("%w: %s", err, cfg.Printer.BackendProfile)
 		}
 		if errors.Is(err, packets.ErrorRefusedBadUsernameOrPassword) || errors.Is(err, packets.ErrorRefusedNotAuthorised) {
 			return errors.New("Creality Cloud rejected the saved MQTT credentials")
@@ -286,10 +290,15 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			return errors.New("Creality Cloud rejected a required MQTT subscription")
 		}
 	}
-	controls := registration.ControlConfig{PeripheralProfile: cfg.Printer.Controls.PeripheralProfile}
+	controls := registration.ControlConfig{BackendProfile: cfg.Printer.BackendProfile, PeripheralProfile: cfg.Printer.Controls.PeripheralProfile}
+	profile := selectedBackend(controls)
+	if controls.BackendProfile != "" {
+		controls.PeripheralProfile = profile.CommandsProfile
+	}
 	dispatcher.mu.Lock()
 	dispatcher.cfg.Printer.Controls = controls
 	dispatcher.cfg.ChamberHeater = ""
+	dispatcher.backendCompatible = false
 	dispatcher.mu.Unlock()
 	*readyAt = time.Now()
 	close(subscriptionsReady)
@@ -302,15 +311,21 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	lastAttributes := make(map[string]any)
 	backendReady := false
 	var chamber string
+	var compatible bool
 	lastTelemetry := make(map[string]int)
 	var previewFile, printImage string
 	var previewUntil time.Time
 	for {
-		previousControls, previousChamber := controls, chamber
+		previousControls, previousChamber, previousCompatible := controls, chamber, compatible
 		probe := controls
-		probe.NativeCFS = true
+		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
 		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
+		if errors.Is(err, errBackendProfileMismatch) {
+			return err
+		}
+		compatible = err == nil
 		_, controls.NativeCFS = attrs["autoRefill"]
+		controls.NativeCFS = probe.NativeCFS && controls.NativeCFS
 		if errors.Is(err, errMoonrakerUnavailable) {
 			attrs = map[string]any{"connect": 0}
 		}
@@ -321,28 +336,30 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		} else if !backendReady {
 			limits := configuredBackendLimits(ctx, backend)
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = limits["gcode_macro _k2_override_limits"].overrideLimits()
-			for object, field := range map[string]string{"extruder": "maxNozzleTemp", "heater_bed": "maxBedTemp"} {
+			for object, field := range map[string]string{profile.Heaters["nozzle"]: "maxNozzleTemp", profile.Heaters["bed"]: "maxBedTemp"} {
 				delete(device, field)
 				if value := limits[object].MaxTemp; value >= 1 && value <= 1000 {
 					device[field] = int(value)
 				}
 			}
 			backendReady = limits != nil
-			if found := configuredChamber(limits); found != "" {
+			if found := configuredChamber(limits, profile.Heaters["chamber"]); found != "" {
 				report, readings, chamberErr := snapshot(ctx, backend, found, probe)
 				if chamberErr == nil {
 					chamber = found
 					attrs, telemetry = report, readings
 					_, controls.NativeCFS = attrs["autoRefill"]
+					controls.NativeCFS = probe.NativeCFS && controls.NativeCFS
 				} else {
 					backendReady = false
 				}
 			}
 		}
-		if controls != previousControls || chamber != previousChamber {
+		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls
 			dispatcher.cfg.ChamberHeater = chamber
+			dispatcher.backendCompatible = compatible
 			dispatcher.mu.Unlock()
 		}
 		if relative, ok := attrs["printFileImg"].(string); ok {

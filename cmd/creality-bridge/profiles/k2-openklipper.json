@@ -1,0 +1,29 @@
+{
+  "heaters": {
+    "nozzle": "extruder",
+    "bed": "heater_bed",
+    "chamber": "heater_generic chamber_heater"
+  },
+  "heater_commands": {
+    "nozzle": "M104 S%d",
+    "bed": "M140 S%d",
+    "chamber": "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%d"
+  },
+  "speed_command": "M220 S%d",
+  "flow_command": "M221 S%d",
+  "cfs_schema": "openklipper",
+  "commands_profile": "native-k2",
+  "fan_objects": [
+    "fan",
+    "fan_generic exhaust_fan",
+    "fan_generic auxiliary_fan"
+  ],
+  "fan_field": "speed",
+  "fan_commands": [
+    "M106 S%d",
+    "SET_FAN_SPEED FAN=exhaust_fan SPEED=%.2f",
+    "SET_FAN_SPEED FAN=auxiliary_fan SPEED=%.2f"
+  ],
+  "led_object": "output_pin chamber_led",
+  "led_command": "SET_PIN PIN=chamber_led VALUE=%.2f"
+}
