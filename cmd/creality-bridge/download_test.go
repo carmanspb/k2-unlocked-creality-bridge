@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"hash/crc64"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -30,14 +32,15 @@ func TestCloudDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		name, filename             string
-		print, badChecksum, opaque bool
-		bytes                      []byte
+		name, filename                     string
+		print, badChecksum, opaque, mapped bool
+		bytes                              []byte
 	}{
-		{"TK print", "fixture.gcode", true, false, false, []byte(gcode)},
-		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, zipped.Bytes()},
-		{"stock gzip upload", "fixture.gcode.gz", false, false, false, zipped.Bytes()},
-		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, zipped.Bytes()},
+		{"TK print", "fixture.gcode", true, false, false, false, []byte(gcode)},
+		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, false, zipped.Bytes()},
+		{"stock gzip upload", "fixture.gcode.gz", false, false, false, false, zipped.Bytes()},
+		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, false, zipped.Bytes()},
+		{"TK mapped print", "fixture.gcode", true, false, false, true, []byte(gcode)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			received := make(chan string, 4)
@@ -66,6 +69,20 @@ func TestCloudDownload(t *testing.T) {
 					received <- "upload"
 					w.WriteHeader(http.StatusCreated)
 					fmt.Fprint(w, `{"item":{"path":"fixture.gcode","root":"gcodes"}}`)
+				case "/printer/objects/query":
+					fmt.Fprint(w, `{"result":{"status":{"box":{
+						"api_version":1,"api_revision":6,"data_ready":true,"driver_ready":true,"runout_swap_enabled":true,
+						"slots":[{"index":16,"external":true}],
+						"print_mapping_version":1,"print_info":{"filename":"fixture.gcode","tools":[{"tool":0}]}
+					}}}}`)
+				case "/printer/gcode/script":
+					var body struct{ Script string }
+					if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil {
+						t.Error("invalid mapped-print command")
+					}
+					received <- body.Script
+					fmt.Fprint(w, `{"result":"ok"}`)
+
 				case "/printer/print/start":
 					received <- "start"
 					fmt.Fprint(w, `{"result":"ok"}`)
@@ -112,7 +129,11 @@ func TestCloudDownload(t *testing.T) {
 				if test.opaque {
 					source = "https://files.example.test/object/fixture-key"
 				}
-				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":"fixture.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":[],"printId":"fixture-job"}}`, source)
+				mapping := "[]"
+				if test.mapped {
+					mapping = `[{"filamentId":"T1A","cId":"R1A"}]`
+				}
+				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":"fixture.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":%s,"printId":"fixture-job"}}`, source, mapping)
 				_, reply, attrs := d.dispatch(ctx, requestPrefix+"2", false, []byte(body))
 				if string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != `{"printId":"fixture-job"}` {
 					t.Fatalf("Cloud print reply=%s attrs=%s", reply, attrs)
@@ -131,13 +152,18 @@ func TestCloudDownload(t *testing.T) {
 				actions = append(actions, action)
 			}
 			progress, _ := transfers.downloadProgress()
-			if test.badChecksum {
-				if len(actions) != 0 || progress != 0 {
-					t.Fatalf("bad checksum uploaded: %v progress=%d", actions, progress)
-				}
-			} else if len(actions) == 0 || actions[0] != "upload" || progress != 100 ||
-				(test.print && (len(actions) != 2 || actions[1] != "start")) || (!test.print && len(actions) != 1) {
-				t.Fatalf("actions=%v progress=%d", actions, progress)
+			want := []string{"upload"}
+			wantProgress := 100
+			switch {
+			case test.badChecksum:
+				want, wantProgress = nil, 0
+			case test.mapped:
+				want = append(want, `BOX_PRINT_INFO FILENAME="fixture.gcode"`, `BOX_PRINT_START FILENAME="fixture.gcode" MAP=0:16`)
+			case test.print:
+				want = append(want, "start")
+			}
+			if !slices.Equal(actions, want) || progress != wantProgress {
+				t.Fatalf("actions=%v progress=%d, want %v and %d", actions, progress, want, wantProgress)
 			}
 		})
 	}
