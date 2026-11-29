@@ -250,7 +250,24 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if method == "set" {
 			return controlReply(true), nil, true
 		}
-		return rpcDataReply(map[string]any{"state": 2, "url": "/local/" + name}), nil, true
+		details := map[string]any{"state": 2, "url": "/local/" + name, "progress": 100}
+		if d.cfg.Printer.Controls.NativeCFS {
+			if box, err := d.backend.inspectPrint(ctx, name); err == nil && len(box.Info.Tools) > 0 {
+				tools := make([]map[string]string, 0, len(box.Info.Tools))
+				for _, tool := range box.Info.Tools {
+					entry := map[string]string{"filamentId": printSourceID(*tool.Tool)}
+					if printColor.MatchString(tool.Color) {
+						entry["filamentsColor"] = "#FF" + strings.ToUpper(tool.Color[len(tool.Color)-6:])
+					}
+					if printMaterial.MatchString(tool.Material) && tool.Material == strings.TrimSpace(tool.Material) {
+						entry["filamentType"] = tool.Material
+					}
+					tools = append(tools, entry)
+				}
+				details["filamentsList"] = tools
+			}
+		}
+		return rpcDataReply(details), nil, true
 	}
 	if raw, exists := params["deleteLocalFiles"]; exists && method == "set" {
 		var targets []json.RawMessage

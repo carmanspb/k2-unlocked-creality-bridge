@@ -18,6 +18,8 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 		switch r.URL.Path {
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"part.gcode","permissions":"rw"}]}`)
+		case "/server/files/metadata":
+			fmt.Fprint(w, `{"result":{"filename":"part.gcode"}}`)
 		case "/printer/gcode/script":
 			var body struct{ Script string }
 			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil {
@@ -46,6 +48,16 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
 		Printer: registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true}},
 	}}
+	_, detail, _ := d.dispatch(context.Background(), requestPrefix+"100", false,
+		[]byte(`{"method":"get","params":{"queryParseGCode":"/local/part.gcode"}}`))
+	var details struct {
+		Code   *int
+		Result json.RawMessage
+	}
+	const expected = `{"filamentsList":[{"filamentId":"T1A","filamentType":"PLA","filamentsColor":"#FF123456"},{"filamentId":"T1B","filamentType":"PETG","filamentsColor":"#FFFFFFFF"}],"progress":100,"state":2,"url":"/local/part.gcode"}`
+	if json.Unmarshal(detail, &details) != nil || details.Code == nil || *details.Code != 0 || string(details.Result) != expected {
+		t.Fatalf("unexpected file detail: %s", detail)
+	}
 	for i, tc := range []struct {
 		mapping, response string
 	}{
@@ -58,7 +70,7 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 			t.Fatalf("mapped print reply=%s want=%s", reply, tc.response)
 		}
 	}
-	want := []string{`BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_START FILENAME="part.gcode" MAP=0:2,1:16`}
+	want := []string{`BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_START FILENAME="part.gcode" MAP=0:2,1:16`}
 	if !slices.Equal(scripts, want) {
 		t.Fatalf("Moonraker commands=%q want=%q", scripts, want)
 	}
