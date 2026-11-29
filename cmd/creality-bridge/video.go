@@ -1,0 +1,358 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+const maxSignalFrame = 64 * 1024
+
+var videoID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+type cloudVideo struct {
+	mu             sync.Mutex
+	camera, region string
+	token          string
+	enabled        bool
+	wake           chan struct{}
+	cancel         context.CancelFunc
+	online         atomic.Bool
+}
+
+func newCloudVideo(region, camera string) *cloudVideo {
+	return &cloudVideo{camera: strings.TrimRight(camera, "/"), region: region, enabled: true, wake: make(chan struct{}, 1)}
+}
+
+func cloudVideoURL(region, token string) (string, bool) {
+	if len(token) > 8192 {
+		return "", false
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", false
+	}
+	for _, part := range parts {
+		if part == "" || strings.Trim(part, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" {
+			return "", false
+		}
+	}
+	data, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var claims struct{ Sub string }
+	if err != nil || json.Unmarshal(data, &claims) != nil || !videoID.MatchString(claims.Sub) {
+		return "", false
+	}
+	host := "api.crealitycloud.com"
+	if region == "cn" {
+		host = "api.crealitycloud.cn"
+	}
+	// The subject is a route segment. The Cloud authenticates the token at join.
+	return "wss://" + host + "/api/cxy/ws/webrtc/signal/push/" + claims.Sub, true
+}
+
+func (v *cloudVideo) update(token string, enabled *bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if (token == "" || v.token == token) && (enabled == nil || v.enabled == *enabled) {
+		return
+	}
+	if token != "" {
+		v.token = token
+	}
+	if enabled != nil {
+		v.enabled = *enabled
+	}
+	if v.cancel != nil {
+		v.cancel()
+	}
+	select {
+	case v.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (v *cloudVideo) recognizes(params map[string]json.RawMessage) bool {
+	return params["jwtToken"] != nil || params["token"] != nil || params["livestream"] != nil || params["video"] != nil
+}
+
+func (v *cloudVideo) command(params map[string]json.RawMessage) []byte {
+	var token string
+	tokenField := "jwtToken"
+	if params[tokenField] == nil {
+		tokenField = "token"
+	}
+	if raw := params[tokenField]; raw != nil {
+		if json.Unmarshal(raw, &token) != nil {
+			return controlReply(false)
+		}
+		if _, valid := cloudVideoURL(v.region, token); !valid {
+			return controlReply(false)
+		}
+	}
+	switchField := "livestream"
+	if params[switchField] == nil {
+		switchField = "video"
+	}
+	if raw := params[switchField]; raw != nil {
+		if len(params) > 2 || (len(params) == 2 && token == "") ||
+			(string(raw) != "0" && string(raw) != "1") {
+			return controlReply(false)
+		}
+		enabled := string(raw) == "1"
+		v.update(token, &enabled)
+		if enabled {
+			return []byte(`{"code":0,"livestream":1}`)
+		}
+		return []byte(`{"code":0,"livestream":0}`)
+	}
+	if len(params) != 1 || token == "" {
+		return controlReply(false)
+	}
+	v.update(token, nil)
+	return controlReply(true)
+}
+
+func (v *cloudVideo) sharedToken(body []byte) {
+	fields, valid := rpcObject(json.NewDecoder(bytes.NewReader(body)))
+	if !valid {
+		return
+	}
+	if fields["jwtToken"] != nil && fields["token"] != nil &&
+		!bytes.Equal(fields["jwtToken"], fields["token"]) {
+		return
+	}
+	for _, field := range []string{"jwtToken", "token"} {
+		if raw := fields[field]; raw != nil {
+			v.command(map[string]json.RawMessage{field: raw})
+			return
+		}
+	}
+}
+
+func (v *cloudVideo) run(ctx context.Context) {
+	for ctx.Err() == nil {
+		v.mu.Lock()
+		token, enabled := v.token, v.enabled
+		session, cancel := context.WithCancel(ctx)
+		v.cancel = cancel
+		v.mu.Unlock()
+		if location, valid := cloudVideoURL(v.region, token); enabled && valid {
+			v.relay(session, location, token)
+			cancel()
+			select {
+			case <-ctx.Done():
+			case <-v.wake:
+			case <-time.After(5 * time.Second):
+			}
+		} else {
+			cancel()
+			select {
+			case <-ctx.Done():
+			case <-v.wake:
+			}
+		}
+	}
+}
+
+type videoSignal struct {
+	Action string
+	From   string
+	SDP    struct {
+		Type string
+		Data struct {
+			Type, SDP string
+			Candidate *string
+		}
+	} `json:"sdpMessage"`
+}
+
+type cameraMessage struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+func (v *cloudVideo) relay(ctx context.Context, location, token string) {
+	cameraEndpoint, err := cameraSignalEndpoint(ctx, v.camera)
+	if err != nil {
+		return
+	}
+	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	conn, response, err := dialer.DialContext(ctx, location, nil)
+	if err != nil {
+		if response != nil {
+			response.Body.Close()
+		}
+		return
+	}
+	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	conn.SetReadLimit(maxSignalFrame)
+	if sendSignal(conn, map[string]any{
+		"action": "join", "to": "server", "token": map[string]string{"jwtToken": token},
+		"clientCtx": map[string]any{"device_brand": "K2Unlocked", "os_version": "linux", "platform_type": 1, "app_version": bridgeVersion},
+	}) != nil {
+		return
+	}
+	v.online.Store(true)
+	defer v.online.Store(false)
+	var peerMu sync.Mutex
+	peers := make(map[string]*websocket.Conn)
+	defer func() {
+		peerMu.Lock()
+		defer peerMu.Unlock()
+		for _, peer := range peers {
+			peer.Close()
+		}
+	}()
+	for ctx.Err() == nil {
+		var frame videoSignal
+		if conn.ReadJSON(&frame) != nil {
+			return
+		}
+		if frame.Action != "ice_msg" || len(frame.From) == 0 || len(frame.From) > 256 || strings.IndexFunc(frame.From, func(c rune) bool { return c < 33 || c == 127 }) >= 0 {
+			continue
+		}
+		if frame.SDP.Type == "candidate" {
+			peerMu.Lock()
+			peer := peers[frame.From]
+			peerMu.Unlock()
+			candidate := frame.SDP.Data.Candidate
+			if peer != nil && candidate != nil && len(*candidate) <= 4096 {
+				if sendSignal(peer, cameraMessage{"webrtc/candidate", *candidate}) != nil {
+					peer.Close()
+				}
+			}
+			continue
+		}
+		if frame.SDP.Type != "offer" || frame.SDP.Data.Type != "offer" || frame.SDP.Data.SDP == "" {
+			continue
+		}
+		peerMu.Lock()
+		if previous := peers[frame.From]; previous != nil {
+			previous.Close()
+			delete(peers, frame.From)
+		}
+		full := len(peers) >= 4
+		peerMu.Unlock()
+		if full {
+			continue
+		}
+		peer, answer, err := cameraAnswer(ctx, &dialer, cameraEndpoint, frame.SDP.Data.SDP)
+		if err != nil {
+			continue
+		}
+		peerMu.Lock()
+		peers[frame.From] = peer
+		peerMu.Unlock()
+		go func(id string, session *websocket.Conn) {
+			for {
+				if _, _, err := session.ReadMessage(); err != nil {
+					break
+				}
+			}
+			session.Close()
+			peerMu.Lock()
+			if peers[id] == session {
+				delete(peers, id)
+			}
+			peerMu.Unlock()
+		}(frame.From, peer)
+		if sendSignal(conn, map[string]any{
+			"action": "ice_msg", "to": frame.From, "sdpmessage": map[string]any{
+				"type": "answer", "data": map[string]string{"type": "answer", "sdp": answer},
+			},
+		}) != nil {
+			return
+		}
+	}
+}
+
+func sendSignal(conn *websocket.Conn, message any) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	return conn.WriteJSON(message)
+}
+
+func cameraSignalEndpoint(ctx context.Context, base string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/capabilities", nil)
+	if err != nil {
+		return "", err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	defer transport.CloseIdleConnections()
+	client := http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	var caps struct {
+		Version         int
+		Signaling       string
+		Answerer        bool
+		SessionLifetime string `json:"session_lifetime"`
+	}
+	if err != nil || len(data) > 4096 || resp.StatusCode != http.StatusOK || json.Unmarshal(data, &caps) != nil ||
+		caps.Version != 1 || !caps.Answerer || caps.Signaling != "/api/ws" || caps.SessionLifetime != "websocket" {
+		return "", errors.New("camera did not advertise a compatible answerer")
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "https" {
+		u.Scheme = "wss"
+	} else {
+		u.Scheme = "ws"
+	}
+	u.Path = "/api/ws"
+	u.RawQuery = "src=chamber"
+	return u.String(), nil
+}
+
+func cameraAnswer(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp string) (*websocket.Conn, string, error) {
+	peer, response, err := dialer.DialContext(ctx, endpoint, nil)
+	if err != nil {
+		if response != nil {
+			response.Body.Close()
+		}
+		return nil, "", err
+	}
+	stop := context.AfterFunc(ctx, func() { peer.Close() })
+	defer stop()
+	peer.SetReadLimit(maxSignalFrame)
+	var identity struct {
+		Type  string
+		Value struct{ Version, ID int }
+	}
+	var answer cameraMessage
+	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil ||
+		sendSignal(peer, cameraMessage{"webrtc/session", ""}) != nil ||
+		peer.ReadJSON(&identity) != nil || identity.Type != "webrtc/session" ||
+		identity.Value.Version != 1 || identity.Value.ID < 1 ||
+		sendSignal(peer, cameraMessage{"webrtc/offer", sdp}) != nil ||
+		peer.ReadJSON(&answer) != nil || answer.Type != "webrtc/answer" || answer.Value == "" {
+		peer.Close()
+		return nil, "", errors.New("camera did not answer offer")
+	}
+	if err := peer.SetReadDeadline(time.Time{}); err != nil {
+		peer.Close()
+		return nil, "", err
+	}
+	return peer, answer.Value, nil
+}

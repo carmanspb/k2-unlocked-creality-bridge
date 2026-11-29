@@ -32,6 +32,7 @@ type rpcDispatcher struct {
 	backend   *moonraker
 	cfg       registration.Config
 	transfers *cloudTransfers
+	video     *cloudVideo
 }
 
 func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained bool, body []byte) (string, []byte, [][]byte) {
@@ -77,7 +78,12 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	if method == "get" {
 		return response, d.readRPC(ctx, params), nil
 	}
-	reply := controlReply(d.control(ctx, params))
+	reply := controlReply(false)
+	if d.video != nil && d.video.recognizes(params) {
+		reply = d.video.command(params)
+	} else {
+		reply = controlReply(d.control(ctx, params))
+	}
 	d.remember(id, rpcReply{fingerprint: fingerprint, body: reply})
 	return response, reply, nil
 }

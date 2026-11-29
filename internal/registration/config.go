@@ -22,6 +22,7 @@ type Config struct {
 }
 
 type PrinterConfig struct {
+	CameraBaseURL   string        `json:"camera_base_url"`
 	TimelapseRoot   string        `json:"timelapse_root"`
 	MediaBaseURL    string        `json:"media_base_url"`
 	Controls        ControlConfig `json:"controls"`
@@ -117,6 +118,17 @@ func (cfg Config) validate() error {
 	}
 	if cfg.Printer.TimelapseRoot != "" && (!mediaRootPattern.MatchString(cfg.Printer.TimelapseRoot) || cfg.Printer.MediaBaseURL == "") {
 		return errors.New("printer.timelapse_root requires a simple Moonraker root name and printer.media_base_url")
+	}
+	if cfg.Printer.CameraBaseURL != "" {
+		camera, err := url.Parse(cfg.Printer.CameraBaseURL)
+		if err != nil || (camera.Scheme != "http" && camera.Scheme != "https") || camera.User != nil ||
+			(camera.Path != "" && camera.Path != "/") || camera.RawQuery != "" || camera.ForceQuery || camera.Fragment != "" {
+			return errors.New("printer.camera_base_url must be a loopback HTTP or HTTPS origin")
+		}
+		address, err := netip.ParseAddr(camera.Hostname())
+		if err != nil || address.Zone() != "" || !address.Unmap().IsLoopback() {
+			return errors.New("printer.camera_base_url must use a loopback address")
+		}
 	}
 	controls := cfg.Printer.Controls
 	if controls.CFSModel != "" && !validText(controls.CFSModel, 64) {

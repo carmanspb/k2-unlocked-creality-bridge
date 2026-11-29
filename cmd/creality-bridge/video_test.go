@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func TestCloudVideoRoute(t *testing.T) {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"example-device"}`))
+	target, ok := cloudVideoURL("global", "fixture."+payload+".signature")
+	if !ok || target != "wss://api.crealitycloud.com/api/cxy/ws/webrtc/signal/push/example-device" {
+		t.Fatal("unexpected route")
+	}
+	invalid := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"../../../unsafe"}`))
+	if _, ok := cloudVideoURL("global", "fixture."+invalid+".signature"); ok {
+		t.Error("invalid subject accepted")
+	}
+}
+
+func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
+	candidates := make(chan string, 2)
+	closed := make(chan struct{}, 2)
+	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/capabilities" {
+			fmt.Fprint(w, `{"version":1,"signaling":"/api/ws","answerer":true,"session_lifetime":"websocket"}`)
+			return
+		}
+		if r.URL.Path != "/api/ws" || r.URL.Query().Get("src") != "chamber" {
+			http.NotFound(w, r)
+			return
+		}
+		socket, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error("camera websocket upgrade failed")
+			return
+		}
+		defer socket.Close()
+		defer func() { closed <- struct{}{} }()
+		var request cameraMessage
+		if socket.ReadJSON(&request) != nil || request.Type != "webrtc/session" ||
+			socket.WriteJSON(map[string]any{"type": "webrtc/session", "value": map[string]any{"version": 1, "id": 1}}) != nil ||
+			socket.ReadJSON(&request) != nil || request.Type != "webrtc/offer" ||
+			socket.WriteJSON(cameraMessage{"webrtc/answer", "answer-for-" + request.Value}) != nil {
+			t.Error("invalid camera signaling exchange")
+			return
+		}
+		if socket.ReadJSON(&request) != nil || request.Type != "webrtc/candidate" {
+			t.Error("candidate was not delivered")
+			return
+		}
+		candidates <- request.Value
+		socket.ReadJSON(&request)
+	}))
+	defer camera.Close()
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		socket, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error("Cloud websocket upgrade failed")
+			return
+		}
+		defer socket.Close()
+		socket.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var join struct {
+			Action string
+			Token  map[string]string
+		}
+		if socket.ReadJSON(&join) != nil || join.Action != "join" || join.Token["jwtToken"] != "fake-token" {
+			t.Error("incorrect Cloud join")
+			return
+		}
+		for _, id := range []string{"peer-one", "peer-two"} {
+			if socket.WriteJSON(map[string]any{"action": "ice_msg", "from": id, "sdpMessage": map[string]any{
+				"type": "offer", "data": map[string]string{"type": "offer", "sdp": "offer-" + id},
+			}}) != nil {
+				return
+			}
+			var answer struct {
+				To  string
+				SDP struct {
+					Type string
+					Data struct{ SDP string }
+				} `json:"sdpmessage"`
+			}
+			if socket.ReadJSON(&answer) != nil || answer.To != id || answer.SDP.Type != "answer" || answer.SDP.Data.SDP != "answer-for-offer-"+id {
+				t.Errorf("answer not routed to %s", id)
+				return
+			}
+			if socket.WriteJSON(map[string]any{"action": "ice_msg", "from": id, "sdpMessage": map[string]any{
+				"type": "candidate", "data": map[string]string{"candidate": "candidate-for-" + id},
+			}}) != nil {
+				return
+			}
+			select {
+			case got := <-candidates:
+				if got != "candidate-for-"+id {
+					t.Errorf("candidate not routed to %s", id)
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("camera did not receive candidate")
+				return
+			}
+		}
+	}))
+	defer cloud.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	video := newCloudVideo("global", camera.URL)
+	video.relay(ctx, "ws"+strings.TrimPrefix(cloud.URL, "http"), "fake-token")
+	for range 2 {
+		select {
+		case <-closed:
+		case <-ctx.Done():
+			t.Fatal("camera session remained open after signaling disconnected")
+		}
+	}
+}

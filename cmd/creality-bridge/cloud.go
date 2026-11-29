@@ -58,6 +58,10 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	transfers := newCloudTransfers(cfg.Cloud.DownloadHosts, backend, logger)
 	defer transfers.close()
 	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, transfers: transfers, completed: make(map[string]rpcReply)}
+	if cfg.Printer.CameraBaseURL != "" {
+		dispatcher.video = newCloudVideo(cfg.Cloud.Region, cfg.Printer.CameraBaseURL)
+	}
+
 	for ctx.Err() == nil {
 		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger)
 		if ctx.Err() != nil {
@@ -96,6 +100,17 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	if err := waitMQTT(ctx, client.Connect()); err != nil {
 		return err
 	}
+	if dispatcher.video != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			dispatcher.video.run(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
 	// Keep Moonraker work and QoS acknowledgments out of Paho's message callback.
 	incoming := make(chan mqtt.Message, 32)
 	go func() {
@@ -104,6 +119,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			case <-ctx.Done():
 				return
 			case message := <-incoming:
+				if message.Topic() == attributesTopic {
+					if dispatcher.video != nil {
+						dispatcher.video.sharedToken(message.Payload())
+					}
+					continue
+				}
 				topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
 				if topic == "" {
 					continue
@@ -125,7 +146,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		attributesTopic: 1, attributesTopic + "/response/+": 1,
 		requestPrefix + "+": 1, responsePrefix + "+": 1,
 	}, func(_ mqtt.Client, message mqtt.Message) {
-		if len(message.Payload()) > maxRPCBody || message.Retained() || !strings.HasPrefix(message.Topic(), requestPrefix) {
+		if len(message.Payload()) > maxRPCBody || message.Retained() || (!strings.HasPrefix(message.Topic(), requestPrefix) && (dispatcher.video == nil || message.Topic() != attributesTopic)) {
 			return
 		}
 		select {
@@ -139,6 +160,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
 
 	device := declaration(cfg)
+	if dispatcher.video != nil {
+		device["camera"] = 1
+	}
 	for object, value := range configuredHeaterLimits(ctx, backend) {
 		switch object {
 		case "extruder":
@@ -164,6 +188,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		for key, value := range device {
 			attrs[key] = value
+		}
+		if dispatcher.video != nil && dispatcher.video.online.Load() {
+			attrs["video"], attrs["livestream"] = 1, 1
 		}
 		body, err := json.Marshal(attrs)
 		if err != nil {
