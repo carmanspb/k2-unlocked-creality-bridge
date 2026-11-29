@@ -88,7 +88,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	listener.SetDeadline(time.Now().Add(10 * time.Second))
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
-	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000001", MediaBaseURL: "http://media.example.invalid"}}
+	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaBaseURL: "http://media.example.invalid"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
 	// Seed a completed request from the previous transport.
 	pauseRequest := []byte(`{"method":"set","params":{"pause":1}}`)
@@ -180,8 +180,10 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		}
 	}
 	initial := readPublication()
-	var offline struct{ Connect *int }
-	if initial.TopicName != attributesTopic || json.Unmarshal(initial.Payload, &offline) != nil || offline.Connect == nil || *offline.Connect != 0 {
+	// Sanitized device_declaration output from the Python PC profile, plus
+	// its status-source fields. Heater limits arrive once Moonraker is ready.
+	const offline = `{"camera":0,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"media.example.invalid","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":0}`
+	if initial.TopicName != attributesTopic || string(initial.Payload) != offline {
 		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
 	ready.Store(true)
