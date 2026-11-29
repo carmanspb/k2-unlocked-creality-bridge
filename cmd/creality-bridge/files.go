@@ -69,8 +69,17 @@ func (m *moonraker) deleteFile(ctx context.Context, root, name string) bool {
 		return false
 	}
 	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	return response.StatusCode >= 200 && response.StatusCode < 300
+	const limit = 16 * 1024
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	var reply struct {
+		Result struct {
+			Action string
+			Item   struct{ Root, Path string }
+		}
+	}
+	return err == nil && len(data) <= limit && response.StatusCode == http.StatusOK &&
+		json.Unmarshal(data, &reply) == nil && reply.Result.Action == "delete_file" &&
+		reply.Result.Item.Root == root && reply.Result.Item.Path == name
 }
 
 func (m *moonraker) deleteGcodes(ctx context.Context, targets []json.RawMessage, prefix string) bool {

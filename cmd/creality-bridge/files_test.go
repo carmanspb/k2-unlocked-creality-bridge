@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -126,7 +127,7 @@ func TestCloudLocalFileDeletion(t *testing.T) {
 			fmt.Fprint(w, `{"result":[{"path":"sub/first #.gcode","permissions":"rw"},{"path":"second.gcode","permissions":"rw"},{"path":"read-only.gcode","permissions":"r"}]}`)
 		case r.Method == http.MethodDelete:
 			deleted = append(deleted, r.URL.Path)
-			fmt.Fprint(w, `{"result":{"action":"delete_file"}}`)
+			fmt.Fprintf(w, `{"result":{"action":"delete_file","item":{"root":"gcodes","path":%q}}}`, strings.TrimPrefix(r.URL.Path, "/server/files/gcodes/"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -320,5 +321,27 @@ func TestAppCatalogKeepsNamesWithLegacyDelimiters(t *testing.T) {
 		[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	if string(reply) != `{"code":-1}` || len(attributes) != 0 {
 		t.Fatalf("legacy-only catalog accepted an ambiguous name: %s", reply)
+	}
+}
+
+func TestMoonrakerDeleteRequiresMatchingReply(t *testing.T) {
+	for _, reply := range []string{
+		`{"result":{"action":"delete_file","item":{"root":"gcodes","path":"other.gcode"}}}`,
+		`{"result":{"action":"delete_file","item":{"root":"timelapse","path":"example.gcode"}}}`,
+		`{"result":{"action":"delete_file"}}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, reply)
+		}))
+		backend, err := newMoonraker(server.URL)
+		if err != nil {
+			server.Close()
+			t.Fatal(err)
+		}
+		deleted := backend.deleteFile(context.Background(), "gcodes", "example.gcode")
+		server.Close()
+		if deleted {
+			t.Fatalf("accepted unrelated deletion confirmation: %s", reply)
+		}
 	}
 }

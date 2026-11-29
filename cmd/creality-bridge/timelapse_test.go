@@ -31,7 +31,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 				t.Error("expected Moonraker delete")
 			}
 			deletes++
-			fmt.Fprint(w, `{"result":{"action":"delete_file"}}`)
+			fmt.Fprint(w, `{"result":{"action":"delete_file","item":{"root":"timelapse","path":"day/part + lid.mp4"}}}`)
 		default:
 			http.NotFound(w, r)
 		}
