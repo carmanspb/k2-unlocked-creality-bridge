@@ -11,13 +11,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type timelapseFile struct {
 	gcodeFile
-	Gcode    string `json:"gcode_file"`
-	Duration *float64
-	cover    string
+	Gcode      string `json:"gcode_file"`
+	GcodeName  string `json:"gcode_name"`
+	Start, End string
+	Duration   *float64
+	cover      string
 }
 
 func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]json.RawMessage) []byte {
@@ -139,6 +142,15 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 				}
 			}
 		}
+	}
+	if clip.GcodeName != "" && len(clip.GcodeName) <= 255 && !strings.ContainsAny(clip.GcodeName, "\r\n\x00") {
+		item["gcodeName"] = clip.GcodeName
+	}
+	const layout = "2006-01-02_15-04-05"
+	start, startErr := time.Parse(layout, clip.Start)
+	end, endErr := time.Parse(layout, clip.End)
+	if startErr == nil && endErr == nil && !end.Before(start) {
+		item["start"], item["end"] = clip.Start, clip.End
 	}
 	if thumbnail != "" {
 		item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail

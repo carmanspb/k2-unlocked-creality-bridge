@@ -118,14 +118,18 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"38", false, request)
 			var history struct {
 				Content []struct {
-					PrintID     string
-					Elapsefiles []struct{ File, Thumbnail string }
+					PrintID, GcodeName, Start, End string
+					Elapsefiles                    []struct{ File, Thumbnail string }
 				}
 			}
 			if json.Unmarshal(reply, &history) != nil || len(history.Content) != 1 || len(history.Content[0].Elapsefiles) != 1 {
 				t.Fatalf("unexpected timelapse history: %s", reply)
 			}
-			clip := history.Content[0].Elapsefiles[0]
+			job := history.Content[0]
+			if job.GcodeName != "Fixture cube" || job.Start != "2026-11-28_12-00-00" || job.End != "2026-11-28_12-02-00" {
+				t.Fatalf("timelapse job metadata did not match the reference: %s", reply)
+			}
+			clip := job.Elapsefiles[0]
 			for _, item := range []struct {
 				url, mediaType, byteRange string
 				status                    int

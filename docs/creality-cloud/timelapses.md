@@ -85,7 +85,7 @@ For upload, `ctrlVideoFiles` acknowledges the request before the transfer finish
 
 ## Local media from Moonraker
 
-Set `printer.timelapse_root` to a registered Moonraker file root and set `printer.media_base_url` to a read-only origin that serves that root. The history lists readable MP4 files. Playback and download use the returned file URL, including byte ranges when the media server supports them. A readable PNG in the same directory with the same basename as the MP4 is used as the local cover. If no such PNG exists and catalog metadata includes `gcode_file`, the bridge looks up that G-code file’s PNG cover. Duration is included when the catalog provides it. The bridge leaves unknown job timestamps and Cloud upload IDs absent until it has a record for that clip.
+Set `printer.timelapse_root` to a registered Moonraker file root and set `printer.media_base_url` to a read-only origin that serves that root. The history lists readable MP4 files. Playback and download use the returned file URL, including byte ranges when the media server supports them. A readable PNG in the same directory with the same basename as the MP4 is used as the local cover. If no such PNG exists and catalog metadata includes `gcode_file`, the bridge looks up that G-code file’s PNG cover. Duration is included when the catalog provides it. When catalog metadata supplies `gcode_name` or a valid pair of `start` and `end` strings in the format above, history preserves those values. Unknown job timestamps and Cloud upload IDs stay absent.
 
 A remove request must match both the clip URL and the record ID in the current history. Moonraker handles deletion for writable entries. Cloud upload and Cloud-hosted playback use a separate authorization flow.
 

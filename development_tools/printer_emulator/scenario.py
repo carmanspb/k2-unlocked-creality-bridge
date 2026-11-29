@@ -228,7 +228,8 @@ class PrinterScenario(PCSimulatorTransport):
             return {'result': [{
                 'path': 'fixture_timelapse.mp4', 'size': len(clip[1]),
                 'modified': 1785508800, 'permissions': 'rw',
-                'gcode_file': 'fixture_cube.gcode', 'duration': 3,
+                'gcode_file': 'fixture_cube.gcode', 'gcode_name': 'Fixture cube', 'duration': 3,
+                'start': '2026-11-28_12-00-00', 'end': '2026-11-28_12-02-00',
             }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
