@@ -72,7 +72,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		if i == 2 {
 			id = 3
 		}
-		request := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"remove","printId":%q,"file":%q}}}`, item.PrintID, target)
+		request := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"remove","printId":%q,"file":%q,"token":"fixture-token"}}}`, item.PrintID, target)
 		_, response, _ := bridge.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, id), false, []byte(request))
 		if string(response) != string(controlReply(i != 0)) {
 			t.Fatalf("remove %d reply: %s", i, response)

@@ -127,12 +127,19 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 	root := d.cfg.Printer.TimelapseRoot
 	fields, valid := rpcObject(json.NewDecoder(bytes.NewReader(raw)))
 	upload := string(fields["cmd"]) == `"upload"`
-	if root == "" || !valid || (!upload && (len(fields) != 3 || string(fields["cmd"]) != `"remove"`)) ||
-		(upload && (!d.cfg.Cloud.TimelapseUpload || d.uploader == nil || d.video == nil || len(fields) != 4 || fields["token"] == nil)) {
+	if root == "" || !valid || (!upload && string(fields["cmd"]) != `"remove"`) ||
+		(upload && (!d.cfg.Cloud.TimelapseUpload || d.uploader == nil || d.video == nil)) {
 		return false
 	}
-	var id, target string
+	var id, target, token string
 	if json.Unmarshal(fields["printId"], &id) != nil || json.Unmarshal(fields["file"], &target) != nil {
+		return false
+	}
+	if rawToken := fields["token"]; rawToken != nil {
+		if len(fields) != 4 || json.Unmarshal(rawToken, &token) != nil || !safeUploadText(token, 8192) {
+			return false
+		}
+	} else if upload || len(fields) != 3 {
 		return false
 	}
 	files, valid := d.timelapseFiles(ctx)
@@ -149,10 +156,6 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 			return false
 		}
 		if upload {
-			var token string
-			if json.Unmarshal(fields["token"], &token) != nil {
-				return false
-			}
 			return d.uploader.submit(ctx, localID, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
 		}
 		return d.backend.deleteFile(ctx, root, clip.Path)

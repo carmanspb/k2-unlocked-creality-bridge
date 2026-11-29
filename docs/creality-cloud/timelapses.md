@@ -48,7 +48,7 @@ The request carries a job reference and the clip reference supplied in the list.
 {"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":"example-job","file":"https://media.example.invalid/bracket.mp4","token":"<REDACTED>"}}}
 ```
 
-Use `cmd: "remove"` and omit `token` for the remove variant. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
+Use `cmd: "remove"` for removal. The token is optional for removal and required for upload. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
 
 The tested Cloud upload flow sends JSON to `/api/cxy/v2/device/preSubmitTimelapse`. This example shows the request body. The digest and device identity are placeholders.
 

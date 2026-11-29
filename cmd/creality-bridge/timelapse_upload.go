@@ -217,14 +217,19 @@ func (u *timelapseUploads) upload(ctx context.Context, source, name string, size
 	}
 	local := *u.local
 	local.Timeout = 0
+	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := local.Do(req)
 	if err != nil {
+		return "", errVideoUpload
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
 		return "", errVideoUpload
 	}
 	hash := md5.New()
 	count, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(resp.Body, size+1))
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || copyErr != nil || count != size {
+	if copyErr != nil || count != size {
 		return "", errVideoUpload
 	}
 	digest := hash.Sum(nil)
