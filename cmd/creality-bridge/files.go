@@ -84,20 +84,18 @@ func (m *moonraker) deleteFile(ctx context.Context, root, name string) bool {
 }
 
 func (m *moonraker) deleteGcodes(ctx context.Context, targets []json.RawMessage, prefix string) bool {
-	if len(targets) == 0 || len(targets) > 100 {
+	if len(targets) == 0 || len(targets) > 32 {
 		return false
 	}
 	names := make([]string, 0, len(targets))
 	seen := make(map[string]bool, len(targets))
 	for _, target := range targets {
 		name, ok := localFile(target, prefix)
-		if !ok {
+		if !ok || seen[name] {
 			return false
 		}
-		if !seen[name] {
-			names = append(names, name)
-			seen[name] = true
-		}
+		names = append(names, name)
+		seen[name] = true
 	}
 	files, err := m.gcodeCatalog(ctx)
 	if err != nil {

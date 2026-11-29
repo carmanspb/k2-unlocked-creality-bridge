@@ -174,8 +174,9 @@ func TestCloudLocalFileDeletion(t *testing.T) {
 	}{
 		{`{"deleteLocalFiles":["/local/second.gcode","/local/../escape.gcode"]}`, `{"code":-1}`, 0},
 		{`{"deleteLocalFiles":["/local/second.gcode","/local/read-only.gcode"]}`, `{"code":-1}`, 0},
+		{`{"deleteLocalFiles":["/local/second.gcode","/local/second.gcode"]}`, `{"code":-1}`, 0},
 		{`{"opGcodeFile":"deletebox:/local/sub/first #.gcode"}`, `{"code":0}`, 1},
-		{`{"deleteLocalFiles":["/local/second.gcode","/local/second.gcode"]}`, `{"code":0}`, 2},
+		{`{"deleteLocalFiles":["/local/second.gcode"]}`, `{"code":0}`, 2},
 	} {
 		for range 2 {
 			_, reply, publications := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false,
