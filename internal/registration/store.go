@@ -1,6 +1,8 @@
 package registration
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -81,7 +83,48 @@ func saveCredentials(cfg Config, result modelRegistration) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(cfg.StateDir, ".cloud-credentials-*")
+	return writePrivateState(cfg.StateDir, credentialsFile, data)
+}
+
+// MediaTokenStore keeps the app's media token bound to a saved registration.
+type MediaTokenStore struct {
+	dir, owner string
+}
+
+type mediaTokenState struct {
+	Owner string `json:"owner"`
+	Token string `json:"token"`
+}
+
+const mediaTokenFile = "cloud-media-token.json"
+
+func NewMediaTokenStore(cfg Config, registrationToken string) MediaTokenStore {
+	owner := sha256.Sum256([]byte("creality-media-token\x00" + cfg.Cloud.Region + "\x00" + registrationToken))
+	return MediaTokenStore{cfg.StateDir, hex.EncodeToString(owner[:])}
+}
+
+func (store MediaTokenStore) Load() string {
+	data, err := readRegularFile(filepath.Join(store.dir, mediaTokenFile), true)
+	var state mediaTokenState
+	if err != nil || json.Unmarshal(data, &state) != nil || state.Owner != store.owner || !validText(state.Token, 8192) {
+		return ""
+	}
+	return state.Token
+}
+
+func (store MediaTokenStore) Save(token string) error {
+	if !validText(token, 8192) {
+		return errors.New("invalid Cloud media token")
+	}
+	data, err := json.Marshal(mediaTokenState{store.owner, token})
+	if err != nil {
+		return err
+	}
+	return writePrivateState(store.dir, mediaTokenFile, data)
+}
+
+func writePrivateState(dir, name string, data []byte) error {
+	file, err := os.CreateTemp(dir, "."+name+"-*")
 	if err != nil {
 		return err
 	}
@@ -97,15 +140,15 @@ func saveCredentials(cfg Config, result modelRegistration) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := os.Rename(file.Name(), filepath.Join(cfg.StateDir, credentialsFile)); err != nil {
+	if err := os.Rename(file.Name(), filepath.Join(dir, name)); err != nil {
 		return err
 	}
-	dir, err := os.Open(cfg.StateDir)
+	directory, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
-	return dir.Sync()
+	defer directory.Close()
+	return directory.Sync()
 }
 
 // OpenSession loads matching credentials and reserves the account for one local process.

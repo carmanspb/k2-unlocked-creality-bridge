@@ -34,6 +34,7 @@ type cloudVideo struct {
 	wake           chan struct{}
 	cancel         context.CancelFunc
 	online         atomic.Bool
+	saveToken      func(string) error
 }
 
 func newCloudVideo(region, camera string) *cloudVideo {
@@ -95,13 +96,16 @@ func (v *cloudVideo) deviceName() string {
 	return location[strings.LastIndex(location, "/")+1:]
 }
 
-func (v *cloudVideo) update(token string, enabled *bool) {
+func (v *cloudVideo) update(token string, enabled *bool) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if (token == "" || v.token == token) && (enabled == nil || v.enabled == *enabled) {
-		return
+		return true
 	}
-	if token != "" {
+	if token != "" && v.token != token {
+		if v.saveToken != nil && v.saveToken(token) != nil {
+			return false
+		}
 		v.token = token
 	}
 	if enabled != nil {
@@ -114,6 +118,7 @@ func (v *cloudVideo) update(token string, enabled *bool) {
 	case v.wake <- struct{}{}:
 	default:
 	}
+	return true
 }
 
 func (v *cloudVideo) recognizes(params map[string]json.RawMessage) bool {
@@ -147,7 +152,9 @@ func (v *cloudVideo) command(params map[string]json.RawMessage) []byte {
 			return controlReply(false)
 		}
 		enabled := string(raw) == "1"
-		v.update(token, &enabled)
+		if !v.update(token, &enabled) {
+			return controlReply(false)
+		}
 		if enabled {
 			return []byte(`{"code":0,"livestream":1}`)
 		}
@@ -156,8 +163,7 @@ func (v *cloudVideo) command(params map[string]json.RawMessage) []byte {
 	if len(params) != 1 || token == "" {
 		return controlReply(false)
 	}
-	v.update(token, nil)
-	return controlReply(true)
+	return controlReply(v.update(token, nil))
 }
 
 func (v *cloudVideo) sharedToken(body []byte) {

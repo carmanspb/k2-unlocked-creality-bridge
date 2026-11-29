@@ -180,3 +180,30 @@ func TestConfigServicePorts(t *testing.T) {
 		})
 	}
 }
+
+func TestMediaTokenStoreRestoresOnlyMatchingRegistration(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir(), Cloud: CloudConfig{Region: "global"}}
+	const registration = "synthetic-registration"
+	const media = "synthetic-media-token"
+	store := NewMediaTokenStore(cfg, registration)
+	if err := store.Save(media); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewMediaTokenStore(cfg, registration).Load(); got != media {
+		t.Fatal("matching registration did not restore the media token")
+	}
+	if got := NewMediaTokenStore(cfg, "other-registration").Load(); got != "" {
+		t.Fatal("another registration restored the media token")
+	}
+	path := filepath.Join(cfg.StateDir, mediaTokenFile)
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("media token store permissions: %v, %v", info, err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if store.Load() != "" {
+		t.Fatal("public token file was accepted")
+	}
+}
