@@ -94,3 +94,66 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		t.Fatalf("unexpected empty history: %s; deletes=%d", reply, deletes)
 	}
 }
+
+func TestTimelapseHistoryPagination(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/server/files/list" || r.URL.Query().Get("root") != "timelapse" {
+			t.Error("unexpected Moonraker query")
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"result":[
+			{"path":"old.mp4","size":1,"modified":1,"permissions":"r"},
+			{"path":"e.mp4","size":1,"modified":2,"permissions":"r"},
+			{"path":"c.mp4","size":1,"modified":2,"permissions":"r"},
+			{"path":"a.mp4","size":1,"modified":2,"permissions":"r"},
+			{"path":"d.mp4","size":1,"modified":2,"permissions":"r"},
+			{"path":"b.mp4","size":1,"modified":2,"permissions":"r"},
+			{"path":"ignored.mp4","size":1,"modified":3,"permissions":"w"},
+			{"path":"a.png","size":1,"modified":3,"permissions":"r"}
+		]}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge := &rpcDispatcher{backend: backend, cfg: registration.Config{Printer: registration.PrinterConfig{
+		TimelapseRoot: "timelapse", MediaBaseURL: "https://media.example.invalid",
+	}}}
+	expected := [][]string{{"a", "b", "c", "d", "e"}, {"old"}, {}}
+	for index, names := range expected {
+		page := index + 1
+		reply := bridge.timelapsePage(context.Background(), map[string]json.RawMessage{
+			"getElapseInfor": json.RawMessage("1"),
+			"pageNo":         json.RawMessage(fmt.Sprint(page)),
+		})
+		var history struct {
+			PageNo     int
+			TotalPages int `json:"total_pages"`
+			TotalPrint int
+			Content    []struct{ GcodeName string }
+		}
+		if json.Unmarshal(reply, &history) != nil || history.PageNo != page || history.TotalPages != 2 ||
+			history.TotalPrint != 6 || history.Content == nil || len(history.Content) != len(names) {
+			t.Fatalf("unexpected page %d: %s", page, reply)
+		}
+		for i, name := range names {
+			if history.Content[i].GcodeName != name {
+				t.Fatalf("page %d item %d = %q, want %q", page, i, history.Content[i].GcodeName, name)
+			}
+		}
+	}
+}
+
+func TestTimelapseControlRejectsMissingReferenceBeforeBackendLookup(t *testing.T) {
+	bridge := &rpcDispatcher{cfg: registration.Config{Printer: registration.PrinterConfig{TimelapseRoot: "timelapse"}}}
+	for _, body := range []json.RawMessage{
+		json.RawMessage(`{"cmd":"remove","printId":null,"file":"https://media.example.invalid/clip.mp4"}`),
+		json.RawMessage(`{"cmd":"remove","printId":"fixture-job","file":""}`),
+	} {
+		if bridge.timelapseControl(context.Background(), body) {
+			t.Fatal("accepted a removal without a complete clip reference")
+		}
+	}
+}

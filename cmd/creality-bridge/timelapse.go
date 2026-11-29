@@ -155,7 +155,8 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 		return false
 	}
 	var id, target, token string
-	if json.Unmarshal(fields["printId"], &id) != nil || json.Unmarshal(fields["file"], &target) != nil {
+	if json.Unmarshal(fields["printId"], &id) != nil || json.Unmarshal(fields["file"], &target) != nil ||
+		!safeUploadText(id, 1024) || target == "" {
 		return false
 	}
 	if rawToken := fields["token"]; rawToken != nil {
