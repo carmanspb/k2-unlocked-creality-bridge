@@ -4,9 +4,12 @@ import (
 	"context"
 	"flag"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
@@ -44,7 +47,12 @@ func main() {
 		logger.Info("Moonraker ready")
 	}
 	if *checkCamera {
-		_, capabilities, err := cameraSignalEndpoint(ctx, cfg.Printer.CameraBaseURL)
+		base, err := configuredCameraOrigin(ctx, cfg)
+		if err != nil {
+			logger.Error("camera address check failed", "error", err)
+			os.Exit(1)
+		}
+		_, capabilities, err := cameraSignalEndpoint(ctx, base)
 		if err != nil {
 			logger.Error("camera check failed", "error", err)
 			os.Exit(1)
@@ -66,4 +74,25 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+func configuredCameraOrigin(ctx context.Context, cfg registration.Config) (string, error) {
+	if cfg.Printer.CameraPort == 0 {
+		return cfg.Printer.CameraBaseURL, nil
+	}
+	broker, err := brokerURL(cfg.Cloud)
+	if err != nil {
+		return "", err
+	}
+	endpoint, err := url.Parse(broker)
+	if err != nil {
+		return "", err
+	}
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", endpoint.Host)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	return serviceOrigin(conn.LocalAddr().(*net.TCPAddr).IP.String(), cfg.Printer.CameraPort), nil
 }

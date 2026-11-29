@@ -10,7 +10,7 @@
       "native_cfs": true,
       "cfs_model": "MF003"
     },
-    "camera_base_url": "http://127.0.0.1:1984",
+    "camera_port": 1984,
     "timelapse_root": "timelapse",
     "media_port": 17128
   },

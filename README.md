@@ -45,7 +45,7 @@ Keep the configuration and state directory stable across service restarts. Chang
 | `printer.timelapse_root` | Set the name of the registered Moonraker timelapse root served by the media origin. |
 | `cloud.download_hosts` | List the exact HTTPS hosts the bridge can use to download Cloud print files. |
 | `cloud.file_previews`, `cloud.timelapse_upload`, and `cloud.file_rename` | Enable these operations individually when needed. See the [file](docs/creality-cloud/print-files.md) and [timelapse](docs/creality-cloud/timelapses.md) configuration notes. |
-| `printer.camera_base_url` | Set the same-host camera service origin to enable Cloud offer and ICE forwarding. See the [camera signaling limits](docs/creality-cloud/video-signaling.md). |
+| `printer.camera_port` | Set the camera signaling port. The bridge uses its Cloud connection’s local IP to reach the camera. See the [camera signaling limits](docs/creality-cloud/video-signaling.md). |
 
 Use the [verification handoff](docs/creality-cloud/verification.md) for client checks and current protocol gaps.
 

@@ -109,8 +109,8 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	listener.SetDeadline(time.Now().Add(10 * time.Second))
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
-	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, IP: "192.0.2.55", Controls: registration.ControlConfig{NativeCFS: true}}}
-	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
+	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, CameraPort: 1984, IP: "192.0.2.55", Controls: registration.ControlConfig{NativeCFS: true}}}
+	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, video: newCloudVideo("global", ""), completed: make(map[string]rpcReply)}
 	// Seed a completed request from the previous transport.
 	// The TK catalog belongs to the bridge session across broker reconnects.
 	dispatcher.tkCatalog = make([]gcodeFile, 6)
@@ -206,7 +206,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	initial := readPublication()
 	// Sanitized device_declaration output from the Python PC profile, plus
 	// its status-source fields. Heater limits arrive once Moonraker is ready.
-	const offline = `{"camera":0,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":0}`
+	const offline = `{"camera":1,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":0}`
 	if initial.TopicName != attributesTopic || string(initial.Payload) != offline {
 		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
@@ -343,6 +343,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	case <-finished:
 	default:
 		t.Fatal("session returned before its download stopped")
+	}
+	if dispatcher.video.camera != "http://127.0.0.1:1984" {
+		t.Fatalf("camera did not use the MQTT connection's local address: %s", dispatcher.video.camera)
 	}
 	if progress, available := dispatcher.transfers.downloadProgress(); available {
 		t.Fatalf("disconnected session retained progress: %d", progress)

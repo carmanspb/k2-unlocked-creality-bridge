@@ -23,6 +23,7 @@ type Config struct {
 }
 
 type PrinterConfig struct {
+	CameraPort      int           `json:"camera_port"`
 	CameraBaseURL   string        `json:"camera_base_url"`
 	TimelapseRoot   string        `json:"timelapse_root"`
 	MediaPort       int           `json:"media_port"`
@@ -129,6 +130,9 @@ func (cfg Config) validate() error {
 	}
 	if cfg.Printer.TimelapseRoot != "" && (!mediaRootPattern.MatchString(cfg.Printer.TimelapseRoot) || !hasMedia) {
 		return errors.New("printer.timelapse_root requires a simple Moonraker root name and a media port or base URL")
+	}
+	if cfg.Printer.CameraPort < 0 || cfg.Printer.CameraPort > 65535 || (cfg.Printer.CameraPort != 0 && cfg.Printer.CameraBaseURL != "") {
+		return errors.New("printer.camera_port must be 1..65535 when set and cannot be combined with printer.camera_base_url")
 	}
 	if cfg.Printer.CameraBaseURL != "" {
 		camera, err := url.Parse(cfg.Printer.CameraBaseURL)

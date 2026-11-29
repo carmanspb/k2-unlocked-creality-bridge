@@ -76,7 +76,7 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	transfers := newCloudTransfers(cfg.Cloud.DownloadHosts, backend, logger)
 	defer transfers.close()
 	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, transfers: transfers, completed: make(map[string]rpcReply)}
-	if cfg.Printer.CameraBaseURL != "" || cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
+	if cfg.Printer.CameraPort != 0 || cfg.Printer.CameraBaseURL != "" || cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
 		dispatcher.video = newCloudVideo(cfg.Cloud.Region, cfg.Printer.CameraBaseURL)
 		mediaTokens := registration.NewMediaTokenStore(cfg, token)
 		dispatcher.video.token = mediaTokens.Load()
@@ -160,7 +160,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 	cfg.Printer.IP = *localIP.Load()
 	if port := cfg.Printer.MediaPort; port != 0 {
-		cfg.Printer.MediaBaseURL = "http://" + net.JoinHostPort(cfg.Printer.IP, strconv.Itoa(port))
+		cfg.Printer.MediaBaseURL = serviceOrigin(cfg.Printer.IP, port)
 	}
 	if dispatcher.cfg.Printer.MediaBaseURL != cfg.Printer.MediaBaseURL {
 		for i := len(dispatcher.order) - 1; i >= 0; i-- {
@@ -169,6 +169,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 		}
 		dispatcher.cfg.Printer.MediaBaseURL = cfg.Printer.MediaBaseURL
+	}
+	if dispatcher.video != nil && cfg.Printer.CameraPort != 0 {
+		dispatcher.video.camera = serviceOrigin(cfg.Printer.IP, cfg.Printer.CameraPort)
 	}
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		done := make(chan struct{})
@@ -416,4 +419,8 @@ func waitMQTT(ctx context.Context, operation mqtt.Token) error {
 	case <-timer.C:
 		return errMQTTTimeout
 	}
+}
+
+func serviceOrigin(address string, port int) string {
+	return "http://" + net.JoinHostPort(address, strconv.Itoa(port))
 }
