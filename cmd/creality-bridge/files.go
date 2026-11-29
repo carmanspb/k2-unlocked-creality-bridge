@@ -223,7 +223,11 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			}
 		}
 		if _, ok := localFile(raw, "deletebox:"); ok {
-			return controlReply(len(params) == 1 && d.backend.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:")), nil, true
+			if len(params) != 1 || !d.backend.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:") {
+				return controlReply(false), nil, true
+			}
+			reply, attrs := d.filePage(ctx, 0, true, false)
+			return reply, attrs, true
 		}
 		name, ok := localFile(raw, "printbox:")
 		id, assignments, optionsOK := printOptions(params, "opGcodeFile", d.cfg.Printer.Controls.NativeCFS)
@@ -308,8 +312,11 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 	}
 	if raw, exists := params["deleteLocalFiles"]; exists && method == "set" {
 		var targets []json.RawMessage
-		ok := json.Unmarshal(raw, &targets) == nil && d.backend.deleteGcodes(ctx, targets, "")
-		return controlReply(ok), nil, true
+		if len(params) != 1 || json.Unmarshal(raw, &targets) != nil || !d.backend.deleteGcodes(ctx, targets, "") {
+			return controlReply(false), nil, true
+		}
+		reply, attrs := d.filePage(ctx, 0, true, false)
+		return reply, attrs, true
 	}
 
 	return nil, nil, false

@@ -124,7 +124,8 @@ func TestCloudLocalFileDeletion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list":
-			fmt.Fprint(w, `{"result":[{"path":"sub/first #.gcode","permissions":"rw"},{"path":"second.gcode","permissions":"rw"},{"path":"read-only.gcode","permissions":"r"}]}`)
+			files := []gcodeFile{{Path: "sub/first #.gcode", Permissions: "rw"}, {Path: "second.gcode", Permissions: "rw"}, {Path: "read-only.gcode", Permissions: "r"}}
+			json.NewEncoder(w).Encode(map[string]any{"result": files[len(deleted):]})
 		case r.Method == http.MethodDelete:
 			deleted = append(deleted, r.URL.Path)
 			fmt.Fprintf(w, `{"result":{"action":"delete_file","item":{"root":"gcodes","path":%q}}}`, strings.TrimPrefix(r.URL.Path, "/server/files/gcodes/"))
@@ -149,9 +150,21 @@ func TestCloudLocalFileDeletion(t *testing.T) {
 		{`{"deleteLocalFiles":["/local/second.gcode","/local/second.gcode"]}`, `{"code":0}`, 2},
 	} {
 		for range 2 {
-			_, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false,
+			_, reply, publications := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false,
 				[]byte(`{"method":"set","params":`+tc.params+`}`))
-			if string(reply) != tc.reply || len(deleted) != tc.count {
+			var refreshed struct {
+				Code  int
+				Files []gcodeFile `json:"pFileList"`
+			}
+			valid := string(reply) == tc.reply
+			if tc.count != 0 {
+				valid = json.Unmarshal(reply, &refreshed) == nil && refreshed.Code == 0 && len(refreshed.Files) == 3-tc.count
+				if len(publications) != 2 || !strings.Contains(string(publications[0]), "retGcodeFileInfo") ||
+					!strings.Contains(string(publications[1]), "pFileList") {
+					t.Fatalf("missing ordered catalog publications: %q", publications)
+				}
+			}
+			if !valid || len(deleted) != tc.count {
 				t.Fatalf("case %d returned %s with %d deletions", i, reply, len(deleted))
 			}
 		}
