@@ -126,7 +126,7 @@ func TestCloudDownload(t *testing.T) {
 			}
 			progress, _ := transfers.downloadProgress()
 			if test.badChecksum {
-				if len(actions) != 0 || progress == 100 {
+				if len(actions) != 0 || progress != 0 {
 					t.Fatalf("bad checksum uploaded: %v progress=%d", actions, progress)
 				}
 			} else if len(actions) == 0 || actions[0] != "upload" || progress != 100 ||

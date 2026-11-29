@@ -103,8 +103,15 @@ func (t *cloudTransfers) admit(ctx context.Context, source string, print bool, a
 	go func() {
 		defer close(job.done)
 		defer cancel()
-		if err := t.transfer(ctx, job); err != nil && ctx.Err() == nil && t.logger != nil {
-			t.logger.Warn("Creality Cloud file transfer failed")
+		if err := t.transfer(ctx, job); err != nil {
+			t.mu.Lock()
+			// A failed or cancelled transfer must not leave a partial percentage
+			// published as though the download were still running.
+			job.progress = 0
+			t.mu.Unlock()
+			if ctx.Err() == nil && t.logger != nil {
+				t.logger.Warn("Creality Cloud file transfer failed")
+			}
 		}
 	}()
 	return true
