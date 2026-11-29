@@ -1,12 +1,10 @@
 # K2 Unlocked Creality Bridge
 
-The Creality Bridge is an optional K2 Unlocked service for Creality Print on the local network and Creality Cloud. Production development is in the bootstrap stage. Installation and supported printer combinations will be documented after validation.
+The Creality Bridge is a component of [K2 Unlocked](https://github.com/carmanspb/k2-unlocked). It was created so people who switch their K2 printer to K2 Unlocked can keep using Creality Print over their local network and Creality Cloud for remote access.
 
-## Design
+The bridge uses Moonraker to submit print jobs, monitor and control prints, and read CFS status. It uses the K2 Unlocked camera service to stream live video to Creality Print and Creality Cloud.
 
-The planned Go service has two protocol adapters. The LAN adapter handles discovery, printer identity, job uploads, status and control for Creality Print. The Cloud adapter manages outbound Creality Cloud sessions. Both use one Moonraker subscription and one command dispatcher for printer and CFS operations.
-
-The K2 Unlocked camera service owns capture, encoding, snapshots, and WebRTC media sessions for all viewers. Mainsail and Fluidd use the camera service directly. The bridge translates Creality Print and Cloud video signaling into local camera session requests. The camera service sends the media and shares one encode among viewers using the same stream profile.
+The production bridge is in early development. Installation instructions and supported printer combinations will follow validation.
 
 ## Development
 
