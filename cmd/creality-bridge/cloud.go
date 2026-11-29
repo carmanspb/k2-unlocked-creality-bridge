@@ -107,6 +107,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 	dispatcher.mu.Lock()
 	dispatcher.tkCatalog = nil
+	clear(dispatcher.completed)
+	clear(dispatcher.order[:])
+	dispatcher.next = 0
 	dispatcher.mu.Unlock()
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		done := make(chan struct{})

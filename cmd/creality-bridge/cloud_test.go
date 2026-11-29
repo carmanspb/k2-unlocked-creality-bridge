@@ -74,6 +74,8 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	defer cancel()
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000001", MediaBaseURL: "http://media.example.invalid"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
+	// An earlier clean session may have used the same numeric request ID.
+	dispatcher.remember("42", rpcReply{body: controlReply(false)})
 	dispatcher.transfers = newCloudTransfers(nil, backend, nil)
 	defer dispatcher.transfers.close()
 	done := make(chan error, 1)
