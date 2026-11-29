@@ -155,7 +155,7 @@ PC tests exercised integer 0/1 requests for `cAutoFeed` and `cSelfTest`. The set
 
 ## Native Moonraker inventory
 
-Enable the versioned `box` object with `printer.controls.native_cfs`. The bridge publishes live inventory with printer status and handles `get cfsList` using a fresh backend query. It forwards the refill toggle to the native CFS runout-swap setting. The controller owns material matching and the eventual spool change. Cloud inventory also reports `same_material` groups for attached physical slots with matching material and color and a positive reported level. These groups describe inventory even when automatic refill is off.
+The bridge detects CFS through the backend’s versioned `box` object. The bridge publishes live inventory with printer status and handles `get cfsList` using a fresh backend query. It forwards the refill toggle to the native CFS runout-swap setting. The controller owns material matching and the eventual spool change. Cloud inventory also reports `same_material` groups for attached physical slots with matching material and color and a positive reported level. These groups describe inventory even when automatic refill is off.
 
 The native inventory provides box humidity and optional box temperature, per-slot material and color, the selected slot, and optional RFID percentage. A native percentage of 62 is represented as `filamentProgress: 0.62` in the TK report. A missing reading stays absent. The external holder's existence does not establish that a spool is attached. The native backend currently supplies no vendor RFID identifier or dryer activity code through this inventory path.
 

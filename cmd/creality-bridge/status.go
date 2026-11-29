@@ -31,26 +31,44 @@ func declaration(cfg registration.Config) map[string]any {
 	}
 }
 
-func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {
+type backendLimits struct {
+	MaxTemp         float64 `json:"max_temp"`
+	MaxSpeedPercent int     `json:"variable_max_speed_percent"`
+	MaxFlowPercent  int     `json:"variable_max_flow_percent"`
+}
+
+func configuredBackendLimits(ctx context.Context, backend *moonraker) map[string]backendLimits {
 	var status struct {
 		readiness
 		ConfigFile struct {
-			Settings map[string]struct {
-				MaxTemp float64 `json:"max_temp"`
-			}
+			Settings map[string]backendLimits
 		} `json:"configfile"`
 	}
 	if err := backend.query(ctx, url.Values{"webhooks": {"state"}, "configfile": {"settings"}}, &status); err != nil ||
 		status.Webhooks.State != "ready" {
 		return nil
 	}
+	return status.ConfigFile.Settings
+}
+
+func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {
 	limits := make(map[string]int)
-	for name, setting := range status.ConfigFile.Settings {
+	for name, setting := range configuredBackendLimits(ctx, backend) {
 		if value := setting.MaxTemp; value >= 1 && value <= 1000 {
 			limits[name] = int(value)
 		}
 	}
 	return limits
+}
+
+func (limits backendLimits) overrideLimits() (speed, flow int) {
+	if limits.MaxSpeedPercent > 0 && limits.MaxSpeedPercent <= 1<<31-1 {
+		speed = limits.MaxSpeedPercent
+	}
+	if limits.MaxFlowPercent > 0 && limits.MaxFlowPercent <= 1<<31-1 {
+		flow = limits.MaxFlowPercent
+	}
+	return speed, flow
 }
 
 type heaterReading struct {

@@ -4,11 +4,7 @@
     "mac": "020000000001",
     "firmware_version": "1.1.8.0",
     "controls": {
-      "peripheral_profile": "stock-k2",
-      "max_speed_percent": 300,
-      "max_flow_percent": 200,
-      "native_cfs": true,
-      "cfs_model": "MF003"
+      "peripheral_profile": "stock-k2"
     },
     "camera_port": 1984,
     "timelapse_root": "timelapse",

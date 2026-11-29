@@ -285,6 +285,10 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			return errors.New("Creality Cloud rejected a required MQTT subscription")
 		}
 	}
+	controls := registration.ControlConfig{PeripheralProfile: cfg.Printer.Controls.PeripheralProfile}
+	dispatcher.mu.Lock()
+	dispatcher.cfg.Printer.Controls = controls
+	dispatcher.mu.Unlock()
 	*readyAt = time.Now()
 	close(subscriptionsReady)
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
@@ -299,25 +303,30 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var previewFile, printImage string
 	var previewUntil time.Time
 	for {
-		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls)
+		probe := controls
+		probe.NativeCFS = true
+		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, probe)
+		_, controls.NativeCFS = attrs["cfsList"]
 		if errors.Is(err, errMoonrakerUnavailable) {
 			attrs = map[string]any{"connect": 0}
 		}
-		if err == nil && !backendReady {
-			delete(device, "maxNozzleTemp")
-			delete(device, "maxBedTemp")
-			for object, value := range configuredHeaterLimits(ctx, backend) {
-				switch object {
-				case "extruder":
-					device["maxNozzleTemp"] = value
-				case "heater_bed":
-					device["maxBedTemp"] = value
+		if err != nil {
+			backendReady = false
+			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
+		} else if !backendReady {
+			limits := configuredBackendLimits(ctx, backend)
+			controls.MaxSpeedPercent, controls.MaxFlowPercent = limits["gcode_macro _k2_override_limits"].overrideLimits()
+			for object, field := range map[string]string{"extruder": "maxNozzleTemp", "heater_bed": "maxBedTemp"} {
+				delete(device, field)
+				if value := limits[object].MaxTemp; value >= 1 && value <= 1000 {
+					device[field] = int(value)
 				}
 			}
+			backendReady = limits != nil
 		}
-		if attrs != nil {
-			backendReady = err == nil
-		}
+		dispatcher.mu.Lock()
+		dispatcher.cfg.Printer.Controls = controls
+		dispatcher.mu.Unlock()
 		if relative, ok := attrs["printFileImg"].(string); ok {
 			delete(attrs, "printFileImg")
 			if cfg.Printer.MediaBaseURL != "" {

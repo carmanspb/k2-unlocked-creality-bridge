@@ -61,7 +61,7 @@ python -m development_tools.printer_emulator --port 0 --stage-seconds 2 --durati
 
 The emulator serves synthetic G-code, generated PNG thumbnails, and the bundled [MP4 timelapse](fixtures/fixture_timelapse.mp4) through its loopback Moonraker file API. Set `printer.media_port` in the bridge config to serve those files to the Creality app through the bridge.
 
-With the native CFS profile, `fixture_multicolor.gcode` reports two tools through
+The emulator advertises its speed and flow limits through the Moonraker configuration query. With the native CFS profile, `fixture_multicolor.gcode` reports two tools through
 `BOX_PRINT_INFO`. Send both assignments in a Creality Cloud start request, for
 example source `T1A` to slot `T1B` and source `T1B` to `R1A`. The emulator
 validates the full map before starting the simulated print and shows the first

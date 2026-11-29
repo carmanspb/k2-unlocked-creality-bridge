@@ -34,12 +34,12 @@ The service requires an explicit `cloud.mqtt_transport` setting. Use `tcp` for t
 
 Keep the configuration and state directory stable across service restarts. Changes to the JSON take effect when the process restarts. Run the same `-config … -run` command from your service manager.
 
+The bridge detects CFS from the backend box inventory and reads speed and flow limits from the backend’s `_K2_OVERRIDE_LIMITS` macro settings.
+
 | Setting | When to set it |
 | --- | --- |
 | `chamber_heater` | Use the Moonraker object name for a configured chamber heater. |
 | `printer.controls.peripheral_profile` | Select the profile matching the backend's fans and LED. |
-| `printer.controls.max_speed_percent` and `max_flow_percent` | Set explicit override limits. Zero disables the corresponding control. |
-| `printer.controls.native_cfs` and `cfs_model` | Enable the native CFS API and provide the accessory model when known. |
 | `printer.media_port` | Listen for Creality app file downloads backed by Moonraker. |
 | `printer.media_base_url` | Optional external media origin for existing deployments. Use either this setting or `printer.media_port`. |
 | `printer.timelapse_root` | Set the name of the registered Moonraker timelapse root served by the media origin. |

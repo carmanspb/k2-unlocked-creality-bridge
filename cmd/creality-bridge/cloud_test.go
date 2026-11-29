@@ -59,7 +59,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		t.Fatal("incomplete CFS replay fixture")
 	}
 	box := fixture.Backend.Result.Status["box"]
-	var nozzleTemperature, nozzleTarget atomic.Int32
+	var nozzleTemperature, nozzleTarget, overrideCommands atomic.Int32
 	nozzleTemperature.Store(24)
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -73,7 +73,8 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 				}
 			} else if r.URL.Query().Has("configfile") {
 				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
-					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120}}}}}}`)
+					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120},
+					"gcode_macro _k2_override_limits":{"variable_max_speed_percent":130,"variable_max_flow_percent":110}}}}}}`)
 			} else if r.URL.Query().Get("box") == nativeCFSFields {
 				fmt.Fprintf(w, `{"result":{"status":{"box":%s}}}`, box)
 			} else {
@@ -89,6 +90,13 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 			fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128,"size":128}]}}`)
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
+		case "/printer/gcode/script":
+			var payload struct{ Script string }
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || (payload.Script != "M220 S130" && payload.Script != "M221 S110") {
+				t.Error("unexpected override command reaching Moonraker")
+			}
+			overrideCommands.Add(1)
+			fmt.Fprint(w, `{"result":"ok"}`)
 		case "/printer/print/pause":
 			pauses.Add(1)
 			fmt.Fprint(w, `{"result":"ok"}`)
@@ -109,7 +117,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	listener.SetDeadline(time.Now().Add(10 * time.Second))
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
-	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, CameraPort: 1984, IP: "192.0.2.55", Controls: registration.ControlConfig{NativeCFS: true}}}
+	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, CameraPort: 1984, IP: "192.0.2.55"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, video: newCloudVideo("global", ""), completed: make(map[string]rpcReply)}
 	// Seed a completed request from the previous transport.
 	// The TK catalog belongs to the bridge session across broker reconnects.
@@ -239,6 +247,31 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		json.Unmarshal(fixture.Steps[1].Body, &expectedInventory) != nil ||
 		!reflect.DeepEqual(inventory, expectedInventory) {
 		t.Fatalf("MQTT inventory did not match the reference: %s %s", packet.TopicName, packet.Payload)
+	}
+
+	for i, check := range []struct {
+		params string
+		ok     bool
+	}{
+		{`{"setFeedratePct":130}`, true},
+		{`{"setFeedratePct":131}`, false},
+		{`{"setFlowratePct":110}`, true},
+		{`{"setFlowratePct":111}`, false},
+	} {
+		id := fmt.Sprint(46 + i)
+		sendRequest(uint16(12+i), id, `{"method":"set","params":`+check.params+`}`)
+		for {
+			reply := readPublication()
+			if reply.TopicName == responsePrefix+id {
+				if string(reply.Payload) != string(controlReply(check.ok)) {
+					t.Fatalf("unexpected override reply: %s", reply.Payload)
+				}
+				break
+			}
+		}
+	}
+	if overrideCommands.Load() != 2 {
+		t.Fatal("Moonraker did not receive exactly the overrides within its limits")
 	}
 
 	sendRequest(10, "40", `{"method":"get","params":{"reqGcodeFile":1}}`)
