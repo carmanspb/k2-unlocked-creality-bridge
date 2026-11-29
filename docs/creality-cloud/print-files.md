@@ -60,7 +60,7 @@ The local selection format uses a catalog path. An existing file can be selected
 
 `{"method":"set","params":{"sendFile":"https://media.example.invalid/bracket.gcode.gz"}}` requests transfer without starting a print. A Cloud print request uses `print` for the URL and can carry a `printId`, `gcodeName`, CFS options, and self-test options.
 
-The request carries a URL. The printer-side client retrieves the file body over HTTP(S) with GET. The documented stock transfer uses the filename from `Content-Disposition` and checks `x-oss-hash-crc64ecma` against the downloaded bytes before any gzip decompression. The TK plugin-style transfer uses `Content-Length` and has a separate intake contract. A start acknowledgment does not report that the bytes arrived or that the job started. Viewer-side download of a printer-local G-code file and its authentication still need validation.
+The request carries a URL. The printer-side client retrieves the file body over HTTP(S) with GET. The documented stock transfer uses the filename from `Content-Disposition` and checks `x-oss-hash-crc64ecma` against the downloaded bytes before any gzip decompression. The TK plugin-style transfer uses `Content-Length` and has a separate intake contract. For a TK print download, the bridge uses the G-code name in the URL when available and falls back to a valid attachment filename for an opaque URL. A start acknowledgment does not report that the bytes arrived or that the job started. Viewer-side download of a printer-local G-code file and its authentication still need validation.
 
 ## Where thumbnail images come from
 

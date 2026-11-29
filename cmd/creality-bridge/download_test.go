@@ -30,13 +30,14 @@ func TestCloudDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		name, filename     string
-		print, badChecksum bool
-		bytes              []byte
+		name, filename             string
+		print, badChecksum, opaque bool
+		bytes                      []byte
 	}{
-		{"TK print", "fixture.gcode", true, false, []byte(gcode)},
-		{"stock gzip upload", "fixture.gcode.gz", false, false, zipped.Bytes()},
-		{"stock checksum mismatch", "fixture.gcode.gz", false, true, zipped.Bytes()},
+		{"TK print", "fixture.gcode", true, false, false, []byte(gcode)},
+		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, zipped.Bytes()},
+		{"stock gzip upload", "fixture.gcode.gz", false, false, false, zipped.Bytes()},
+		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, zipped.Bytes()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			received := make(chan string, 4)
@@ -81,7 +82,7 @@ func TestCloudDownload(t *testing.T) {
 			defer transfers.close()
 			transfers.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {
 				headers := make(http.Header)
-				if !test.print {
+				if !test.print || test.opaque {
 					headers.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", test.filename))
 					sum := crc64.Checksum(test.bytes, crc64.MakeTable(crc64.ECMA))
 					if test.badChecksum {
@@ -107,7 +108,12 @@ func TestCloudDownload(t *testing.T) {
 				if string(reply) != `{"code":-1}` || transfers.job != nil {
 					t.Fatal("unsupported mapping queued a download")
 				}
-				_, reply, attrs := d.dispatch(ctx, requestPrefix+"2", false, []byte(`{"method":"set","params":{"print":"https://files.example.test/fixture.gcode","gcodeName":"fixture.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":[],"printId":"fixture-job"}}`))
+				source := "https://files.example.test/" + test.filename
+				if test.opaque {
+					source = "https://files.example.test/object/fixture-key"
+				}
+				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":"fixture.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":[],"printId":"fixture-job"}}`, source)
+				_, reply, attrs := d.dispatch(ctx, requestPrefix+"2", false, []byte(body))
 				if string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != `{"printId":"fixture-job"}` {
 					t.Fatalf("Cloud print reply=%s attrs=%s", reply, attrs)
 				}

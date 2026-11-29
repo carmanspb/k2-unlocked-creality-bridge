@@ -180,10 +180,11 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		return errors.New("unexpected or oversized Cloud file response")
 	}
 	name := path.Base(job.url.Path)
-	if !job.print {
+	urlName := strings.TrimSuffix(strings.ToLower(name), ".gz")
+	if !job.print || path.Ext(urlName) != ".gcode" {
 		disposition, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
 		if err != nil || disposition != "attachment" || params["filename"] == "" {
-			return errors.New("missing stock Cloud attachment filename")
+			return errors.New("missing Cloud attachment filename")
 		}
 		name = params["filename"]
 	}
