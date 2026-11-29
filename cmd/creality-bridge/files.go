@@ -356,7 +356,8 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if err != nil {
 			return controlReply(false), nil, true
 		}
-		reply, attributes := d.filePage(ctx, int(page), method == "set" || d.cfg.Printer.MediaBaseURL != "", false)
+		app := method == "set" || d.cfg.Printer.MediaBaseURL != "" || d.cfg.Printer.Controls.PeripheralProfile == "stock-k2"
+		reply, attributes := d.filePage(ctx, int(page), app, false)
 		return reply, attributes, true
 	}
 	key := "queryParseGCode"
@@ -472,14 +473,14 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		legacyPath := !strings.ContainsAny(file.Path, ":;")
 		timestamp := int64(file.Modified)
 		modified := strconv.FormatInt(timestamp, 10)
-		if tk {
+		if !stock {
 			modified = strconv.FormatFloat(file.Modified, 'f', -1, 64)
 		}
 		if !stock && legacyPath {
 			fmt.Fprintf(&oldRecords, "/local:%s:%d:%s;", file.Path, file.Size, modified)
 		}
 		root := gcodeRoot
-		if stock && d.cfg.Printer.MediaBaseURL == "" {
+		if d.cfg.Printer.MediaBaseURL == "" {
 			root = "/local/"
 		}
 		row := map[string]any{"name": file.Path, "path": root + file.Path,

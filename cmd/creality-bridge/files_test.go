@@ -428,7 +428,7 @@ func TestAppFilePageUsesSessionCatalog(t *testing.T) {
 		}
 		files := make([]gcodeFile, 6)
 		for i := range files {
-			files[i] = gcodeFile{Path: fmt.Sprintf("fixture-%d.gcode", i), Permissions: "r"}
+			files[i] = gcodeFile{Path: fmt.Sprintf("fixture-%d.gcode", i), Permissions: "r", Modified: 1.5}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"result": files})
 	}))
@@ -437,13 +437,18 @@ func TestAppFilePageUsesSessionCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := rpcDispatcher{backend: backend}
-	_, _ = d.filePage(context.Background(), 0, true, false)
-	reply, _ := d.filePage(context.Background(), 1, true, false)
-	var page struct {
-		Files []struct{ Name string } `json:"pFileList"`
+	d := rpcDispatcher{
+		backend: backend,
+		cfg:     registration.Config{Printer: registration.PrinterConfig{Controls: registration.ControlConfig{PeripheralProfile: "stock-k2"}}},
 	}
-	if json.Unmarshal(reply, &page) != nil || len(page.Files) != 1 || page.Files[0].Name != "fixture-5.gcode" || queries.Load() != 1 {
+	_, _ = d.filePage(context.Background(), 0, true, false)
+	_, reply, _ := d.dispatch(context.Background(), requestPrefix+"1", false, []byte(`{"method":"get","params":{"reqGcodeFile":1}}`))
+	var page struct {
+		Files []struct{ Name, Path, Thumbnail string } `json:"pFileList"`
+	}
+	if json.Unmarshal(reply, &page) != nil || len(page.Files) != 1 || page.Files[0].Name != "fixture-5.gcode" ||
+		page.Files[0].Path != "/local/fixture-5.gcode" || page.Files[0].Thumbnail != "" ||
+		!bytes.Contains(reply, []byte("/local:fixture-5.gcode:0:1.5;")) || queries.Load() != 1 {
 		t.Fatalf("second page did not reuse the TK session catalog: %s", reply)
 	}
 	reply, publications := d.filePage(context.Background(), 2, true, false)
