@@ -336,6 +336,11 @@ func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawM
 		delete(inventory, "cfsList")
 		delete(inventory, "rackFilament")
 		delete(inventory, "same_material")
+		if d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" {
+			for _, key := range []string{"cAutoFeed", "cSelfTest", "cAutoUpdateFilament"} {
+				inventory[key] = 0
+			}
+		}
 		for key, value := range d.backend.cfsPreloadSettings(ctx) {
 			inventory[key] = value
 		}

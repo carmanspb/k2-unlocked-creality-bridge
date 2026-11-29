@@ -153,3 +153,30 @@ func TestExternalSpoolPreservesExplicitAttachment(t *testing.T) {
 		t.Fatalf("external spool = %s, error = %v", wire, err)
 	}
 }
+
+func TestPCCFSSettingsReplay(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("box") {
+		case nativeCFSFields:
+			fmt.Fprint(w, nativeInventoryFixture)
+		case "cloud_cfs_settings":
+			fmt.Fprint(w, `{"result":{"status":{"box":{"cloud_cfs_settings":{"cSelfTest":1}}}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, cfg: registration.Config{Printer: registration.PrinterConfig{
+		Controls: registration.ControlConfig{NativeCFS: true, CFSModel: "MF003", PeripheralProfile: "stock-k2"},
+	}}}
+	topic, reply, attributes := d.dispatch(context.Background(), requestPrefix+"1", false,
+		[]byte(`{"method":"get","params":{"cfsInfo":1}}`))
+	const expected = `{"autoRefill":1,"cAutoFeed":0,"cAutoUpdateFilament":0,"cSelfTest":1,"cfsName":"MF003","code":0,"result":{"autoRefill":1,"cAutoFeed":0,"cAutoUpdateFilament":0,"cSelfTest":1,"cfsName":"MF003"}}`
+	if topic != responsePrefix+"1" || string(reply) != expected || len(attributes) != 0 {
+		t.Fatalf("unexpected CFS settings reply: %s %s, attributes=%s", topic, reply, attributes)
+	}
+}
