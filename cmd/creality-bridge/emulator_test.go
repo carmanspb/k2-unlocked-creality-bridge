@@ -394,12 +394,15 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 
 	for index, step := range []struct {
 		feed, active int
+		slot         string
 		selected     bool
 	}{
-		{1, 1, true},
-		{0, 11, false},
+		{1, 1, "T1B", true},
+		{0, 11, "T1B", false},
+		{1, 1, "T0A", true},
+		{0, 11, "R1A", false},
 	} {
-		request := fmt.Sprintf(`{"method":"set","params":{"feed":%d,"cId":"T1B","feedStateTemp2":210}}`, step.feed)
+		request := fmt.Sprintf(`{"method":"set","params":{"feed":%d,"cId":%q,"feedStateTemp2":210}}`, step.feed, step.slot)
 		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 74+index), false, []byte(request))
 		if string(reply) != `{"code":0}` {
 			t.Fatalf("filament command %d returned %s", step.feed, reply)
@@ -413,12 +416,22 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				state := attrs["feedState"]
 				activeSeen = activeSeen || (state == step.active && attrs["feedStateProgress"] == 0 && attrs["feedStateTemp2"] == 210)
 				if activeSeen && state == 0 {
-					boxes, _ := attrs["cfsList"].([]map[string]any)
-					if len(boxes) == 1 {
-						slots, _ := boxes[0]["portList"].([]map[string]any)
-						verified = len(slots) == 4 && slots[1]["cId"] == "T1B" && slots[1]["selected"] == step.selected &&
-							attrs["feedStateProgress"] == 100 && attrs["feedStateTemp2"] == 210 && slots[1]["state"] == 0
+					var port map[string]any
+					expectedSlot := step.slot
+					if step.slot == "T1B" {
+						boxes, _ := attrs["cfsList"].([]map[string]any)
+						if len(boxes) == 1 {
+							slots, _ := boxes[0]["portList"].([]map[string]any)
+							if len(slots) == 4 {
+								port = slots[1]
+							}
+						}
+					} else {
+						expectedSlot = "R1A"
+						port, _ = attrs["rackFilament"].(map[string]any)
 					}
+					verified = port["cId"] == expectedSlot && port["selected"] == step.selected && port["state"] == 0 &&
+						attrs["feedStateProgress"] == 100 && attrs["feedStateTemp2"] == 210
 					break
 				}
 			}
@@ -430,7 +443,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		finish()
 		ticker.Stop()
 		if !verified {
-			t.Fatalf("filament command %d did not show expected activity and selection", step.feed)
+			t.Fatalf("filament command %d on %s did not show expected activity and selection", step.feed, step.slot)
 		}
 	}
 	for i, step := range []struct {
