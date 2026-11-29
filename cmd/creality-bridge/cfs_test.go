@@ -106,3 +106,24 @@ func TestNativeCFSSnapshotRejectsNotReady(t *testing.T) {
 		t.Fatal("converted native holder presence to filament attachment")
 	}
 }
+
+func TestNativeCFSInventoryOrdersBoxesByAddress(t *testing.T) {
+	refill := false
+	boxes := []nativeCFSBox{
+		{Address: 2, Online: true, Slots: []int{4, 5, 6, 7}},
+		{Address: 1, Online: true, Slots: []int{0, 1, 2, 3}},
+	}
+	status := nativeCFS{Version: 1, Revision: 6, DataReady: true, DriverReady: true, Refill: &refill, Boxes: boxes}
+	for index := range 8 {
+		status.Slots = append(status.Slots, nativeCFSSlot{Index: &index})
+	}
+	inventory, err := status.inventory("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordered := inventory["cfsList"].([]map[string]any)
+	if len(ordered) != 2 || ordered[0]["portList"].([]map[string]any)[0]["cId"] != "T1A" ||
+		ordered[1]["portList"].([]map[string]any)[0]["cId"] != "T2A" {
+		t.Fatalf("unexpected box order: %+v", ordered)
+	}
+}

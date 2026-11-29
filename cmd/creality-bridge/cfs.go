@@ -79,13 +79,13 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 			}
 		}
 	}
-	boxes := make([]map[string]any, 0, len(c.Boxes))
-	addresses := make(map[int]bool, len(c.Boxes))
+	var boxesByAddress [4]map[string]any
+	var addresses [4]bool
 	for _, box := range c.Boxes {
-		if box.Address < 1 || box.Address > 4 || addresses[box.Address] || len(box.Slots) != 4 {
+		if box.Address < 1 || box.Address > 4 || addresses[box.Address-1] || len(box.Slots) != 4 {
 			return nil, invalid
 		}
-		addresses[box.Address] = true
+		addresses[box.Address-1] = true
 		if !box.Online {
 			continue
 		}
@@ -107,7 +107,13 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 		if model != "" {
 			entry["type"] = model
 		}
-		boxes = append(boxes, entry)
+		boxesByAddress[box.Address-1] = entry
+	}
+	boxes := make([]map[string]any, 0, len(c.Boxes))
+	for _, box := range boxesByAddress {
+		if box != nil {
+			boxes = append(boxes, box)
+		}
 	}
 	refill := 0
 	if *c.Refill {
