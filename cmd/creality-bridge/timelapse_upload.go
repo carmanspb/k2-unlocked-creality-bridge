@@ -409,6 +409,10 @@ func (u *timelapseUploads) putTimelapse(ctx context.Context, address storageAddr
 }
 
 func (u *timelapseUploads) cloudJSON(req *http.Request, target any) error {
+	switch req.URL.Hostname() {
+	case "api.crealitycloud.com", "api.crealitycloud.cn":
+		req.Header.Set("User-Agent", registration.CloudUserAgent)
+	}
 	resp, err := u.cloud.Do(req)
 	if err != nil {
 		return errVideoUpload

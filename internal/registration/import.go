@@ -15,6 +15,9 @@ import (
 	"unicode/utf8"
 )
 
+// CloudUserAgent identifies the compatible client for Creality HTTP requests.
+const CloudUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
 const importPath = "/api/cxy/v2/device/user/importDevice"
 
 type Result string
@@ -122,7 +125,7 @@ func importModel(ctx context.Context, cfg Config, key string, client *http.Clien
 	// These compatibility headers are specific to the model-selecting import.
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	req.Header.Set("User-Agent", CloudUserAgent)
 	req.Header["__CXY_JWTOKEN_"] = []string{key}
 	req.Header["__CXY_OS_VER_"] = []string{"v0.0.1"}
 	req.Header["_CXY_OS_LANG_"] = []string{"1"}

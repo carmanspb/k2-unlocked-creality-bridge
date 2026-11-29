@@ -44,6 +44,9 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		hosts = append(hosts, req.URL.Host)
 		switch req.URL.Host {
 		case "api.crealitycloud.com":
+			if req.Header.Get("User-Agent") != registration.CloudUserAgent {
+				t.Error("Creality request is missing the compatible user agent")
+			}
 			var body struct {
 				Name string
 				Size int
@@ -144,6 +147,9 @@ func TestCloudTimelapsePreview(t *testing.T) {
 	u.cloud.Transport = downloadTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host {
 		case "api.crealitycloud.com":
+			if req.Header.Get("User-Agent") != registration.CloudUserAgent {
+				t.Error("Creality request is missing the compatible user agent")
+			}
 			var body struct {
 				LocalPrintID, FileName, ThumbnailMd5 string
 				Printer                              struct{ InternalName, Name string }
