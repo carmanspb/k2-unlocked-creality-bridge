@@ -207,10 +207,14 @@ func TestCloudLocalFileDeletion(t *testing.T) {
 
 func TestCloudRenameLocalFile(t *testing.T) {
 	moves := 0
+	var printState atomic.Value
+	printState.Store("standby")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"sub/old.gcode","permissions":"rw"},{"path":"existing.gcode","permissions":"r"}]}`)
+		case "/printer/objects/query":
+			fmt.Fprintf(w, `{"result":{"status":{"print_stats":{"state":%q,"filename":"sub/old.gcode"}}}}`, printState.Load())
 		case "/server/files/move":
 			moves++
 			var payload struct{ Source, Dest string }
@@ -254,6 +258,12 @@ func TestCloudRenameLocalFile(t *testing.T) {
 				t.Fatalf("case %d response=%s moves=%d attrs=%s", i, reply, moves, attrs)
 			}
 		}
+	}
+	printState.Store("paused")
+	_, reply, attrs := d.dispatch(context.Background(), requestPrefix+"20", false,
+		[]byte(`{"method":"set","params":{"opGcodeFile":"renamebox:/local:sub/old.gcode:new.gcode"}}`))
+	if string(reply) != `{"code":-1}` || moves != 2 || len(attrs) != 0 {
+		t.Fatalf("active file rename returned %s and issued %d moves", reply, moves)
 	}
 }
 

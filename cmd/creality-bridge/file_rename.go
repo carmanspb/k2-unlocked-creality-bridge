@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -25,6 +26,18 @@ func (d *rpcDispatcher) renameFile(ctx context.Context, source, dest string) boo
 	}) {
 		return false
 	}
+	var status struct {
+		PrintStats struct{ State, Filename string } `json:"print_stats"`
+	}
+	if d.backend.query(ctx, url.Values{"print_stats": {"state,filename,print_duration,info"}}, &status) != nil {
+		return false
+	}
+	job := status.PrintStats
+	if _, valid := jobStates[job.State]; !valid || (job.Filename != "" && !relativeFile(job.Filename)) ||
+		((job.State == "printing" || job.State == "paused") && (job.Filename == "" || job.Filename == source || job.Filename == dest)) {
+		return false
+	}
+	d.tkCatalog = nil
 	body, _ := json.Marshal(map[string]string{"source": "gcodes/" + source, "dest": "gcodes/" + dest})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.backend.baseURL+"/server/files/move", bytes.NewReader(body))
 	if err != nil {
