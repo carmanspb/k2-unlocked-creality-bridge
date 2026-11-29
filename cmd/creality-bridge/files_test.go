@@ -130,6 +130,7 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 		t.Fatalf("blocked path reply=%s starts=%d", reply, starts)
 	}
 	d.cfg.Printer.Controls.NativeCFS = true
+	d.cfg.Printer.Controls.PeripheralProfile = "stock-k2"
 	_, reply, attrs = d.dispatch(ctx, requestPrefix+"20", false,
 		[]byte(`{"method":"set","params":{"opGcodeFile":"printbox:/mnt/UDISK/printer_data/gcodes/sub/bracket + lid.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":[],"printId":"fixture-job","token":"fixture-token"}}`))
 	if string(reply) != `{"code":0}` || len(attrs) != 1 ||

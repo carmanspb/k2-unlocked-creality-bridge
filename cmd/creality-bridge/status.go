@@ -148,8 +148,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	}
 	reportPeripherals(extras, pins, attributes, telemetry)
 	if controls.PeripheralProfile == "stock-k2" {
-		var settings map[string]json.RawMessage
-		if backend.fileQuery(ctx, "/printer/print/preparation_options", nil, &settings) == nil {
+		if settings, err := backend.readPreparationOptions(ctx); err == nil {
 			for _, key := range []string{"enableSelfTest", "autoLeveling", "chatteringOpt"} {
 				if value := string(settings[key]); value == "0" || value == "1" {
 					attributes[key] = int(value[0] - '0')

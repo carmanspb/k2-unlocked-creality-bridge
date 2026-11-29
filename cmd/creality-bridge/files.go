@@ -169,6 +169,14 @@ func (m *moonraker) gcodeMetadata(ctx context.Context, name string) (gcodeMetada
 	return metadata, err
 }
 
+const preparationOptionsEndpoint = "/printer/print/preparation_options"
+
+func (m *moonraker) readPreparationOptions(ctx context.Context) (map[string]json.RawMessage, error) {
+	var options map[string]json.RawMessage
+	err := m.fileQuery(ctx, preparationOptionsEndpoint, nil, &options)
+	return options, err
+}
+
 func (d *rpcDispatcher) preparationOptions(ctx context.Context, params map[string]json.RawMessage) ([]byte, [][]byte, bool) {
 	if params["enableSelfTest"] == nil && params["autoLeveling"] == nil && params["chatteringOpt"] == nil {
 		return nil, nil, false
@@ -187,7 +195,7 @@ func (d *rpcDispatcher) preparationOptions(ctx context.Context, params map[strin
 		return controlReply(false), nil, true
 	}
 	body, err := json.Marshal(params)
-	if err != nil || d.backend.post(ctx, "/printer/print/preparation_options", string(body)) != nil {
+	if err != nil || d.backend.post(ctx, preparationOptionsEndpoint, string(body)) != nil {
 		return controlReply(false), nil, true
 	}
 	return controlReply(true), nil, true
@@ -271,6 +279,10 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		appStart := d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" &&
 			(len(params) > 1 || strings.HasPrefix(reference, "printbox:"+gcodeRoot))
 		if appStart {
+			_, err := d.backend.readPreparationOptions(ctx)
+			appStart = err == nil
+		}
+		if appStart {
 			options := make(map[string]json.RawMessage)
 			for _, key := range []string{"enableSelfTest", "printId"} {
 				if value := params[key]; value != nil {
@@ -279,9 +291,14 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			}
 			if len(options) != 0 {
 				body, err := json.Marshal(options)
-				if err != nil || d.backend.post(ctx, "/printer/print/preparation_options", string(body)) != nil {
+				if err != nil || d.backend.post(ctx, preparationOptionsEndpoint, string(body)) != nil {
 					return controlReply(false), nil, true
 				}
+			}
+		} else if d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" && string(params["enableSelfTest"]) == "1" {
+			reply, _, _ := d.preparationOptions(ctx, map[string]json.RawMessage{"enableSelfTest": params["enableSelfTest"]})
+			if string(reply) != string(controlReply(true)) {
+				return controlReply(false), nil, true
 			}
 		}
 		if d.backend.startPrint(ctx, name, assignments) != nil {
