@@ -304,11 +304,24 @@ func TestTimelapseHistoryUsesHostedCoverWithFilePreviews(t *testing.T) {
 		Gcode:     "sample.gcode",
 		cover:     "sample.png",
 	}
-	id := mediaRecordID(root, clip.gcodeFile)
-	uploader := newTimelapseUploads(cfg, "fixture-registration-token", http.DefaultClient, nil)
+	gcode := gcodeFile{Path: "sample.gcode", Size: 32, Modified: 1}
+	id := mediaRecordID("gcodes", gcode)
+	local := &http.Client{Transport: downloadTransport(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/server/files/metadata":
+			body = `{"result":{"filename":"sample.gcode","thumbnails":[{"relative_path":"sample.png","width":128,"height":128,"size":128}]}}`
+		case "/server/files/list":
+			body = `{"result":[{"path":"sample.gcode","size":32,"modified":1,"permissions":"r"}]}`
+		default:
+			t.Errorf("unexpected Moonraker request: %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	uploader := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
 	defer uploader.close()
 	uploader.previews[id] = cloudPreview{ID: "fixture-print", URL: coverURL}
-	d := &rpcDispatcher{cfg: cfg, uploader: uploader, video: newCloudVideo("global", "")}
+	d := &rpcDispatcher{cfg: cfg, backend: &moonraker{baseURL: "http://printer.invalid", client: local}, uploader: uploader, video: newCloudVideo("global", "")}
 	ctx := context.Background()
 	item := d.timelapseItem(ctx, ctx, root, clip)
 	media := item["elapsefiles"].([]map[string]any)[0]

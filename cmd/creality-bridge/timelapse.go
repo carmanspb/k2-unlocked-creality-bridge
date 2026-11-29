@@ -149,14 +149,15 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 	if relativeFile(clip.Gcode) && strings.EqualFold(path.Ext(clip.Gcode), ".gcode") {
 		item["gcodeFile"] = clip.Gcode
 		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
-		if thumbnail == "" {
-			_, thumbnail = d.preview(ctx, clip.Gcode)
-			if thumbnail != "" {
+		previewID := id
+		if thumbnail == "" || d.cfg.Cloud.FilePreviews {
+			if _, gcodeCover := d.preview(ctx, clip.Gcode); gcodeCover != "" {
+				thumbnail = gcodeCover
 				localPreview = cloudStockThumbnailPath(clip.Gcode)
+				previewID = d.timelapsePreviewID(ctx, id, clip)
 			}
 		}
 		if thumbnail != "" && (d.cfg.Cloud.FilePreviews || d.cfg.Cloud.TimelapseUpload) && d.uploader != nil && d.video != nil {
-			previewID := d.timelapsePreviewID(ctx, id, clip)
 			preview := d.uploader.previewForReply(ctx, wait, previewID, thumbnail, clip.Gcode, d.video.currentToken())
 			if preview.URL != "" {
 				item["printId"] = preview.ID
@@ -195,7 +196,7 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 
 // The reference uses the G-code's hosted print record for a timelapse that uses its cover.
 func (d *rpcDispatcher) timelapsePreviewID(ctx context.Context, clipID string, clip timelapseFile) string {
-	if !d.cfg.Cloud.FilePreviews || clip.cover != "" || !relativeFile(clip.Gcode) {
+	if !d.cfg.Cloud.FilePreviews || !relativeFile(clip.Gcode) {
 		return clipID
 	}
 	files, err := d.backend.gcodeCatalog(ctx)
