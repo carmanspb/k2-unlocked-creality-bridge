@@ -14,7 +14,7 @@ import (
 const nativeInventoryFixture = `{"result":{"status":{"box":{
 	"api_version":1,"api_revision":6,"data_ready":true,"driver_ready":true,
 	"loaded_slot":4,"runout_swap_enabled":true,
-	"boxes":[{"address":1,"online":true,"slots":[0,1,2,3],"humidity_pct":45.5,"temp_c":null}],
+	"boxes":[{"address":1,"online":true,"slots":[0,1,2,3],"humidity_pct":45.5,"temp_c":24.125}],
 	"slots":[{"index":1,"present":false},{"index":0,"present":true,"material":"PLA","color":"3366ff","rfid_percent":62,"brand":"Fixture maker","name":"Blue PLA"},
 	         {"index":2,"present":true,"material":"PLA","color":"3366ff","rfid_percent":0.25},{"index":3,"present":false},{"index":4,"external":true,"present":true,"brand":"Fixture maker","name":"Rack PLA"}]
 }}}}`
@@ -60,6 +60,7 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 			Result       struct {
 				CFSList []struct {
 					Humidity int
+					Temp     float64 `json:"cfsTemp"`
 					PortList []map[string]any
 				}
 				RackFilament map[string]any
@@ -71,7 +72,7 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 			t.Fatalf("unexpected RPC reply: %s", body)
 		}
 		box, rack := data.Result.CFSList[0], data.Result.RackFilament
-		if box.Humidity != 45 || len(box.PortList) != 4 ||
+		if box.Humidity != 45 || box.Temp != 24.12 || len(box.PortList) != 4 ||
 			box.PortList[0]["cId"] != "T1A" || box.PortList[0]["filamentProgress"] != .62 || box.PortList[2]["filamentProgress"] != float64(0) ||
 			box.PortList[0]["filamentsColor"] != "#FF3366FF" || box.PortList[0]["selected"] != false ||
 			box.PortList[0]["cBrandName"] != "Fixture maker" || box.PortList[0]["name"] != "Blue PLA" ||

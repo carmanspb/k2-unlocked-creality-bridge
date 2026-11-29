@@ -120,7 +120,7 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 			entry["humidity"] = int(*box.Humidity)
 		}
 		if box.Temperature != nil && *box.Temperature >= -100 && *box.Temperature <= 150 {
-			entry["cfsTemp"] = *box.Temperature
+			entry["cfsTemp"] = cfsWireDecimal(*box.Temperature)
 		}
 		if compat := box.Compatibility; compat != nil {
 			entry["type"], entry["sn"], entry["drierState"], entry["ac"] = compat.Type, compat.Serial, compat.DrierState, compat.AC
@@ -163,9 +163,13 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 
 func formatFilamentProgress(port map[string]any) {
 	if level, ok := port["filamentProgress"].(float64); ok {
-		rounded, _ := strconv.ParseFloat(strconv.FormatFloat(level, 'f', 2, 64), 64)
-		port["filamentProgress"] = rounded
+		port["filamentProgress"] = cfsWireDecimal(level)
 	}
+}
+
+func cfsWireDecimal(value float64) float64 {
+	rounded, _ := strconv.ParseFloat(strconv.FormatFloat(value, 'f', 2, 64), 64)
+	return rounded
 }
 
 func refillGroups(boxes []map[string]any) [][]any {
@@ -197,7 +201,7 @@ func refillGroups(boxes []map[string]any) [][]any {
 }
 
 // legacyBoxes provides the material-box attributes consumed by the Cloud app.
-func legacyBoxes(boxes []map[string]any) map[string]any {
+func (c nativeCFS) legacyBoxes(boxes []map[string]any) map[string]any {
 	materialBoxes := make([]map[string]any, 0, len(boxes))
 	for _, box := range boxes {
 		ports := box["portList"].([]map[string]any)
@@ -237,8 +241,13 @@ func legacyBoxes(boxes []map[string]any) map[string]any {
 		if humidity, ok := box["humidity"]; ok {
 			entry["humidity"] = humidity
 		}
-		if temperature, ok := box["cfsTemp"]; ok {
-			entry["temp"] = temperature
+		if _, ok := box["cfsTemp"]; ok {
+			for _, native := range c.Boxes {
+				if native.Address == address {
+					entry["temp"] = *native.Temperature
+					break
+				}
+			}
 		}
 		materialBoxes = append(materialBoxes, entry)
 	}
