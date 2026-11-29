@@ -84,6 +84,23 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 	if string(reply) != `{"code":-1}` || starts != 1 {
 		t.Fatalf("blocked path reply=%s starts=%d", reply, starts)
 	}
+	d.cfg.Printer.Controls.NativeCFS = true
+	_, reply, attrs = d.dispatch(ctx, requestPrefix+"20", false,
+		[]byte(`{"method":"set","params":{"opGcodeFile":"printbox:/mnt/UDISK/printer_data/gcodes/sub/bracket + lid.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":[],"printId":"fixture-job","token":"fixture-token"}}`))
+	if string(reply) != `{"code":0}` || len(attrs) != 1 ||
+		string(attrs[0]) != `{"opGcodeFile":"printbox:/local/sub/bracket + lid.gcode","printId":"fixture-job"}` || starts != 2 {
+		t.Fatalf("app print reply=%s attrs=%s starts=%d", reply, attrs, starts)
+	}
+	for i, options := range []string{
+		`"enableSelfTest":1`, `"filamentsList":[{"filamentId":"T1A","cId":"T1B"}]`,
+		`"filamentsList":null`, `"unknown":0`,
+	} {
+		_, reply, _ = d.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 21+i), false,
+			[]byte(`{"method":"set","params":{"opGcodeFile":"printbox:/local/sub/bracket + lid.gcode",`+options+`}}`))
+		if string(reply) != `{"code":-1}` || starts != 2 {
+			t.Fatalf("unsupported preparation reply=%s starts=%d", reply, starts)
+		}
+	}
 }
 
 func TestCloudLocalFileDeletion(t *testing.T) {

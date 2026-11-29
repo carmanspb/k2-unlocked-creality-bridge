@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
 type downloadTransport func(*http.Request) (*http.Response, error)
@@ -97,7 +99,19 @@ func TestCloudDownload(t *testing.T) {
 				transfers.admit(ctx, "https://files.example.test:8443/fixture.gcode", test.print) {
 				t.Fatal("accepted URL outside configured HTTPS origin")
 			}
-			if !transfers.admit(ctx, "https://files.example.test/"+test.filename, test.print) {
+			if test.print {
+				d := &rpcDispatcher{transfers: transfers, cfg: registration.Config{
+					Printer: registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true}},
+				}, completed: make(map[string]rpcReply)}
+				_, reply, _ := d.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"set","params":{"print":"https://files.example.test/fixture.gcode","filamentsList":[{"filamentId":"T1A","cId":"T1B"}]}}`))
+				if string(reply) != `{"code":-1}` || transfers.job != nil {
+					t.Fatal("unsupported mapping queued a download")
+				}
+				_, reply, attrs := d.dispatch(ctx, requestPrefix+"2", false, []byte(`{"method":"set","params":{"print":"https://files.example.test/fixture.gcode","gcodeName":"fixture.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":[],"printId":"fixture-job"}}`))
+				if string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != `{"printId":"fixture-job"}` {
+					t.Fatalf("Cloud print reply=%s attrs=%s", reply, attrs)
+				}
+			} else if !transfers.admit(ctx, "https://files.example.test/"+test.filename, false) {
 				t.Fatal("valid transfer not admitted")
 			}
 			select {

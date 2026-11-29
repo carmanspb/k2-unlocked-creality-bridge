@@ -154,10 +154,77 @@ func (m *moonraker) gcodeMetadata(ctx context.Context, name string) (gcodeMetada
 	return metadata, err
 }
 
+// Moonraker accepts a filename for print start. An empty CFS mapping leaves
+// slot selection to the backend. Explicit mappings and self-test need a backend contract.
+func printOptions(params map[string]json.RawMessage, source string, nativeCFS bool) (string, bool) {
+	var id string
+	for key, raw := range params {
+		switch key {
+		case source:
+		case "printId", "gcodeName", "token":
+			if (key == "gcodeName" && source != "print") || (key == "token" && source != "opGcodeFile") {
+				return "", false
+			}
+			limit := 255
+			if key == "token" {
+				limit = 8192
+			}
+			var value string
+			if json.Unmarshal(raw, &value) != nil || value == "" || len(value) > limit ||
+				strings.IndexFunc(value, unicode.IsControl) >= 0 {
+				return "", false
+			}
+			if key == "printId" {
+				id = value
+			}
+		case "enableSelfTest":
+			if string(raw) != "0" {
+				return "", false
+			}
+		case "enableCfs":
+			if string(raw) != "0" && !(string(raw) == "1" && nativeCFS) {
+				return "", false
+			}
+		case "filamentsList":
+			var assignments []json.RawMessage
+			if json.Unmarshal(raw, &assignments) != nil || assignments == nil || len(assignments) != 0 {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	return id, true
+}
+
 func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[string]json.RawMessage) ([]byte, [][]byte, bool) {
 	if method == "set" && (params["print"] != nil || params["sendFile"] != nil) {
 		reply, attributes := d.downloadRPC(ctx, params)
 		return reply, attributes, true
+	}
+	if raw := params["opGcodeFile"]; raw != nil && method == "set" {
+		if _, ok := localFile(raw, "deletebox:"); ok {
+			return controlReply(len(params) == 1 && d.backend.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:")), nil, true
+		}
+		name, ok := localFile(raw, "printbox:")
+		id, optionsOK := printOptions(params, "opGcodeFile", d.cfg.Printer.Controls.NativeCFS)
+		if !ok || !optionsOK {
+			return controlReply(false), nil, true
+		}
+		files, err := d.backend.gcodeCatalog(ctx)
+		if err != nil || !slices.ContainsFunc(files, func(file gcodeFile) bool { return file.Path == name }) {
+			return controlReply(false), nil, true
+		}
+		body, _ := json.Marshal(map[string]string{"filename": name})
+		if d.backend.post(ctx, "/printer/print/start", string(body)) != nil {
+			return controlReply(false), nil, true
+		}
+		fields := map[string]string{"opGcodeFile": "printbox:/local/" + name}
+		if id != "" {
+			fields["printId"] = id
+		}
+		attrs, _ := json.Marshal(fields)
+		return controlReply(true), [][]byte{attrs}, true
 	}
 	if len(params) != 1 {
 		return nil, nil, false
@@ -193,25 +260,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		ok := json.Unmarshal(raw, &targets) == nil && d.backend.deleteGcodes(ctx, targets, "")
 		return controlReply(ok), nil, true
 	}
-	if raw, exists := params["opGcodeFile"]; exists && method == "set" {
-		if _, ok := localFile(raw, "deletebox:"); ok {
-			return controlReply(d.backend.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:")), nil, true
-		}
-		name, ok := localFile(raw, "printbox:")
-		if !ok {
-			return controlReply(false), nil, true
-		}
-		files, err := d.backend.gcodeCatalog(ctx)
-		if err != nil || !slices.ContainsFunc(files, func(file gcodeFile) bool { return file.Path == name }) {
-			return controlReply(false), nil, true
-		}
-		body, _ := json.Marshal(map[string]string{"filename": name})
-		if d.backend.post(ctx, "/printer/print/start", string(body)) != nil {
-			return controlReply(false), nil, true
-		}
-		attrs, _ := json.Marshal(map[string]string{"opGcodeFile": "printbox:/local/" + name})
-		return controlReply(true), [][]byte{attrs}, true
-	}
+
 	return nil, nil, false
 }
 

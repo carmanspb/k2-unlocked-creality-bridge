@@ -22,7 +22,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 const maxPrintBytes int64 = 128 * 1024 * 1024
@@ -309,13 +308,15 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 		key = "sendFile"
 	}
 	print := key == "print"
-	var source, printID string
-	if len(params) > 2 || json.Unmarshal(params[key], &source) != nil {
+	var source string
+	if json.Unmarshal(params[key], &source) != nil || (!print && len(params) != 1) {
 		return controlReply(false), nil
 	}
-	if len(params) == 2 {
-		if !print || json.Unmarshal(params["printId"], &printID) != nil || printID == "" ||
-			len(printID) > 255 || strings.IndexFunc(printID, unicode.IsControl) >= 0 {
+	var printID string
+	if print {
+		var ok bool
+		printID, ok = printOptions(params, key, d.cfg.Printer.Controls.NativeCFS)
+		if !ok {
 			return controlReply(false), nil
 		}
 	}
