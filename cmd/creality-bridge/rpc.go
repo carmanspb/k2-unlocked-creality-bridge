@@ -31,6 +31,7 @@ type rpcReply struct {
 type rpcDispatcher struct {
 	mu                sync.Mutex
 	fanReadbacks      atomic.Uint32
+	statusRefresh     chan struct{}
 	backendCompatible bool
 	completed         map[string]rpcReply
 	order             []string

@@ -76,6 +76,10 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 		return false
 	}
 	d.requestFanReadback(profile.fanStatusKey(key))
+	select {
+	case d.statusRefresh <- struct{}{}:
+	default:
+	}
 	return true
 }
 

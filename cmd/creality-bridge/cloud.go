@@ -29,7 +29,7 @@ const (
 	requestPrefix         = "v1/devices/me/rpc/request/"
 	responsePrefix        = "v1/devices/me/rpc/response/"
 	cloudStatusInterval   = 5 * time.Second
-	cloudPrintingInterval = 2 * time.Second
+	cloudPrintingInterval = 3 * time.Second
 )
 
 var errMQTTTimeout = errors.New("MQTT operation timed out")
@@ -194,6 +194,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	const maxQueuedBytes = 256 * 1024
 	const maxTopicBytes = 1024
 	incoming := make(chan mqtt.Message, 64)
+	if cfg.Printer.BackendProfile == "k2-openklipper" {
+		dispatcher.statusRefresh = make(chan struct{}, 1)
+	}
 	var queuedBytes atomic.Int64
 	rpcDone := make(chan struct{})
 	subscriptionsReady := make(chan struct{})
@@ -320,6 +323,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var previewFile, printImage string
 	var previewUntil time.Time
 	for {
+		select {
+		case <-dispatcher.statusRefresh:
+		default:
+		}
+		pollStarted := time.Now()
 		previousControls, previousChamber, previousCompatible := controls, chamber, compatible
 		fanReadbacks := dispatcher.fanReadbacks.Swap(0)
 		probe := controls
@@ -445,10 +453,33 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if first && len(changed) != 0 {
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
+		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, statusPollInterval(statusInterval, controls.BackendProfile, attrs)); err != nil {
+			return err
+		}
+	}
+}
+
+func waitStatusPoll(ctx context.Context, refresh <-chan struct{}, started time.Time, interval time.Duration) error {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	case <-refresh:
+		// A burst of adjustments can request one earlier sample. Keep the
+		// earliest next poll bounded even when the backend replies quickly.
+		delay := min(interval, time.Second-time.Since(started))
+		if delay <= 0 {
+			return ctx.Err()
+		}
+		timer.Reset(delay)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(statusPollInterval(statusInterval, controls.BackendProfile, attrs)):
+		case <-timer.C:
+			return nil
 		}
 	}
 }

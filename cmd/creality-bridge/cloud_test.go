@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -424,7 +425,7 @@ func TestStatusPollInterval(t *testing.T) {
 		attrs   map[string]any
 		want    time.Duration
 	}{
-		{"k2-openklipper", map[string]any{"state": 1}, 2 * time.Second},
+		{"k2-openklipper", map[string]any{"state": 1}, 3 * time.Second},
 		{"k2-openklipper", map[string]any{"state": 5}, 5 * time.Second},
 		{"k2-openklipper", map[string]any{"state": 0}, 5 * time.Second},
 		{"k2-openklipper", map[string]any{"connect": 0}, 5 * time.Second},
@@ -434,5 +435,25 @@ func TestStatusPollInterval(t *testing.T) {
 		if got := statusPollInterval(cloudStatusInterval, check.profile, check.attrs); got != check.want {
 			t.Errorf("%s %v: interval %v, want %v", check.profile, check.attrs, got, check.want)
 		}
+	}
+}
+
+func TestStatusPollCanWakeForAnAcceptedControl(t *testing.T) {
+	refresh := make(chan struct{}, 1)
+	refresh <- struct{}{}
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	if err := waitStatusPoll(ctx, refresh, time.Now().Add(-2*time.Second), 5*time.Second); err != nil {
+		t.Fatalf("control readback did not wake the poll: %v", err)
+	}
+	if len(refresh) != 0 {
+		t.Fatal("poll didn't consume the refresh")
+	}
+
+	refresh <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := waitStatusPoll(ctx, refresh, time.Now(), 5*time.Second); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("burst request bypassed the minimum interval: %v", err)
 	}
 }
