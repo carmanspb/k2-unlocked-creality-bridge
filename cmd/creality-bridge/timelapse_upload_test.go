@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -48,17 +50,28 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 				t.Error("Creality request is missing the compatible user agent")
 			}
 			var body struct {
-				Name string
-				Size int
+				Name, PrintID, DeviceName, MD5 string
+				Size                           int
+				Manually                       bool
 			}
 			err := json.NewDecoder(req.Body).Decode(&body)
-			if err != nil || req.Method != http.MethodPost || body.Name != "sample.mp4" || body.Size != len(clip) || len(req.Header["__CXY_JWTOKEN_"]) != 1 {
+			if err != nil || req.Method != http.MethodPost || body.Name != "sample.mp4" || body.Size != len(clip) || len(req.Header["__CXY_JWTOKEN_"]) != 1 ||
+				body.PrintID != "" || body.DeviceName == "" || !body.Manually ||
+				body.MD5 != fmt.Sprintf("%x", md5.Sum([]byte(clip))) {
 				t.Error("invalid preflight request")
 			}
 			return reply(`{"code":0,"result":{"enough":true,"vodCredential":{"accessKeyId":"vod-id","accessKeySecret":"vod-secret","securityToken":"vod-token","regionId":"cn-shanghai"},"createUploadVideoRequest":{"userData":{"Extend":{"ID":"cloud-record"}}}}}`), nil
 		case "vod.cn-shanghai.aliyuncs.com":
-			if err := req.ParseForm(); err != nil || req.Form.Get("Action") != "CreateUploadVideo" || req.Form.Get("Signature") == "" {
+			if err := req.ParseForm(); err != nil || req.Form.Get("Action") != "CreateUploadVideo" ||
+				req.Form.Get("FileName") != "sample.mp4" || req.Form.Get("Title") != "sample.mp4" ||
+				req.Form.Get("UserData") != `{"Extend":{"ID":"cloud-record"}}` {
 				t.Error("invalid upload address request")
+			}
+			signature := req.Form.Get("Signature")
+			req.Form.Del("Signature")
+			input := "POST&%2F&" + url.QueryEscape(strings.ReplaceAll(req.Form.Encode(), "+", "%20"))
+			if signature != signSHA1("vod-secret&", input) {
+				t.Error("VOD signature does not authenticate the sent form")
 			}
 			address := base64.StdEncoding.EncodeToString([]byte(`{"Endpoint":"oss-cn-shanghai.aliyuncs.com","Bucket":"test-bucket","FileName":"folder/sample.mp4"}`))
 			auth := base64.StdEncoding.EncodeToString([]byte(`{"AccessKeyId":"oss-id","AccessKeySecret":"oss-secret","SecurityToken":"oss-token"}`))
