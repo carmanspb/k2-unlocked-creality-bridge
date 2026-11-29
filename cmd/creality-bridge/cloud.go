@@ -196,6 +196,8 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var lastAttributes map[string]any
 	backendReady := false
 	var lastTelemetry map[string]int
+	var previewFile, printImage string
+	var previewUntil time.Time
 	for {
 		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls)
 		if err != nil {
@@ -214,6 +216,17 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 		}
 		backendReady = err == nil
+		if cfg.Printer.MediaBaseURL != "" {
+			filename, _ := attrs["print"].(string)
+			if filename == "" {
+				previewFile, printImage = "", ""
+			} else if filename != previewFile || time.Now().After(previewUntil) {
+				previewFile = filename
+				_, printImage = dispatcher.preview(ctx, filename)
+				previewUntil = time.Now().Add(30 * time.Second)
+			}
+			attrs["printFileImg"] = printImage
+		}
 		if progress, available := dispatcher.transfers.downloadProgress(); available {
 			if telemetry == nil {
 				telemetry = make(map[string]int)

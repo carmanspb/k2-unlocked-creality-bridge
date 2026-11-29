@@ -41,10 +41,15 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120}}}}}}`)
 			} else {
 				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
-					"state":"standby","print_duration":0},"virtual_sdcard":{"progress":0},
+					"state":"standby","filename":"fixture.gcode","print_duration":0},"virtual_sdcard":{"progress":0},
 					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0}}}}`,
 					nozzleTemperature.Load(), nozzleTarget.Load())
 			}
+		case "/server/files/metadata":
+			if r.URL.Query().Get("filename") != "fixture.gcode" {
+				t.Error("unexpected job thumbnail lookup")
+			}
+			fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128}]}}`)
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
 		case "/printer/print/pause":
@@ -67,7 +72,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	listener.SetDeadline(time.Now().Add(10 * time.Second))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000001"}}
+	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000001", MediaBaseURL: "http://media.example.invalid"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
 	dispatcher.transfers = newCloudTransfers(nil, backend, nil)
 	defer dispatcher.transfers.close()
@@ -157,6 +162,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 			var status struct {
 				Connect                   *int
 				MaxNozzleTemp, MaxBedTemp int
+				PrintFileImg              string
 			}
 			if err := json.Unmarshal(packet.Payload, &status); err != nil {
 				t.Fatal(err)
@@ -166,6 +172,9 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 			}
 			if expected == 1 && (status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120) {
 				t.Fatalf("heater limits missing after Moonraker recovered: %s", packet.Payload)
+			}
+			if expected == 1 && status.PrintFileImg != "http://media.example.invalid/gcodes/.thumbs/fixture.png" {
+				t.Fatalf("job preview missing from attributes: %s", packet.Payload)
 			}
 			ready.Store(true)
 			break
