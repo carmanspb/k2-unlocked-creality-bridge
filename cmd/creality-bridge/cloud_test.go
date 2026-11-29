@@ -84,7 +84,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	// Seed a completed request from the previous transport.
 	pauseRequest := []byte(`{"method":"set","params":{"pause":1}}`)
 	dispatcher.remember("43", rpcReply{fingerprint: sha256.Sum256(pauseRequest), body: controlReply(true)})
-	dispatcher.transfers = newCloudTransfers(nil, backend, nil)
+	dispatcher.transfers = newCloudTransfers([]string{"files.example.test"}, backend, nil)
 	defer dispatcher.transfers.close()
 	done := make(chan error, 1)
 	go func() {
@@ -246,6 +246,23 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 		t.Fatalf("expected only the disconnect delta, got %s %s", packet.TopicName, packet.Payload)
 	}
 
+	started := make(chan struct{})
+	finished := make(chan struct{})
+	dispatcher.transfers.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		defer close(finished)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	if !dispatcher.transfers.admit(ctx, "https://files.example.test/fixture.gcode", false, nil) {
+		t.Fatal("transfer not admitted")
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("transfer did not start")
+	}
+
 	conn.Close()
 	select {
 	case err := <-done:
@@ -255,6 +272,15 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	case <-ctx.Done():
 		t.Fatal("session did not exit after broker disconnect")
 	}
+	select {
+	case <-finished:
+	default:
+		t.Fatal("session returned before its download stopped")
+	}
+	if progress, available := dispatcher.transfers.downloadProgress(); available {
+		t.Fatalf("disconnected session retained progress: %d", progress)
+	}
+
 }
 
 func TestCloudReconnectDelay(t *testing.T) {

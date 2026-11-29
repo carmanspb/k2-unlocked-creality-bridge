@@ -182,6 +182,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	defer func() {
 		cancel()
 		<-rpcDone
+		if dispatcher.transfers != nil {
+			dispatcher.transfers.resetSession()
+		}
 	}()
 	subscription := client.SubscribeMultiple(map[string]byte{
 		attributesTopic: 1, attributesTopic + "/response/+": 1,

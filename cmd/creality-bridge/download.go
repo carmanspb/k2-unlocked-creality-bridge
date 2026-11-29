@@ -142,14 +142,23 @@ func (t *cloudTransfers) stop() {
 	}
 }
 
-func (t *cloudTransfers) close() {
+func (t *cloudTransfers) resetSession() {
 	t.mu.Lock()
 	job := t.job
 	t.mu.Unlock()
 	if job != nil {
 		job.cancel()
 		<-job.done
+		t.mu.Lock()
+		if t.job == job {
+			t.job = nil
+		}
+		t.mu.Unlock()
 	}
+}
+
+func (t *cloudTransfers) close() {
+	t.resetSession()
 	t.client.CloseIdleConnections()
 }
 
