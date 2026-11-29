@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -73,8 +74,7 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 }
 
 func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, dispatcher *rpcDispatcher, logger *slog.Logger) error {
-	sessionCtx, cancel := context.WithCancel(ctx)
-	disconnected := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(ctx)
 	options := mqtt.NewClientOptions().AddBroker(broker).
 		SetClientID("K2Unlocked-" + cfg.Printer.MAC).
 		SetUsername(token).
@@ -87,10 +87,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		SetConnectRetry(false).
 		SetConnectionLostHandler(func(mqtt.Client, error) {
 			cancel()
-			select {
-			case disconnected <- struct{}{}:
-			default:
-			}
 		})
 	client := mqtt.NewClient(options)
 	defer client.Disconnect(250)
@@ -98,13 +94,42 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	if err := waitMQTT(ctx, client.Connect()); err != nil {
 		return err
 	}
+	// Keep Moonraker work and QoS acknowledgments out of Paho's message callback.
+	incoming := make(chan mqtt.Message, 32)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case message := <-incoming:
+				topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
+				if topic == "" {
+					continue
+				}
+				for _, publication := range attributes {
+					if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {
+						cancel()
+						return
+					}
+				}
+				if waitMQTT(ctx, client.Publish(topic, 1, false, reply)) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	if err := waitMQTT(ctx, client.SubscribeMultiple(map[string]byte{
 		attributesTopic: 1, attributesTopic + "/response/+": 1,
 		requestPrefix + "+": 1, responsePrefix + "+": 1,
-	}, func(client mqtt.Client, message mqtt.Message) {
-		topic, reply := dispatcher.dispatch(sessionCtx, message.Topic(), message.Retained(), message.Payload())
-		if topic != "" && sessionCtx.Err() == nil {
-			client.Publish(topic, 1, false, reply)
+	}, func(_ mqtt.Client, message mqtt.Message) {
+		if len(message.Payload()) > maxRPCBody || message.Retained() || !strings.HasPrefix(message.Topic(), requestPrefix) {
+			return
+		}
+		select {
+		case incoming <- message:
+		default:
+			cancel()
 		}
 	})); err != nil {
 		return err
@@ -165,8 +190,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-disconnected:
-			return errors.New("MQTT connection lost")
 		case <-ticker.C:
 		}
 	}

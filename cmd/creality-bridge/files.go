@@ -1,0 +1,261 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+const gcodeRoot = "/mnt/UDISK/printer_data/gcodes/"
+
+type gcodeFile struct {
+	Path        string
+	Size        int64
+	Modified    float64
+	Permissions string
+}
+
+type gcodeMetadata struct {
+	Filename   string
+	Thumbnails []struct {
+		RelativePath string `json:"relative_path"`
+		Width        int
+		Height       int
+	}
+}
+
+func (m *moonraker) fileQuery(ctx context.Context, endpoint string, query url.Values, result any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.baseURL+endpoint+"?"+query.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return errors.New("Moonraker files response unavailable")
+	}
+	defer resp.Body.Close()
+	const limit = 2 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	envelope := struct{ Result json.RawMessage }{}
+	if err != nil || resp.StatusCode != http.StatusOK || len(data) > limit ||
+		json.Unmarshal(data, &envelope) != nil || len(envelope.Result) == 0 ||
+		string(envelope.Result) == "null" || json.Unmarshal(envelope.Result, result) != nil {
+		return errors.New("invalid Moonraker files response")
+	}
+	return nil
+}
+
+func relativeFile(name string) bool {
+	return name != "" && len(name) <= 1024 && name != "." &&
+		!path.IsAbs(name) && path.Clean(name) == name && name != ".." && !strings.HasPrefix(name, "../") &&
+		!strings.ContainsRune(name, '\\') && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+func localFile(raw json.RawMessage, prefix string) (string, bool) {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return "", false
+	}
+	value, ok := strings.CutPrefix(value, prefix)
+	if !ok {
+		return "", false
+	}
+	for _, root := range []string{"/local/", gcodeRoot} {
+		if name, ok := strings.CutPrefix(value, root); ok && relativeFile(name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func (m *moonraker) gcodeCatalog(ctx context.Context) ([]gcodeFile, error) {
+	var files []gcodeFile
+	if err := m.fileQuery(ctx, "/server/files/list", url.Values{"root": {"gcodes"}}, &files); err != nil {
+		return nil, err
+	}
+	valid := files[:0]
+	for _, file := range files {
+		if relativeFile(file.Path) && file.Size >= 0 && file.Modified >= 0 && file.Modified < 1<<53 &&
+			strings.Contains(file.Permissions, "r") {
+			valid = append(valid, file)
+		}
+	}
+	return valid, nil
+}
+
+func (m *moonraker) gcodeMetadata(ctx context.Context, name string) (gcodeMetadata, error) {
+	var metadata gcodeMetadata
+	err := m.fileQuery(ctx, "/server/files/metadata", url.Values{"filename": {name}}, &metadata)
+	if err == nil && metadata.Filename != name {
+		err = errors.New("Moonraker returned metadata for a different file")
+	}
+	return metadata, err
+}
+
+func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[string]json.RawMessage) ([]byte, [][]byte, bool) {
+	if len(params) != 1 {
+		return nil, nil, false
+	}
+	if raw, exists := params["reqGcodeFile"]; exists {
+		page, err := strconv.ParseUint(string(raw), 10, 16)
+		if err != nil {
+			return controlReply(false), nil, true
+		}
+		reply, attributes := d.filePage(ctx, int(page), method == "set")
+		return reply, attributes, true
+	}
+	key := "queryParseGCode"
+	prefix := ""
+	if method == "set" {
+		key, prefix = "parseLocalGCodeFile", "printbox:"
+	}
+	if raw, exists := params[key]; exists {
+		name, ok := localFile(raw, prefix)
+		if !ok {
+			return controlReply(false), nil, true
+		}
+		if _, err := d.backend.gcodeMetadata(ctx, name); err != nil {
+			return controlReply(false), nil, true
+		}
+		if method == "set" {
+			return controlReply(true), nil, true
+		}
+		return rpcDataReply(map[string]any{"state": 2, "url": "/local/" + name}), nil, true
+	}
+	if raw, exists := params["opGcodeFile"]; exists && method == "set" {
+		name, ok := localFile(raw, "printbox:")
+		if !ok {
+			return controlReply(false), nil, true
+		}
+		files, err := d.backend.gcodeCatalog(ctx)
+		if err != nil || !slices.ContainsFunc(files, func(file gcodeFile) bool { return file.Path == name }) {
+			return controlReply(false), nil, true
+		}
+		body, _ := json.Marshal(map[string]string{"filename": name})
+		if d.backend.post(ctx, "/printer/print/start", string(body)) != nil {
+			return controlReply(false), nil, true
+		}
+		attrs, _ := json.Marshal(map[string]string{"opGcodeFile": "printbox:/local/" + name})
+		return controlReply(true), [][]byte{attrs}, true
+	}
+	return nil, nil, false
+}
+
+func (d *rpcDispatcher) filePage(ctx context.Context, page int, app bool) ([]byte, [][]byte) {
+	const pageSize = 5
+	files, err := d.backend.gcodeCatalog(ctx)
+	if err != nil {
+		return controlReply(false), nil
+	}
+	slices.SortFunc(files, func(a, b gcodeFile) int {
+		if a.Modified > b.Modified {
+			return -1
+		}
+		if a.Modified < b.Modified {
+			return 1
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	start := min(page*pageSize, len(files))
+	end := min(start+pageSize, len(files))
+	var oldRecords, appRecords strings.Builder
+	rows := make([]map[string]any, 0, end-start)
+	native := make([]map[string]any, 0, end-start)
+	for _, file := range files[start:end] {
+		if strings.ContainsAny(file.Path, ":;") {
+			return controlReply(false), nil
+		}
+		timestamp := int64(file.Modified)
+		fmt.Fprintf(&oldRecords, "/local:%s:%d:%d;", file.Path, file.Size, timestamp)
+		row := map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
+			"file_size": file.Size, "file_create_time": timestamp, "thumbnail": ""}
+		if app {
+			if reference, image := d.preview(ctx, file.Path); image != "" {
+				if !strings.ContainsAny(reference, ":;") {
+					fmt.Fprintf(&appRecords, "/local:%s:%d::%d::%s;", file.Path, file.Size, timestamp, reference)
+				}
+				row["cxy_thumbnail"] = image
+				row["thumbnail"] = "/mnt/UDISK/creality/local_gcode/original/" + strings.TrimSuffix(file.Path, path.Ext(file.Path)) + ".png"
+				native = append(native, map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
+					"file_size": file.Size, "file_create_time": timestamp, "thumbnail": reference, "cxy_thumbnail": image,
+					"create_time": timestamp, "custom_types": 1})
+			} else {
+				native = append(native, row)
+			}
+		}
+		rows = append(rows, row)
+	}
+	var record any
+	if page == 0 || len(rows) > 0 {
+		record = map[string]any{"tf": 0, "fileinfo": oldRecords.String(), "pageindex": page}
+		if app {
+			record.(map[string]any)["fileInfo"] = appRecords.String()
+			record.(map[string]any)["totalNum"] = len(files)
+		}
+	}
+	attributes := map[string]any{"retGcodeFileInfo": record}
+	reply := map[string]any{"code": 0, "retGcodeFileInfo": record}
+	publications := make([][]byte, 0, 2)
+	if app {
+		attributes["retGcodeFileInfo2"] = native
+		catalog := map[string]any{"pFileList": rows, "page_size": len(rows), "total_page": (len(files) + pageSize - 1) / pageSize}
+		for key, value := range catalog {
+			reply[key] = value
+		}
+		reply["retGcodeFileInfo2"] = native
+		nativeAttrs, err := json.Marshal(catalog)
+		if err != nil || len(nativeAttrs) > maxRPCBody {
+			return controlReply(false), nil
+		}
+		publications = append(publications, nativeAttrs)
+	}
+	first, err := json.Marshal(attributes)
+	if err != nil || len(first) > maxRPCBody {
+		return controlReply(false), nil
+	}
+	body, err := json.Marshal(reply)
+	if err != nil || len(body) > maxRPCBody {
+		return controlReply(false), nil
+	}
+	return body, append([][]byte{first}, publications...)
+}
+
+func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, string) {
+	if d.cfg.Printer.MediaBaseURL == "" {
+		return "", ""
+	}
+	metadata, err := d.backend.gcodeMetadata(ctx, name)
+	if err != nil {
+		return "", ""
+	}
+	var selected string
+	var pixels int64
+	for _, thumb := range metadata.Thumbnails {
+		if !relativeFile(thumb.RelativePath) || !strings.EqualFold(path.Ext(thumb.RelativePath), ".png") ||
+			thumb.Width <= 0 || thumb.Width > 4096 || thumb.Height <= 0 || thumb.Height > 4096 {
+			continue
+		}
+		area := int64(thumb.Width) * int64(thumb.Height)
+		if area > pixels {
+			selected, pixels = thumb.RelativePath, area
+		}
+	}
+	if selected == "" {
+		return "", ""
+	}
+	relative := path.Join(path.Dir(name), selected)
+	target, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, "gcodes", (&url.URL{Path: relative}).EscapedPath())
+	if err != nil {
+		return "", ""
+	}
+	return "humbnail/" + relative, target
+}

@@ -58,7 +58,7 @@ func TestSettingsRPC(t *testing.T) {
 	} {
 		t.Run(test.param, func(t *testing.T) {
 			body := fmt.Sprintf(`{"method":"set","params":{%s}}`, test.param)
-			_, response := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(body))
+			_, response, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(body))
 			if string(response) != string(controlReply(test.script != "")) {
 				t.Fatalf("reply: %s", response)
 			}

@@ -21,6 +21,7 @@ const (
 type rpcReply struct {
 	fingerprint [32]byte
 	body        []byte
+	attributes  [][]byte
 }
 
 type rpcDispatcher struct {
@@ -32,45 +33,56 @@ type rpcDispatcher struct {
 	cfg       registration.Config
 }
 
-func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained bool, body []byte) (string, []byte) {
+func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained bool, body []byte) (string, []byte, [][]byte) {
 	id, valid := strings.CutPrefix(topic, requestPrefix)
 	if !valid || retained || len(id) == 0 || len(id) > 10 || id[0] == '0' ||
 		strings.IndexFunc(id, func(c rune) bool { return c < '0' || c > '9' }) >= 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	if _, err := strconv.ParseInt(id, 10, 32); err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	response := responsePrefix + id
 	if len(body) > maxRPCBody {
-		return response, []byte(`{"code":-1}`)
+		return response, controlReply(false), nil
 	}
 	fingerprint := sha256.Sum256(body)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if ctx.Err() != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	if previous, exists := d.completed[id]; exists {
 		if previous.fingerprint != fingerprint {
-			return response, controlReply(false)
+			return response, controlReply(false), nil
 		}
-		return response, previous.body
+		return response, previous.body, previous.attributes
 	}
 
 	method, params, ok := decodeRPC(body)
 	if !ok {
-		return response, controlReply(false)
+		return response, controlReply(false), nil
+	}
+	if reply, publications, handled := d.fileRPC(ctx, method, params); handled {
+		if method == "get" || params["reqGcodeFile"] != nil {
+			return response, reply, publications
+		}
+		d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: publications})
+		return response, reply, publications
 	}
 	if method == "get" {
-		return response, d.readRPC(ctx, params)
+		return response, d.readRPC(ctx, params), nil
 	}
 	reply := controlReply(d.control(ctx, params))
+	d.remember(id, rpcReply{fingerprint: fingerprint, body: reply})
+	return response, reply, nil
+}
+
+func (d *rpcDispatcher) remember(id string, reply rpcReply) {
 	delete(d.completed, d.order[d.next])
 	d.order[d.next] = id
 	d.next = (d.next + 1) % len(d.order)
-	d.completed[id] = rpcReply{fingerprint: fingerprint, body: reply}
-	return response, reply
+	d.completed[id] = reply
 }
 
 func controlReply(success bool) []byte {

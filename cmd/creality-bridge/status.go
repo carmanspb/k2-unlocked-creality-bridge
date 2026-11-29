@@ -17,10 +17,16 @@ func declaration(cfg registration.Config) map[string]any {
 	mac := strings.ToUpper(cfg.Printer.MAC)
 	serial := "K2U-" + mac
 	formatted := strings.Join([]string{mac[:2], mac[2:4], mac[4:6], mac[6:8], mac[8:10], mac[10:]}, ":")
+	address := cfg.Printer.IP
+	if cfg.Printer.MediaBaseURL != "" {
+		if media, err := url.Parse(cfg.Printer.MediaBaseURL); err == nil {
+			address = media.Host
+		}
+	}
 	return map[string]any{
 		"sn": serial, "deviceSn": serial, "productionSn": serial, "factorySn": serial,
 		"mac": formatted, "macAddress": formatted, "model": cfg.ModelCode(), "hostname": "K2 Unlocked bridge",
-		"netIP": cfg.Printer.IP, "printerVersion": cfg.Printer.FirmwareVersion, "modelVersion": cfg.Printer.FirmwareVersion,
+		"netIP": address, "printerVersion": cfg.Printer.FirmwareVersion, "modelVersion": cfg.Printer.FirmwareVersion,
 		"tag": bridgeVersion, "enableAITest": 0, "enableFaultStop": 0, "firstFaultReminder": 0,
 		"darkUpgrade": 0, "support3mf": 0, "features": "[]", "camera": 0, "video": 0, "livestream": 0,
 	}

@@ -162,7 +162,7 @@ func (d *rpcDispatcher) slotDetail(ctx context.Context, raw json.RawMessage) []b
 	if color != "" {
 		color = "#FF" + color
 	}
-	return cfsDataReply(map[string]any{
+	return rpcDataReply(map[string]any{
 		"cId": id, "cBrandName": profile.Brand, "name": profile.Name, "filamentType": profile.Material,
 		"filamentsColor": color, "nozzleTempMin": "", "nozzleTempMax": "", "cPressureAdvance": "",
 	})

@@ -159,10 +159,10 @@ func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawM
 		delete(inventory, "cfsList")
 		delete(inventory, "rackFilament")
 	}
-	return cfsDataReply(inventory)
+	return rpcDataReply(inventory)
 }
 
-func cfsDataReply(inventory map[string]any) []byte {
+func rpcDataReply(inventory map[string]any) []byte {
 	reply := make(map[string]any, len(inventory)+2)
 	for key, value := range inventory {
 		reply[key] = value

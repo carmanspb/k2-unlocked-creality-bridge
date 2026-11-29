@@ -72,7 +72,7 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 		{`{"method":"set","params":{"cId":"T1B","cBrandName":"Example","name":"Blue PLA","filamentType":"PLA","filamentsColor":"#FF3366FF","nozzleTempMin":"190","nozzleTempMax":"","cPressureAdvance":""}}`, -1},
 		{`{"method":"set","params":{"cId":"R1A","cRFIDRefresh":1}}`, -1},
 	} {
-		topic, reply := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(step.body))
+		topic, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(step.body))
 		var value struct {
 			Code           *int
 			FilamentsColor string

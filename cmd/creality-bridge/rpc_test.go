@@ -39,7 +39,7 @@ func TestPrintControlRPC(t *testing.T) {
 		{"6", `{"method":"set","params":{"stop":true}}`, `{"code":-1}`, false},
 		{"7", pause, "", true},
 	} {
-		topic, response := d.dispatch(context.Background(), requestPrefix+step.id, step.retained, []byte(step.body))
+		topic, response, _ := d.dispatch(context.Background(), requestPrefix+step.id, step.retained, []byte(step.body))
 		if string(response) != step.result || (step.result != "" && topic != responsePrefix+step.id) {
 			t.Fatalf("request %s: got %s %s; want %s", step.id, topic, response, step.result)
 		}

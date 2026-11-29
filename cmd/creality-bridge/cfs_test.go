@@ -51,7 +51,7 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 	}}
 	ctx := context.Background()
 	for range 2 {
-		topic, body := dispatcher.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
+		topic, body, _ := dispatcher.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
 		var data struct {
 			Code       *int
 			AutoRefill int
@@ -76,7 +76,7 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 		}
 	}
 	for range 2 {
-		_, reply := dispatcher.dispatch(ctx, requestPrefix+"2", false, []byte(`{"method":"set","params":{"autoRefill":0}}`))
+		_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"2", false, []byte(`{"method":"set","params":{"autoRefill":0}}`))
 		if string(reply) != `{"code":0}` {
 			t.Fatalf("refill reply: %s", reply)
 		}

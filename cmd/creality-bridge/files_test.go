@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+)
+
+func TestCloudCatalogAndLocalPrint(t *testing.T) {
+	starts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/server/files/list":
+			if r.URL.Query().Get("root") != "gcodes" {
+				t.Error("unexpected root")
+			}
+			fmt.Fprint(w, `{"result":[{"path":"sub/bracket + lid.gcode","size":20480,"modified":1785508800,"permissions":"rw"},{"path":"../escape.gcode","permissions":"r"}]}`)
+		case "/server/files/metadata":
+			if r.URL.Query().Get("filename") != "sub/bracket + lid.gcode" {
+				t.Error("unexpected metadata request")
+			}
+			fmt.Fprint(w, `{"result":{"filename":"sub/bracket + lid.gcode","thumbnails":[{"relative_path":".thumbs/bracket + lid.png","width":128,"height":128}]}}`)
+		case "/printer/print/start":
+			starts++
+			var data struct{ Filename string }
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&data) != nil || data.Filename != "sub/bracket + lid.gcode" {
+				t.Error("invalid Moonraker print request")
+			}
+			fmt.Fprint(w, `{"result":"ok"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
+		Printer: registration.PrinterConfig{MediaBaseURL: "http://media.example.invalid:17128"},
+	}}
+	ctx := context.Background()
+	_, reply, attrs := d.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	var page struct {
+		Code      *int
+		PFileList []struct {
+			Name         string
+			ThumbnailURL string `json:"cxy_thumbnail"`
+		}
+	}
+	if json.Unmarshal(reply, &page) != nil || page.Code == nil || *page.Code != 0 ||
+		len(attrs) != 2 || len(page.PFileList) != 1 ||
+		page.PFileList[0].ThumbnailURL != "http://media.example.invalid:17128/gcodes/sub/.thumbs/bracket%20+%20lid.png" {
+		t.Fatalf("catalog reply=%s attributes=%d", reply, len(attrs))
+	}
+	for i, message := range []string{
+		`{"method":"set","params":{"parseLocalGCodeFile":"printbox:/local/sub/bracket + lid.gcode"}}`,
+		`{"method":"get","params":{"queryParseGCode":"/local/sub/bracket + lid.gcode"}}`,
+	} {
+		_, reply, _ = d.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 10+i), false, []byte(message))
+		var result struct {
+			Code  *int
+			State int
+		}
+		if json.Unmarshal(reply, &result) != nil || result.Code == nil || *result.Code != 0 || (i == 1 && result.State != 2) {
+			t.Fatalf("metadata reply: %s", reply)
+		}
+	}
+	for range 2 {
+		_, reply, attrs = d.dispatch(ctx, requestPrefix+"2", false,
+			[]byte(`{"method":"set","params":{"opGcodeFile":"printbox:/local/sub/bracket + lid.gcode"}}`))
+		if string(reply) != `{"code":0}` || len(attrs) != 1 ||
+			string(attrs[0]) != `{"opGcodeFile":"printbox:/local/sub/bracket + lid.gcode"}` {
+			t.Fatalf("start reply=%s attrs=%s", reply, attrs)
+		}
+	}
+	_, reply, _ = d.dispatch(ctx, requestPrefix+"3", false,
+		[]byte(`{"method":"set","params":{"opGcodeFile":"printbox:/local/../escape.gcode"}}`))
+	if string(reply) != `{"code":-1}` || starts != 1 {
+		t.Fatalf("blocked path reply=%s starts=%d", reply, starts)
+	}
+}

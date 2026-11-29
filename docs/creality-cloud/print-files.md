@@ -102,3 +102,5 @@ A catalog item's `path` identifies a printer-local file. A prepare or print requ
 | Receive a Cloud job | `set print` with a URL | PC tests covered fetching the file and submitting the job. The correlated response acknowledges admission. Download telemetry uses `dProgress`, separately from the job's `printProgress`. |
 
 The current-app file response carries two distinct legacy forms. `retGcodeFileInfo.fileInfo` is a text record field with a capital `I`, and `retGcodeFileInfo2` is an array of richer file objects. Legacy thumbnail references can start with the literal `humbnail/`. The separate TK plugin-style listing uses a lowercase `fileinfo` field. Preserve the spelling for the selected message format.
+
+The bridge's local file path uses the Moonraker G-code catalog. Set `printer.media_base_url` to a reachable read-only media origin that serves the same `gcodes/` namespace if the client needs thumbnail URLs. The bridge reads candidate PNG paths from Moonraker metadata. The metadata check and plain local start are supported. CFS assignments and additional print-preparation options require their own backend handling.

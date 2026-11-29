@@ -22,6 +22,7 @@ type Config struct {
 }
 
 type PrinterConfig struct {
+	MediaBaseURL    string        `json:"media_base_url"`
 	Controls        ControlConfig `json:"controls"`
 	Model           string        `json:"model"`
 	MAC             string        `json:"mac"`
@@ -113,12 +114,15 @@ func (cfg Config) validate() error {
 		controls.MaxFlowPercent < 0 || controls.MaxFlowPercent > 200 {
 		return errors.New("printer.controls override limits must be within 0–300 for speed and 0–200 for flow")
 	}
-	if cfg.MoonrakerURL != "" {
-		base, err := url.Parse(cfg.MoonrakerURL)
+	for key, value := range map[string]string{"moonraker_url": cfg.MoonrakerURL, "printer.media_base_url": cfg.Printer.MediaBaseURL} {
+		if value == "" {
+			continue
+		}
+		base, err := url.Parse(value)
 		if err != nil || (base.Scheme != "http" && base.Scheme != "https") ||
 			base.Hostname() == "" || base.User != nil || base.RawQuery != "" ||
 			base.ForceQuery || base.Fragment != "" {
-			return errors.New("moonraker_url must be an HTTP or HTTPS base URL without credentials, query, or fragment")
+			return errors.New(key + " must be an HTTP or HTTPS base URL without credentials, query, or fragment")
 		}
 	}
 	return nil
