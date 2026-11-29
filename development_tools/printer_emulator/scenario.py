@@ -10,6 +10,7 @@ from .support.status_query import valid_status_query
 
 STAGES=(('idle',60),('heating',30),('printing',90),('paused',20),
         ('printing_final',30),('complete',20),('cooling',30))
+FAST_PRINT_STAGES = (('idle', 3), ('heating', 2), ('printing', 115), ('complete', 3))
 MATERIALS=(('PLA','FF0000','Fixture PLA'),('PETG','00FF00','Fixture PETG'),
            ('ABS','0000FF','Fixture ABS'),('PLA','FF0000','Refill PLA'))
 
@@ -20,7 +21,7 @@ STOCK_LED, NATIVE_LED = 'output_pin LED', 'output_pin chamber_led'
 
 
 class PrinterScenario(PCSimulatorTransport):
-    def __init__(self, *, stage_seconds=None, cfs_schema='native-v1', printer_settings=None, commands_profile='stock-k2'):
+    def __init__(self, *, stage_seconds=None, cfs_schema='native-v1', printer_settings=None, commands_profile='stock-k2', workload='normal'):
         if stage_seconds is not None and (type(stage_seconds) is not int or not 1<=stage_seconds<=120):
             raise ValueError('Stage duration must be 1..120 seconds')
         if commands_profile not in ('stock-k2', 'native-k2'):
@@ -49,7 +50,11 @@ class PrinterScenario(PCSimulatorTransport):
             if type(maximum) not in (int,float) or not math.isfinite(maximum) or not 0<maximum<=1000:
                 raise ValueError('Invalid fixture heater limit')
         self.schema=cfs_schema
-        self.stages=tuple((name,stage_seconds or duration) for name,duration in STAGES)
+        if workload not in ('normal', 'fast-print'):
+            raise ValueError('Expected a normal or fast-print workload')
+        self.workload = workload
+        stages = FAST_PRINT_STAGES if workload == 'fast-print' else STAGES
+        self.stages = tuple((name, stage_seconds or duration) for name, duration in stages)
         self.cycle_seconds=sum(duration for _,duration in self.stages)
         self.stage=None;self.cycle=0;self.elapsed=0.;self.manual_job=None
         self.timeline=0.;self.manual_until=0.;self.manual_print_active=False
@@ -131,8 +136,9 @@ class PrinterScenario(PCSimulatorTransport):
         if state=='printing':
             self.progress=min(.999,self.progress+step/120)
             job['print_duration']+=step
-            self._status['gcode_move']['gcode_position']=[round(110+80*math.sin(elapsed/5),2),
-                round(110+80*math.cos(elapsed/7),2),round(20*self.progress,2),
+            x_period, y_period = (.35, .43) if self.workload == 'fast-print' else (5, 7)
+            self._status['gcode_move']['gcode_position']=[round(110+80*math.sin(elapsed/x_period),2),
+                round(110+80*math.cos(elapsed/y_period),2),round(20*self.progress,2),
                 round(1000*self.progress,2)]
         for axis in 'XYZ':
             limits=self.printer_settings.get('stepper_'+axis.lower())

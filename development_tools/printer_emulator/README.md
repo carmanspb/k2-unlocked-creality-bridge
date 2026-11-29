@@ -59,6 +59,11 @@ A bounded full-cycle check:
 python -m development_tools.printer_emulator --port 0 --stage-seconds 2 --duration 15 --profile-interval 1 --cpu-profile
 ```
 
+## Fast-print workload
+
+Use `--workload fast-print` or set `"workload": "fast-print"` in the emulator JSON to run a repeating high-motion print. The emulator updates simulated state at 10 Hz by default in this mode. Use `--tick-seconds` to override that interval. The bridge reads the latest state on each Moonraker poll, so the emulator update rate does not change the Cloud reporting cadence.
+
+
 ## Media fixtures
 
 The emulator serves synthetic G-code, generated PNG thumbnails, and the bundled [MP4 timelapse](fixtures/fixture_timelapse.mp4) through its loopback Moonraker file API. Set `printer.media_port` in the bridge config to serve those files to the Creality app through the bridge.

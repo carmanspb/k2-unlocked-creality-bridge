@@ -13,6 +13,25 @@ from development_tools.printer_emulator.support.status_query import CFS_FIELDS
 
 
 class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
+    def test_fast_print_spends_most_of_the_cycle_printing_with_faster_motion(self):
+        fast = PrinterScenario(workload='fast-print')
+        normal = PrinterScenario()
+        self.assertGreater(dict(fast.stages)['printing'] / fast.cycle_seconds, 0.9)
+        fast.advance(6)
+        normal.advance(96)
+
+        def travel(printer, next_time):
+            before = printer.summary()['motion']['gcode_position']
+            printer.advance(next_time)
+            after = printer.summary()['motion']['gcode_position']
+            self.assertEqual(printer.summary()['job']['state'], 'printing')
+            return sum(abs(x - y) for x, y in zip(before[:2], after[:2]))
+
+        self.assertGreater(travel(fast, 6.1), 5 * travel(normal, 96.1))
+        fast.advance(fast.cycle_seconds)
+        self.assertEqual(fast.summary()['job']['state'], 'standby')
+        self.assertEqual(fast.summary()['progress'], 0)
+
     async def test_command_profiles_accept_only_their_own_fans_and_light(self):
         profiles = {
             'stock-k2': (

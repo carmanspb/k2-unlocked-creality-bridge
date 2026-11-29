@@ -20,15 +20,17 @@ async def run(args):
     config=json.loads(args.config.read_text()) if args.config else {}
     settings=config.get('printer_settings')
     commands_profile = args.commands_profile or config.get('commands_profile', 'stock-k2')
+    workload = args.workload or config.get('workload', 'normal')
+    tick = args.tick_seconds if args.tick_seconds is not None else (0.1 if workload == 'fast-print' else 1.0)
     model = PrinterScenario(stage_seconds=args.stage_seconds, cfs_schema=args.cfs_schema,
-                            printer_settings=settings, commands_profile=commands_profile)
+                            printer_settings=settings, commands_profile=commands_profile, workload=workload)
     media=None
     from .media import FixtureMediaServer, prepare_assets
     assets = await asyncio.to_thread(prepare_assets, directory / 'fixtures')
     model.media_assets = assets
     if config.get('media_base_url'):
         media=FixtureMediaServer(config['media_base_url'],assets,recorder)
-    server=EmulatorServer(model,recorder,args.host,args.port,tick=args.tick_seconds,
+    server=EmulatorServer(model,recorder,args.host,args.port,tick=tick,
                           profile_interval=args.profile_interval,profile_enabled=config.get('performance_metrics',True))
     stopped=asyncio.Event();loop=asyncio.get_running_loop()
     for sig in (signal.SIGINT,signal.SIGTERM):loop.add_signal_handler(sig,stopped.set)
@@ -43,7 +45,7 @@ async def run(args):
         metadata=dict(synthetic=True,moonraker_url=f'http://{url_host}:{port}',
             log_directory=str(directory.resolve()),stages=model.stages,
             cycle_seconds=model.cycle_seconds,profile_interval=args.profile_interval,
-            cfs_schema=args.cfs_schema,commands_profile=commands_profile,cloud_connected=False)
+            cfs_schema=args.cfs_schema,commands_profile=commands_profile,workload=workload,tick_seconds=tick,cloud_connected=False)
         if media:
             metadata['media_base_url'] = media.url
         (directory/'run.json').write_text(json.dumps(metadata,indent=2)+'\n')
@@ -71,7 +73,8 @@ def main():
     parser.add_argument('--host',default='127.0.0.1')
     parser.add_argument('--port',type=int,default=17127)
     parser.add_argument('--stage-seconds',type=int,help='Override every stage, 1..120 seconds')
-    parser.add_argument('--tick-seconds',type=float,default=1.)
+    parser.add_argument('--workload', choices=('normal', 'fast-print'), help='Synthetic print workload (default: normal)')
+    parser.add_argument('--tick-seconds', type=float, help='Override the workload update interval')
     parser.add_argument('--profile-interval',type=float,default=10.)
     parser.add_argument('--duration',type=float,default=0,help='Stop after N seconds; 0 runs until Ctrl+C')
     parser.add_argument('--commands-profile',choices=('stock-k2','native-k2'),
