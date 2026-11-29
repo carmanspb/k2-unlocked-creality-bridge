@@ -297,3 +297,28 @@ func TestTKFilePagesKeepCatalogSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestAppCatalogKeepsNamesWithLegacyDelimiters(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"result":[{"path":"ordinary.gcode","permissions":"r"},{"path":"part;revision:2.gcode","permissions":"r"}]}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	_, reply, attributes := d.dispatch(context.Background(), requestPrefix+"1", false,
+		[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	if len(attributes) != 2 || bytes.Contains(attributes[0], []byte("/local:part;")) ||
+		!bytes.Contains(attributes[0], []byte("/local:ordinary.gcode:")) ||
+		!bytes.Contains(attributes[1], []byte("part;revision:2.gcode")) ||
+		!bytes.Contains(reply, []byte("part;revision:2.gcode")) {
+		t.Fatalf("unexpected app catalog reply=%s attributes=%s", reply, attributes)
+	}
+	_, reply, attributes = d.dispatch(context.Background(), requestPrefix+"2", false,
+		[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
+	if string(reply) != `{"code":-1}` || len(attributes) != 0 {
+		t.Fatalf("legacy-only catalog accepted an ambiguous name: %s", reply)
+	}
+}

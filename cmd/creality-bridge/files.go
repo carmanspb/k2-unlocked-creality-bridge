@@ -353,20 +353,20 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 	rows := make([]map[string]any, 0, end-start)
 	native := make([]map[string]any, 0, end-start)
 	for _, file := range files[start:end] {
-		if !stock && strings.ContainsAny(file.Path, ":;") {
-			return controlReply(false), nil
-		}
+		legacyPath := !strings.ContainsAny(file.Path, ":;")
 		timestamp := int64(file.Modified)
 		modified := strconv.FormatInt(timestamp, 10)
 		if tk {
 			modified = strconv.FormatFloat(file.Modified, 'f', -1, 64)
 		}
-		fmt.Fprintf(&oldRecords, "/local:%s:%d:%s;", file.Path, file.Size, modified)
+		if !stock && legacyPath {
+			fmt.Fprintf(&oldRecords, "/local:%s:%d:%s;", file.Path, file.Size, modified)
+		}
 		row := map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
 			"file_size": file.Size, "file_create_time": timestamp, "thumbnail": ""}
 		if app || stock {
 			if reference, image := d.preview(ctx, file.Path); image != "" {
-				if app && !strings.ContainsAny(reference, ":;") {
+				if app && legacyPath && !strings.ContainsAny(reference, ":;") {
 					fmt.Fprintf(&appRecords, "/local:%s:%d::%d::%s;", file.Path, file.Size, timestamp, reference)
 				}
 				if d.cfg.Cloud.FilePreviews && d.uploader != nil && d.video != nil {
