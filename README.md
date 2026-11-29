@@ -28,7 +28,7 @@ The registration command exits after saving or reusing credentials. Start the Cl
 ./creality-bridge -config config.local.json -run
 ```
 
-The service requires an explicit `cloud.mqtt_transport` setting. Use `tcp` for the compatible plaintext broker on port 1883 or `tls` for certificate-verified MQTT on port 8883. It publishes the configured device identity and read-only Moonraker job and heater status. Set `chamber_heater` to the Moonraker object name if the printer has one. Printer controls and camera support are separate milestones.
+The service requires an explicit `cloud.mqtt_transport` setting. Use `tcp` for the compatible plaintext broker on port 1883 or `tls` for certificate-verified MQTT on port 8883. It publishes the configured device identity and read-only Moonraker job and heater status. Set `chamber_heater` to the Moonraker object name if the printer has one. Pause, resume, and stop use Moonraker print actions. Other printer controls and camera support are separate milestones.
 
 ## Development
 

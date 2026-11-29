@@ -78,3 +78,27 @@ func checkMoonraker(ctx context.Context, baseURL string) error {
 	}
 	return nil
 }
+
+func (m *moonraker) printAction(ctx context.Context, action string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		m.baseURL+"/printer/print/"+action, strings.NewReader("{}"))
+	if err != nil {
+		return errors.New("could not prepare Moonraker print action")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return errors.New("Moonraker print action result unavailable")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("Moonraker rejected the print action")
+	}
+	const limit = 64 * 1024
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var reply struct{ Result string }
+	if err != nil || len(body) > limit || json.Unmarshal(body, &reply) != nil || reply.Result != "ok" {
+		return errors.New("Moonraker did not acknowledge the print action")
+	}
+	return nil
+}

@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strconv"
-	"strings"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -56,8 +54,9 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	}
 	defer release()
 
+	dispatcher := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
 	for ctx.Err() == nil {
-		err := cloudSession(ctx, cfg, backend, broker, token, logger)
+		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger)
 		if ctx.Err() != nil {
 			break
 		}
@@ -73,7 +72,8 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	return nil
 }
 
-func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, logger *slog.Logger) error {
+func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, dispatcher *rpcDispatcher, logger *slog.Logger) error {
+	sessionCtx, cancel := context.WithCancel(ctx)
 	disconnected := make(chan struct{}, 1)
 	options := mqtt.NewClientOptions().AddBroker(broker).
 		SetClientID("K2Unlocked-" + cfg.Printer.MAC).
@@ -86,6 +86,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		SetAutoReconnect(false).
 		SetConnectRetry(false).
 		SetConnectionLostHandler(func(mqtt.Client, error) {
+			cancel()
 			select {
 			case disconnected <- struct{}{}:
 			default:
@@ -93,13 +94,19 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		})
 	client := mqtt.NewClient(options)
 	defer client.Disconnect(250)
+	defer cancel()
 	if err := waitMQTT(ctx, client.Connect()); err != nil {
 		return err
 	}
 	if err := waitMQTT(ctx, client.SubscribeMultiple(map[string]byte{
 		attributesTopic: 1, attributesTopic + "/response/+": 1,
 		requestPrefix + "+": 1, responsePrefix + "+": 1,
-	}, rejectUnsupportedRPC)); err != nil {
+	}, func(client mqtt.Client, message mqtt.Message) {
+		topic, reply := dispatcher.dispatch(sessionCtx, message.Topic(), message.Retained(), message.Payload())
+		if topic != "" && sessionCtx.Err() == nil {
+			client.Publish(topic, 1, false, reply)
+		}
+	})); err != nil {
 		return err
 	}
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
@@ -158,18 +165,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		case <-ticker.C:
 		}
 	}
-}
-
-func rejectUnsupportedRPC(client mqtt.Client, message mqtt.Message) {
-	id, valid := strings.CutPrefix(message.Topic(), requestPrefix)
-	if !valid || message.Retained() || len(id) == 0 || len(id) > 10 || id[0] == '0' ||
-		strings.IndexFunc(id, func(c rune) bool { return c < '0' || c > '9' }) >= 0 {
-		return
-	}
-	if _, err := strconv.ParseInt(id, 10, 32); err != nil {
-		return
-	}
-	client.Publish(responsePrefix+id, 1, false, []byte(`{"code":-1}`))
 }
 
 func waitMQTT(ctx context.Context, operation mqtt.Token) error {
