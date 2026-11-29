@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +21,8 @@ func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
 	var pauses atomic.Int32
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/server/files/list":
+			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
 		case "/printer/print/pause":
 			pauses.Add(1)
 			fmt.Fprint(w, `{"result":"ok"}`)
@@ -86,27 +89,61 @@ func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
 		suback.ReturnCodes[i] = 1
 	}
 	send(suback)
-	for id := uint16(1); id <= 2; id++ {
+	sendRequest := func(packetID uint16, requestID, body string) {
 		request := packets.NewControlPacket(packets.Publish).(*packets.PublishPacket)
-		request.Qos, request.MessageID, request.TopicName = 1, id, requestPrefix+"42"
-		request.Payload = []byte(`{"method":"set","params":{"pause":1}}`)
+		request.Qos, request.MessageID, request.TopicName = 1, packetID, requestPrefix+requestID
+		request.Payload = []byte(body)
 		send(request)
-	readReply:
+	}
+	readPublication := func() *packets.PublishPacket {
+		t.Helper()
 		for {
 			switch packet := read().(type) {
 			case *packets.PublishPacket:
 				ack := packets.NewControlPacket(packets.Puback).(*packets.PubackPacket)
 				ack.MessageID = packet.MessageID
 				send(ack)
-				if packet.TopicName == responsePrefix+"42" {
-					if string(packet.Payload) != `{"code":0}` {
-						t.Fatalf("unexpected RPC reply: %s", packet.Payload)
-					}
-					break readReply
-				}
+				return packet
 			case *packets.PubackPacket:
 			default:
 				t.Fatalf("unexpected MQTT packet: %T", packet)
+			}
+		}
+	}
+	sendRequest(1, "41", `{"method":"get","params":{"pFileList":1}}`)
+	sawCatalog := false
+	for {
+		packet := readPublication()
+		var payload struct {
+			Code  *int
+			Files []struct{ Name string } `json:"pFileList"`
+		}
+		if packet.TopicName != attributesTopic && packet.TopicName != responsePrefix+"41" {
+			continue
+		}
+		if err := json.Unmarshal(packet.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		hasFixture := len(payload.Files) == 1 && payload.Files[0].Name == "fixture.gcode"
+		if packet.TopicName == responsePrefix+"41" {
+			if !sawCatalog || !hasFixture || payload.Code == nil || *payload.Code != 0 {
+				t.Fatalf("catalog reply arrived without matching attributes: %s", packet.Payload)
+			}
+			break
+		}
+		if hasFixture {
+			sawCatalog = true
+		}
+	}
+	for id := uint16(2); id <= 3; id++ {
+		sendRequest(id, "42", `{"method":"set","params":{"pause":1}}`)
+		for {
+			packet := readPublication()
+			if packet.TopicName == responsePrefix+"42" {
+				if string(packet.Payload) != `{"code":0}` {
+					t.Fatalf("unexpected RPC reply: %s", packet.Payload)
+				}
+				break
 			}
 		}
 	}
