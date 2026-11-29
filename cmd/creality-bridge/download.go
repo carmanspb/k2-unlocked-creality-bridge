@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash"
 	"hash/crc64"
 	"io"
 	"log/slog"
@@ -175,7 +176,7 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength <= 0 || resp.ContentLength > maxPrintBytes ||
+	if resp.StatusCode != http.StatusOK || resp.ContentLength == 0 || resp.ContentLength > maxPrintBytes || (job.print && resp.ContentLength < 0) ||
 		(resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
 		return errors.New("unexpected or oversized Cloud file response")
 	}
@@ -198,8 +199,16 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 	if !strings.EqualFold(path.Ext(name), ".gcode") {
 		return errors.New("only G-code print files are supported")
 	}
-	if !job.print && resp.Header.Get("x-oss-hash-crc64ecma") == "" {
-		return errors.New("missing stock Cloud checksum")
+	checksums := resp.Header.Values("x-oss-hash-crc64ecma")
+	var expected uint64
+	if len(checksums) > 1 || (len(checksums) == 0 && !job.print) {
+		return errors.New("missing or ambiguous Cloud checksum")
+	}
+	if len(checksums) == 1 {
+		expected, err = strconv.ParseUint(checksums[0], 10, 64)
+		if err != nil || strconv.FormatUint(expected, 10) != checksums[0] {
+			return errors.New("invalid Cloud checksum")
+		}
 	}
 	stage, err := os.CreateTemp("", "k2-cloud-payload-")
 	if err != nil {
@@ -207,19 +216,23 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 	}
 	defer os.Remove(stage.Name())
 	defer stage.Close()
-	progress := &measuredDownload{source: io.LimitReader(resp.Body, resp.ContentLength+1), total: resp.ContentLength, notify: func(value int) {
-		t.mu.Lock()
-		job.progress = value
-		t.mu.Unlock()
-	}}
-	var destination io.Writer = stage
-	hash := crc64.New(crc64.MakeTable(crc64.ECMA))
-	checksum := resp.Header.Get("x-oss-hash-crc64ecma")
-	if checksum != "" {
-		destination = io.MultiWriter(stage, hash)
+	var source io.Reader = io.LimitReader(resp.Body, maxPrintBytes+1)
+	if resp.ContentLength > 0 {
+		source = &measuredDownload{source: io.LimitReader(resp.Body, resp.ContentLength+1), total: resp.ContentLength, notify: func(value int) {
+			t.mu.Lock()
+			job.progress = value
+			t.mu.Unlock()
+		}}
 	}
-	written, err := io.Copy(destination, progress)
-	if err != nil || written != resp.ContentLength || (checksum != "" && strconv.FormatUint(hash.Sum64(), 10) != checksum) {
+	var destination io.Writer = stage
+	var checksum hash.Hash64
+	if len(checksums) == 1 {
+		checksum = crc64.New(crc64.MakeTable(crc64.ECMA))
+		destination = io.MultiWriter(stage, checksum)
+	}
+	written, err := io.Copy(destination, source)
+	if err != nil || written == 0 || written > maxPrintBytes || (resp.ContentLength >= 0 && written != resp.ContentLength) ||
+		(checksum != nil && checksum.Sum64() != expected) {
 		return errors.New("Cloud file length or checksum differs")
 	}
 	if _, err := stage.Seek(0, io.SeekStart); err != nil {

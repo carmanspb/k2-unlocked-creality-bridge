@@ -32,15 +32,15 @@ func TestCloudDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		name, filename                     string
-		print, badChecksum, opaque, mapped bool
-		bytes                              []byte
+		name, filename                                    string
+		print, badChecksum, opaque, mapped, unknownLength bool
+		bytes                                             []byte
 	}{
-		{"TK print", "fixture.gcode", true, false, false, false, []byte(gcode)},
-		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, false, zipped.Bytes()},
-		{"stock gzip upload", "fixture.gcode.gz", false, false, false, false, zipped.Bytes()},
-		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, false, zipped.Bytes()},
-		{"TK mapped print", "fixture.gcode", true, false, false, true, []byte(gcode)},
+		{"TK print", "fixture.gcode", true, false, false, false, false, []byte(gcode)},
+		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, false, false, zipped.Bytes()},
+		{"stock gzip upload", "fixture.gcode.gz", false, false, false, false, true, zipped.Bytes()},
+		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, false, false, zipped.Bytes()},
+		{"TK mapped print", "fixture.gcode", true, false, false, true, false, []byte(gcode)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			received := make(chan string, 4)
@@ -107,8 +107,12 @@ func TestCloudDownload(t *testing.T) {
 					}
 					headers.Set("x-oss-hash-crc64ecma", fmt.Sprint(sum))
 				}
+				length := int64(len(test.bytes))
+				if test.unknownLength {
+					length = -1
+				}
 				return &http.Response{StatusCode: http.StatusOK, Header: headers,
-					Body: io.NopCloser(bytes.NewReader(test.bytes)), ContentLength: int64(len(test.bytes))}, nil
+					Body: io.NopCloser(bytes.NewReader(test.bytes)), ContentLength: length}, nil
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
