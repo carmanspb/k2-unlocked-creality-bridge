@@ -271,7 +271,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	})
-	if !dispatcher.transfers.admit(ctx, "https://files.example.test/fixture.gcode", false, nil) {
+	if !dispatcher.transfers.admit(ctx, "https://files.example.test/fixture.gcode", false, false, nil) {
 		t.Fatal("transfer not admitted")
 	}
 	select {

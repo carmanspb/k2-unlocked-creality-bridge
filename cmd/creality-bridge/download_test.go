@@ -40,11 +40,15 @@ func TestCloudDownload(t *testing.T) {
 		name, filename, source                                             string
 		print, badChecksum, attachment, mapped, unknownLength, invalidGzip bool
 		invalidMetadata                                                    string
-		withoutID                                                          bool
+		withoutID, basicTK                                                 bool
 		bytes                                                              []byte
 	}{
 		{name: "TK print", filename: "fixture.gcode", print: true, bytes: []byte(gcode)},
-		{name: "TK print without job ID", filename: "fixture.gcode", print: true, withoutID: true, bytes: []byte(gcode)},
+		{name: "TK print without job ID", filename: "fixture.gcode", print: true, withoutID: true, basicTK: true, bytes: []byte(gcode)},
+		{name: "basic TK ignores attachment filename", filename: "other.gcode", print: true, basicTK: true, attachment: true,
+			source: "/fixture.gcode", bytes: []byte(gcode)},
+		{name: "basic TK rejects unknown content length", filename: "other.gcode", print: true, basicTK: true, attachment: true,
+			source: "/fixture.gcode", unknownLength: true, invalidMetadata: "missing length", bytes: []byte(gcode)},
 		{name: "TK opaque URL with attachment", filename: "fixture.gcode.gz", print: true, attachment: true,
 			source: "/object/fixture-key", bytes: zipped.Bytes()},
 		{name: "stock gzip upload", filename: "fixture.gcode.gz", unknownLength: true, bytes: zipped.Bytes()},
@@ -142,9 +146,9 @@ func TestCloudDownload(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if transfers.admit(ctx, "https://blocked.example.test/fixture.gcode", test.print, nil) ||
-				transfers.admit(ctx, "http://files.example.test/fixture.gcode", test.print, nil) ||
-				transfers.admit(ctx, "https://files.example.test:8443/fixture.gcode", test.print, nil) {
+			if transfers.admit(ctx, "https://blocked.example.test/fixture.gcode", test.print, false, nil) ||
+				transfers.admit(ctx, "http://files.example.test/fixture.gcode", test.print, false, nil) ||
+				transfers.admit(ctx, "https://files.example.test:8443/fixture.gcode", test.print, false, nil) {
 				t.Fatal("accepted URL outside configured HTTPS origin")
 			}
 			if test.print {
@@ -172,6 +176,9 @@ func TestCloudDownload(t *testing.T) {
 					printID = ""
 				}
 				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":%q,"enableCfs":1,"enableSelfTest":%d,"filamentsList":%s%s}}`, source, name, selfTest, mapping, printID)
+				if test.basicTK {
+					body = fmt.Sprintf(`{"method":"set","params":{"print":%q%s}}`, source, printID)
+				}
 				_, reply, attrs := d.dispatch(ctx, requestPrefix+"2", false, []byte(body))
 				validAttrs := len(attrs) == 1 && string(attrs[0]) == `{"printId":"fixture-job"}`
 				if test.withoutID {
@@ -180,7 +187,7 @@ func TestCloudDownload(t *testing.T) {
 				if string(reply) != `{"code":0}` || !validAttrs {
 					t.Fatalf("Cloud print reply=%s attrs=%s", reply, attrs)
 				}
-			} else if !transfers.admit(ctx, "https://files.example.test/"+test.filename, false, nil) {
+			} else if !transfers.admit(ctx, "https://files.example.test/"+test.filename, false, false, nil) {
 				t.Fatal("valid transfer not admitted")
 			}
 			select {
@@ -222,7 +229,7 @@ func TestStopCancelsActivePrintDownload(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if !transfers.admit(ctx, "https://files.example.test/fixture.gcode", true, nil) {
+	if !transfers.admit(ctx, "https://files.example.test/fixture.gcode", true, false, nil) {
 		t.Fatal("transfer not admitted")
 	}
 	select {
@@ -230,7 +237,7 @@ func TestStopCancelsActivePrintDownload(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("transfer did not start")
 	}
-	if transfers.admit(ctx, "https://files.example.test/second.gcode", true, nil) {
+	if transfers.admit(ctx, "https://files.example.test/second.gcode", true, false, nil) {
 		t.Fatal("second transfer admitted")
 	}
 	var cancelled atomic.Bool

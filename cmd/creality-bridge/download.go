@@ -43,6 +43,7 @@ type cloudDownload struct {
 	url         *url.URL
 	assignments []printAssignment
 	print       bool
+	tk          bool
 	progress    int
 	done        chan struct{}
 	cancel      context.CancelFunc
@@ -97,7 +98,7 @@ func publicDownloadAddresses(addresses []netip.Addr) bool {
 	return true
 }
 
-func (t *cloudTransfers) admit(ctx context.Context, source string, print bool, assignments []printAssignment) bool {
+func (t *cloudTransfers) admit(ctx context.Context, source string, print, tk bool, assignments []printAssignment) bool {
 	u, err := url.Parse(source)
 	if len(source) > 8192 || err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" ||
 		(u.Port() != "" && u.Port() != "443") || !slices.Contains(t.hosts, u.Hostname()) {
@@ -116,7 +117,7 @@ func (t *cloudTransfers) admit(ctx context.Context, source string, print bool, a
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	job := &cloudDownload{url: u, print: print, assignments: assignments, done: make(chan struct{}), cancel: cancel}
+	job := &cloudDownload{url: u, print: print, tk: tk, assignments: assignments, done: make(chan struct{}), cancel: cancel}
 	t.job = job
 	go func() {
 		defer close(job.done)
@@ -220,7 +221,10 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 	}
 	checksums := resp.Header.Values("x-oss-hash-crc64ecma")
 	dispositions := resp.Header.Values("Content-Disposition")
-	stockAttachment := !job.print || resp.ContentLength < 0 || (len(checksums) > 0 && len(dispositions) > 0)
+	if job.tk && resp.ContentLength < 0 {
+		return errors.New("TK Cloud file response requires a bounded content length")
+	}
+	stockAttachment := !job.tk && (!job.print || resp.ContentLength < 0 || (len(checksums) > 0 && len(dispositions) > 0))
 	name := path.Base(job.url.Path)
 	urlName := strings.TrimSuffix(strings.ToLower(name), ".gz")
 	if stockAttachment || path.Ext(urlName) != ".gcode" {
@@ -388,6 +392,7 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 		key = "sendFile"
 	}
 	print := key == "print"
+	tk := print && (len(params) == 1 || (len(params) == 2 && params["printId"] != nil))
 	var source string
 	if json.Unmarshal(params[key], &source) != nil || (!print && len(params) != 1) {
 		return controlReply(false), nil
@@ -395,7 +400,7 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 	var printID string
 	var assignments []printAssignment
 	if print {
-		if (len(params) == 1 || (len(params) == 2 && params["printId"] != nil)) && !validTKPrintURL(source) {
+		if tk && !validTKPrintURL(source) {
 			return controlReply(false), nil
 		}
 		var ok bool
@@ -404,7 +409,7 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 			return controlReply(false), nil
 		}
 	}
-	if !d.transfers.admit(ctx, source, print, assignments) {
+	if !d.transfers.admit(ctx, source, print, tk, assignments) {
 		return controlReply(false), nil
 	}
 	if !print || printID == "" {
