@@ -85,3 +85,45 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 		t.Fatalf("blocked path reply=%s starts=%d", reply, starts)
 	}
 }
+
+func TestCloudLocalFileDeletion(t *testing.T) {
+	var deleted []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list":
+			fmt.Fprint(w, `{"result":[{"path":"sub/first #.gcode","permissions":"rw"},{"path":"second.gcode","permissions":"rw"},{"path":"read-only.gcode","permissions":"r"}]}`)
+		case r.Method == http.MethodDelete:
+			deleted = append(deleted, r.URL.Path)
+			fmt.Fprint(w, `{"result":{"action":"delete_file"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	for i, tc := range []struct {
+		params string
+		reply  string
+		count  int
+	}{
+		{`{"deleteLocalFiles":["/local/second.gcode","/local/../escape.gcode"]}`, `{"code":-1}`, 0},
+		{`{"deleteLocalFiles":["/local/second.gcode","/local/read-only.gcode"]}`, `{"code":-1}`, 0},
+		{`{"opGcodeFile":"deletebox:/local/sub/first #.gcode"}`, `{"code":0}`, 1},
+		{`{"deleteLocalFiles":["/local/second.gcode","/local/second.gcode"]}`, `{"code":0}`, 2},
+	} {
+		for range 2 {
+			_, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false,
+				[]byte(`{"method":"set","params":`+tc.params+`}`))
+			if string(reply) != tc.reply || len(deleted) != tc.count {
+				t.Fatalf("case %d returned %s with %d deletions", i, reply, len(deleted))
+			}
+		}
+	}
+	if deleted[0] != "/server/files/gcodes/sub/first #.gcode" || deleted[1] != "/server/files/gcodes/second.gcode" {
+		t.Fatalf("unexpected Moonraker paths: %v", deleted)
+	}
+}

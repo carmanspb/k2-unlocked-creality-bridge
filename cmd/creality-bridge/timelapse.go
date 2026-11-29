@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net/http"
 	"net/url"
 	"path"
 	"slices"
@@ -147,20 +146,7 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 			}
 			return d.uploader.submit(ctx, id, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
 		}
-		endpoint, err := url.JoinPath(d.backend.baseURL, "server/files", root, (&url.URL{Path: clip.Path}).EscapedPath())
-		if err != nil {
-			return false
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
-		if err != nil {
-			return false
-		}
-		response, err := d.backend.client.Do(request)
-		if err != nil {
-			return false
-		}
-		defer response.Body.Close()
-		return response.StatusCode >= 200 && response.StatusCode < 300
+		return d.backend.deleteFile(ctx, root, clip.Path)
 	}
 	return false
 }

@@ -54,6 +54,59 @@ func (m *moonraker) fileQuery(ctx context.Context, endpoint string, query url.Va
 	return nil
 }
 
+func (m *moonraker) deleteFile(ctx context.Context, root, name string) bool {
+	endpoint, err := url.JoinPath(m.baseURL, "server/files", root, (&url.URL{Path: name}).EscapedPath())
+	if err != nil {
+		return false
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+	if err != nil {
+		return false
+	}
+	response, err := m.client.Do(request)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return response.StatusCode >= 200 && response.StatusCode < 300
+}
+
+func (m *moonraker) deleteGcodes(ctx context.Context, targets []json.RawMessage, prefix string) bool {
+	if len(targets) == 0 || len(targets) > 100 {
+		return false
+	}
+	names := make([]string, 0, len(targets))
+	seen := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		name, ok := localFile(target, prefix)
+		if !ok {
+			return false
+		}
+		if !seen[name] {
+			names = append(names, name)
+			seen[name] = true
+		}
+	}
+	files, err := m.gcodeCatalog(ctx)
+	if err != nil {
+		return false
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(files, func(file gcodeFile) bool {
+			return file.Path == name && strings.Contains(file.Permissions, "w")
+		}) {
+			return false
+		}
+	}
+	for _, name := range names {
+		if !m.deleteFile(ctx, "gcodes", name) {
+			return false
+		}
+	}
+	return true
+}
+
 func relativeFile(name string) bool {
 	return name != "" && len(name) <= 1024 && name != "." &&
 		!path.IsAbs(name) && path.Clean(name) == name && name != ".." && !strings.HasPrefix(name, "../") &&
@@ -135,7 +188,15 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		}
 		return rpcDataReply(map[string]any{"state": 2, "url": "/local/" + name}), nil, true
 	}
+	if raw, exists := params["deleteLocalFiles"]; exists && method == "set" {
+		var targets []json.RawMessage
+		ok := json.Unmarshal(raw, &targets) == nil && d.backend.deleteGcodes(ctx, targets, "")
+		return controlReply(ok), nil, true
+	}
 	if raw, exists := params["opGcodeFile"]; exists && method == "set" {
+		if _, ok := localFile(raw, "deletebox:"); ok {
+			return controlReply(d.backend.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:")), nil, true
+		}
 		name, ok := localFile(raw, "printbox:")
 		if !ok {
 			return controlReply(false), nil, true
