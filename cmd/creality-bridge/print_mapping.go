@@ -24,13 +24,34 @@ func decodePrintAssignments(raw json.RawMessage) ([]printAssignment, bool) {
 	if raw == nil {
 		return nil, true
 	}
-	var items []map[string]string
+	var items []map[string]*string
 	if json.Unmarshal(raw, &items) != nil || items == nil || len(items) > 16 {
 		return nil, false
 	}
 	var assignments []printAssignment
+	seen := make(map[string]bool)
 	for _, item := range items {
-		a := printAssignment{item["filamentId"], item["cId"], item["filamentsColor"], item["filamentType"]}
+		if (len(item) == 2) != (len(items[0]) == 2) {
+			return nil, false
+		}
+		var a printAssignment
+		for key, value := range item {
+			if value == nil {
+				return nil, false
+			}
+			switch key {
+			case "filamentId":
+				a.source = *value
+			case "cId":
+				a.slot = *value
+			case "filamentsColor":
+				a.color = *value
+			case "filamentType":
+				a.material = *value
+			default:
+				return nil, false
+			}
+		}
 		if number, err := strconv.Atoi(a.source); err == nil && number >= 1 && number <= 16 && strconv.Itoa(number) == a.source {
 			a.source = printSourceID(number - 1)
 		}
@@ -38,8 +59,9 @@ func decodePrintAssignments(raw json.RawMessage) ([]printAssignment, bool) {
 			return nil, false
 		}
 		switch {
-		case len(item) == 2 && printToolID.MatchString(a.source):
-		case (len(item) == 3 && a.source == "" || len(item) == 4 && printToolID.MatchString(a.source)) && printColor.MatchString(a.color) && printMaterial.MatchString(a.material) &&
+		case len(item) == 2 && printToolID.MatchString(a.source) && !seen[a.source]:
+			seen[a.source] = true
+		case (len(item) == 3 && a.source == "" || len(item) == 4 && (a.source == "" || printToolID.MatchString(a.source))) && printColor.MatchString(a.color) && printMaterial.MatchString(a.material) &&
 			a.material == strings.TrimSpace(a.material):
 		default:
 			return nil, false

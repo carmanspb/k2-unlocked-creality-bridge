@@ -72,7 +72,9 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 		mapping, response string
 	}{
 		{`[{"filamentId":"T1A","cId":"T1C"}]`, `{"code":-1}`},
-		{`[{"filamentId":"T1B","cId":"R1A"},{"filamentType":"PLA","filamentsColor":"#ff123456","cId":"T1C"}]`, `{"code":0}`},
+		{`[{"filamentId":"T1B","cId":"R1A"},{"filamentType":"PLA","filamentsColor":"#ff123456","cId":"T1C"}]`, `{"code":-1}`},
+		{`[{"filamentId":"T1A","cId":"T1C"},{"filamentId":"T1A","cId":"R1A"}]`, `{"code":-1}`},
+		{`[{"filamentId":"T1B","filamentType":"PETG","filamentsColor":"#FFFFFFFF","cId":"R1A"},{"filamentId":"","filamentType":"PLA","filamentsColor":"#ff123456","cId":"T1C"}]`, `{"code":0}`},
 	} {
 		body := fmt.Sprintf(`{"method":"set","params":{"opGcodeFile":"printbox:/local/part.gcode","enableCfs":1,"filamentsList":%s}}`, tc.mapping)
 		_, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(body))
