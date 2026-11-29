@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"testing"
 	"time"
@@ -204,5 +205,18 @@ func TestStopCancelsActivePrintDownload(t *testing.T) {
 	case <-transfers.job.done:
 	default:
 		t.Fatal("stop returned before the transfer ended")
+	}
+}
+
+func TestCloudDownloadRequiresPublicDNSAnswers(t *testing.T) {
+	public := netip.MustParseAddr("8.8.8.8")
+	if !publicDownloadAddresses([]netip.Addr{public, netip.MustParseAddr("2001:4860:4860::8888")}) ||
+		publicDownloadAddresses(nil) {
+		t.Fatal("unexpected public or empty DNS policy result")
+	}
+	for _, blocked := range []string{"127.0.0.1", "::1", "10.0.0.1", "::ffff:10.0.0.1", "100.64.0.1", "fe80::1", "fc00::1"} {
+		if publicDownloadAddresses([]netip.Addr{public, netip.MustParseAddr(blocked)}) {
+			t.Fatalf("mixed DNS answer was accepted with %s", blocked)
+		}
 	}
 }

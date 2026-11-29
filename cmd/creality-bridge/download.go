@@ -65,19 +65,33 @@ func dialPublicDownload(ctx context.Context, network, address string) (net.Conn,
 	if err != nil {
 		return nil, err
 	}
+	if !publicDownloadAddresses(addresses) {
+		return nil, errors.New("download host did not resolve exclusively to public addresses")
+	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	for _, address := range addresses {
 		ip := address.Unmap()
-		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
-			netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
-			continue
-		}
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		if err == nil {
 			return conn, nil
 		}
 	}
 	return nil, errors.New("download host has no reachable public address")
+}
+
+var sharedCarrierNetwork = netip.MustParsePrefix("100.64.0.0/10")
+
+func publicDownloadAddresses(addresses []netip.Addr) bool {
+	if len(addresses) == 0 {
+		return false
+	}
+	for _, address := range addresses {
+		ip := address.Unmap()
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedCarrierNetwork.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *cloudTransfers) admit(ctx context.Context, source string, print bool, assignments []printAssignment) bool {
