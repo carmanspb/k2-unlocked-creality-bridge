@@ -49,7 +49,9 @@ Send the listed key and value under `params` in a `set` RPC. For example, settin
 | Side or auxiliary fan | `auxiliaryFanPct: 50` | `auxiliaryFanPct` |
 | Chamber light | `led: 1` or `100` for on, `0` for off, and `2`–`99` for brightness | `led_state` |
 
-After Moonraker accepts a fan command, the bridge includes the measured fan value in a subsequent status publication even when it matches the last reported value. For OpenKlipper, the exhaust fan command uses `M106 P1` to select manual control through the backend macro.
+After Moonraker accepts a fan command, the bridge includes the measured fan value in a subsequent status publication even when it matches the last reported value. For OpenKlipper, `fan` and `caseFanPct` route to the exhaust fan through `M106 P1`. The explicit model and auxiliary fan fields use `M106 P0` and `M106 P2`. The `fan` readback mirrors the measured exhaust speed.
+
+OpenKlipper uses a 200% fallback for speed and flow when Moonraker provides no override settings. The fallback matches the Fluidd sliders. Advertised backend limits take precedence.
 
 
 Temperatures are integer degrees Celsius. Fan settings are integer percentages from 0 to 100. `fan` is also a model-fan percentage key exercised in PC app tests. Exact fan labels and availability depend on the model. Intermediate LED brightness and preset speed-mode behavior need separate validation.

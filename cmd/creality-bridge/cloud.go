@@ -231,6 +231,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
 						"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
 						"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
+						"setFeedratePct", "setFlowratePct",
 						"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
 					} {
 						if _, exists := params[key]; exists {
@@ -337,7 +338,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
 		} else if !backendReady {
 			limits := configuredBackendLimits(ctx, backend)
-			controls.MaxSpeedPercent, controls.MaxFlowPercent = limits["gcode_macro _k2_override_limits"].overrideLimits()
+			if limits != nil {
+				controls.MaxSpeedPercent, controls.MaxFlowPercent = profile.overrideLimits(limits)
+			}
 			for object, field := range map[string]string{profile.Heaters["nozzle"]: "maxNozzleTemp", profile.Heaters["bed"]: "maxBedTemp"} {
 				delete(device, field)
 				if value := limits[object].MaxTemp; value >= 1 && value <= 1000 {
@@ -421,6 +424,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 		}
 		dispatcher.addFanReadback(fanReadbacks, attrs, changed)
+		if profile.FanAlias != "" {
+			if value, ok := changed[profile.FanAlias]; ok {
+				changed["fan"] = value
+			}
+		}
 		if len(changed) != 0 {
 			body, err := json.Marshal(changed)
 			if err != nil {

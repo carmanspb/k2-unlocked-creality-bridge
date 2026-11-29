@@ -20,10 +20,13 @@
   ],
   "fan_field": "speed",
   "fan_commands": [
-    "M106 S%d",
+    "M106 P0 S%d",
     "M106 P1 S%d",
-    "SET_FAN_SPEED FAN=auxiliary_fan SPEED=%.2f"
+    "M106 P2 S%d"
   ],
   "led_object": "output_pin chamber_led",
-  "led_command": "SET_PIN PIN=chamber_led VALUE=%.2f"
+  "led_command": "SET_PIN PIN=chamber_led VALUE=%.2f",
+  "fan_alias": "caseFanPct",
+  "default_max_speed_percent": 200,
+  "default_max_flow_percent": 200
 }

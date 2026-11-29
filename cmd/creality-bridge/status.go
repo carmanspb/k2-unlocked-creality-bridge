@@ -209,6 +209,11 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 		}
 	}
 	reportPeripherals(extras, pins, attributes, telemetry)
+	if profile.FanAlias != "" {
+		if value, ok := attributes[profile.FanAlias]; ok {
+			attributes["fan"] = value
+		}
+	}
 	if controls.PeripheralProfile == "stock-k2" {
 		if settings, err := backend.readPreparationOptions(ctx); err == nil {
 			var image string

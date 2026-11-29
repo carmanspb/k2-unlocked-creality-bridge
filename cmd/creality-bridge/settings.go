@@ -75,7 +75,7 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 	if script == "" || d.backend.script(ctx, script) != nil {
 		return false
 	}
-	d.requestFanReadback(key)
+	d.requestFanReadback(profile.fanStatusKey(key))
 	return true
 }
 

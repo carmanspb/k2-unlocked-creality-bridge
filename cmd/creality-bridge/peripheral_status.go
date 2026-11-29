@@ -12,9 +12,6 @@ import (
 var fanStatusKeys = [...]string{"modelFanPct", "caseFanPct", "auxiliaryFanPct"}
 
 func (d *rpcDispatcher) requestFanReadback(key string) {
-	if key == "fan" {
-		key = fanStatusKeys[0]
-	}
 	for index, field := range fanStatusKeys {
 		if key == field {
 			d.fanReadbacks.Or(1 << index)

@@ -23,6 +23,9 @@ type backendProfile struct {
 	HeaterCommands  map[string]string `json:"heater_commands"`
 	SpeedCommand    string            `json:"speed_command"`
 	FlowCommand     string            `json:"flow_command"`
+	FanAlias        string            `json:"fan_alias"`
+	DefaultSpeed    int               `json:"default_max_speed_percent"`
+	DefaultFlow     int               `json:"default_max_flow_percent"`
 	FanObjects      [3]string         `json:"fan_objects"`
 	FanField        string            `json:"fan_field"`
 	FanCommands     [3]string         `json:"fan_commands"`
@@ -123,9 +126,7 @@ func (p backendProfile) peripheralCommand(key string, value int) string {
 		}
 		return fmt.Sprintf(p.LEDCommand, ratio)
 	}
-	if key == "fan" {
-		key = "modelFanPct"
-	}
+	key = p.fanStatusKey(key)
 	for i, name := range [3]string{"modelFanPct", "caseFanPct", "auxiliaryFanPct"} {
 		if key == name {
 			format := p.FanCommands[i]
@@ -136,4 +137,21 @@ func (p backendProfile) peripheralCommand(key string, value int) string {
 		}
 	}
 	return ""
+}
+
+func (p backendProfile) fanStatusKey(key string) string {
+	if key != "fan" {
+		return key
+	}
+	if p.FanAlias != "" {
+		return p.FanAlias
+	}
+	return fanStatusKeys[0]
+}
+
+func (p backendProfile) overrideLimits(settings map[string]backendLimits) (speed, flow int) {
+	if limits, ok := settings["gcode_macro _k2_override_limits"]; ok {
+		return limits.overrideLimits()
+	}
+	return p.DefaultSpeed, p.DefaultFlow
 }

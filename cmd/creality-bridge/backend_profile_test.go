@@ -67,7 +67,7 @@ func TestConfiguredBackendBlocksRPCBeforeVerification(t *testing.T) {
 
 func TestFanReadbackUsesReportedValue(t *testing.T) {
 	var d rpcDispatcher
-	d.requestFanReadback("fan")
+	d.requestFanReadback("modelFanPct")
 	d.requestFanReadback("caseFanPct")
 	changed := make(map[string]any)
 	d.addFanReadback(d.fanReadbacks.Swap(0), map[string]any{"modelFanPct": 40, "auxiliaryFanPct": 55}, changed)
@@ -78,5 +78,24 @@ func TestFanReadbackUsesReportedValue(t *testing.T) {
 	d.addFanReadback(d.fanReadbacks.Swap(0), map[string]any{"modelFanPct": 40, "caseFanPct": 0}, changed)
 	if len(changed) != 1 || changed["caseFanPct"] != 0 {
 		t.Fatalf("missing fan did not report once available: %v", changed)
+	}
+}
+
+func TestOpenKlipperFanAliasAndOverrideDefaults(t *testing.T) {
+	profile := backendProfiles["k2-openklipper"]
+	for property, want := range map[string]string{
+		"fan": "M106 P1 S127", "caseFanPct": "M106 P1 S127",
+		"modelFanPct": "M106 P0 S127", "auxiliaryFanPct": "M106 P2 S127",
+	} {
+		if got := profile.peripheralCommand(property, 50); got != want {
+			t.Errorf("%s generated %q, want %q", property, got, want)
+		}
+	}
+	if speed, flow := profile.overrideLimits(nil); speed != 200 || flow != 200 {
+		t.Fatalf("unexpected OpenKlipper override defaults: %d, %d", speed, flow)
+	}
+	limits := map[string]backendLimits{"gcode_macro _k2_override_limits": {MaxSpeedPercent: 130}}
+	if speed, flow := profile.overrideLimits(limits); speed != 130 || flow != 0 {
+		t.Fatalf("backend limits should take precedence: %d, %d", speed, flow)
 	}
 }
