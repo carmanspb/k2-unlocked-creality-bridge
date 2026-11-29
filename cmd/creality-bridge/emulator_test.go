@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+)
+
+func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python 3 is required for the printer emulator")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, python, "-m", "development_tools.printer_emulator",
+		"--port", "0", "--duration", "12", "--log-directory", filepath.Join(t.TempDir(), "emulator"))
+	command.Dir = "../.."
+	output, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = command.Wait()
+	}()
+	var endpoint struct {
+		URL string `json:"moonraker_url"`
+	}
+	if err := json.NewDecoder(bufio.NewReader(output)).Decode(&endpoint); err != nil {
+		t.Fatalf("emulator did not report its endpoint: %v", err)
+	}
+	backend, err := newMoonraker(endpoint.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfers := newCloudTransfers([]string{"files.example.invalid"}, backend, nil)
+	defer transfers.close()
+	transfers.client.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
+		const gcode = "G28\n; filament used [mm] = 100, 12.5\n; filament_colour = #FF0000;#0000FF\n; filament_type = PLA;ABS\n"
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: int64(len(gcode)),
+			Body: io.NopCloser(strings.NewReader(gcode))}, nil
+	})
+	dispatcher := &rpcDispatcher{
+		backend: backend, transfers: transfers, completed: make(map[string]rpcReply),
+		cfg: registration.Config{Printer: registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true}}},
+	}
+	_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"42", false, []byte(`{
+		"method":"set","params":{"print":"https://files.example.invalid/downloaded.gcode","enableCfs":1,
+		"filamentsList":[{"filamentId":"T1A","cId":"R1A"},{"filamentId":"T1B","cId":"T1B"}]}}`))
+	if string(reply) != `{"code":0}` {
+		t.Fatalf("download was not admitted: %s", reply)
+	}
+	select {
+	case <-transfers.job.done:
+	case <-ctx.Done():
+		t.Fatal("download did not finish")
+	}
+	attrs, _, err := snapshot(ctx, backend, "", dispatcher.cfg.Printer.Controls)
+	progress, _ := transfers.downloadProgress()
+	if err != nil || attrs["state"] != 1 || attrs["print"] != "downloaded.gcode" ||
+		progress != 100 {
+		t.Fatalf("downloaded print did not start: progress=%d error=%v status=%v", progress, err, attrs)
+	}
+	rack, _ := attrs["rackFilament"].(map[string]any)
+	if rack["selected"] != true {
+		t.Fatal("mapped print did not select the external holder")
+	}
+}
