@@ -238,12 +238,20 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 	if len(params) != 1 {
 		return nil, nil, false
 	}
+	if raw, exists := params["pFileList"]; exists && method == "get" {
+		page, err := strconv.ParseUint(string(raw), 10, 31)
+		if err != nil || page == 0 {
+			return []byte(`{"code":-1,"msg":"Expected a positive int32 file page"}`), nil, true
+		}
+		reply, attributes := d.filePage(ctx, int(page)-1, false, true)
+		return reply, attributes, true
+	}
 	if raw, exists := params["reqGcodeFile"]; exists {
 		page, err := strconv.ParseUint(string(raw), 10, 16)
 		if err != nil {
 			return controlReply(false), nil, true
 		}
-		reply, attributes := d.filePage(ctx, int(page), method == "set")
+		reply, attributes := d.filePage(ctx, int(page), method == "set", false)
 		return reply, attributes, true
 	}
 	key := "queryParseGCode"
@@ -298,8 +306,11 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 	return nil, nil, false
 }
 
-func (d *rpcDispatcher) filePage(ctx context.Context, page int, app bool) ([]byte, [][]byte) {
-	const pageSize = 5
+func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool) ([]byte, [][]byte) {
+	pageSize := 5
+	if stock {
+		pageSize = 10
+	}
 	files, err := d.backend.gcodeCatalog(ctx)
 	if err != nil {
 		return controlReply(false), nil
@@ -313,22 +324,23 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app bool) ([]byt
 		}
 		return strings.Compare(a.Path, b.Path)
 	})
-	start := min(page*pageSize, len(files))
+	start := min(page, len(files)/pageSize+1) * pageSize
+	start = min(start, len(files))
 	end := min(start+pageSize, len(files))
 	var oldRecords, appRecords strings.Builder
 	rows := make([]map[string]any, 0, end-start)
 	native := make([]map[string]any, 0, end-start)
 	for _, file := range files[start:end] {
-		if strings.ContainsAny(file.Path, ":;") {
+		if !stock && strings.ContainsAny(file.Path, ":;") {
 			return controlReply(false), nil
 		}
 		timestamp := int64(file.Modified)
 		fmt.Fprintf(&oldRecords, "/local:%s:%d:%d;", file.Path, file.Size, timestamp)
 		row := map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
 			"file_size": file.Size, "file_create_time": timestamp, "thumbnail": ""}
-		if app {
+		if app || stock {
 			if reference, image := d.preview(ctx, file.Path); image != "" {
-				if !strings.ContainsAny(reference, ":;") {
+				if app && !strings.ContainsAny(reference, ":;") {
 					fmt.Fprintf(&appRecords, "/local:%s:%d::%d::%s;", file.Path, file.Size, timestamp, reference)
 				}
 				if d.cfg.Cloud.FilePreviews && d.uploader != nil && d.video != nil {
@@ -347,6 +359,19 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app bool) ([]byt
 			}
 		}
 		rows = append(rows, row)
+	}
+	if stock {
+		catalog := map[string]any{"pFileList": rows, "page_size": len(rows), "total_page": (len(files) + pageSize - 1) / pageSize}
+		attributes, err := json.Marshal(catalog)
+		if err != nil || len(attributes) > maxRPCBody {
+			return controlReply(false), nil
+		}
+		catalog["code"], catalog["msg"] = 0, "success"
+		reply, err := json.Marshal(catalog)
+		if err != nil || len(reply) > maxRPCBody {
+			return controlReply(false), nil
+		}
+		return reply, [][]byte{attributes}
 	}
 	var record any
 	if page == 0 || len(rows) > 0 {

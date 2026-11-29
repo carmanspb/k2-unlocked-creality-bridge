@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"testing"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -207,5 +209,52 @@ func TestCloudRenameLocalFile(t *testing.T) {
 				t.Fatalf("case %d response=%s moves=%d attrs=%s", i, reply, moves, attrs)
 			}
 		}
+	}
+}
+
+func TestStockFilePageReplay(t *testing.T) {
+	data, err := os.ReadFile("../../docs/creality-cloud/fixtures/stock-file-page.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var script struct {
+		Steps []struct {
+			Side, Topic string
+			Body        json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(data, &script); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/server/files/list" || r.URL.Query().Get("root") != "gcodes" {
+			t.Error("unexpected stock catalog request")
+		}
+		fmt.Fprint(w, `{"result":[{"path":"bracket.gcode","permissions":"r","size":20480,"modified":1785508800}]}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	var outgoing [][]byte
+	for _, step := range script.Steps {
+		if step.Side == "cloud" {
+			_, reply, attrs := d.dispatch(context.Background(), step.Topic, false, step.Body)
+			outgoing = append(attrs, reply)
+			continue
+		}
+		if len(outgoing) == 0 {
+			t.Fatalf("missing publication for %s", step.Topic)
+		}
+		var got, expected any
+		if json.Unmarshal(outgoing[0], &got) != nil || json.Unmarshal(step.Body, &expected) != nil || !reflect.DeepEqual(got, expected) {
+			t.Fatalf("publication %s: got %s, want %s", step.Topic, outgoing[0], step.Body)
+		}
+		outgoing = outgoing[1:]
+	}
+	if len(outgoing) != 0 {
+		t.Fatalf("unexpected extra publications: %q", outgoing)
 	}
 }
