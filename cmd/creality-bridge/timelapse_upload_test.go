@@ -206,3 +206,45 @@ func TestCloudTimelapsePreview(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelapsePreviewSkipsUnusableResponseBody(t *testing.T) {
+	for _, response := range []struct {
+		name   string
+		status int
+		size   int64
+	}{
+		{"missing cover", http.StatusNotFound, -1},
+		{"oversize cover", http.StatusOK, 2<<20 + 1},
+	} {
+		t.Run(response.name, func(t *testing.T) {
+			body := &unusablePreviewBody{t: t}
+			local := &http.Client{Transport: downloadTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: response.status, ContentLength: response.size, Body: body}, nil
+			})}
+			u := newTimelapseUploads(registration.Config{StateDir: t.TempDir()}, local, nil)
+			u.cloud.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
+				t.Fatal("unusable preview triggered a Cloud request")
+				return nil, nil
+			})
+			p := u.uploadPreview(context.Background(), "fixture-job", "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+			if p.URL != "" || !body.closed {
+				t.Fatalf("expected no preview and a closed response body, got %+v, closed=%v", p, body.closed)
+			}
+		})
+	}
+}
+
+type unusablePreviewBody struct {
+	t      *testing.T
+	closed bool
+}
+
+func (b *unusablePreviewBody) Read([]byte) (int, error) {
+	b.t.Error("unusable preview response body was read")
+	return 0, io.EOF
+}
+
+func (b *unusablePreviewBody) Close() error {
+	b.closed = true
+	return nil
+}

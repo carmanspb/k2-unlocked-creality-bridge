@@ -111,9 +111,13 @@ func (u *timelapseUploads) uploadPreview(ctx context.Context, id, source, name, 
 		return cloudPreview{}
 	}
 	const limit = 2 * 1024 * 1024
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > limit {
+		resp.Body.Close()
+		return cloudPreview{}
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK || len(data) > limit || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+	if err != nil || len(data) > limit || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
 		return cloudPreview{}
 	}
 	model := u.cfg.ModelCode()
