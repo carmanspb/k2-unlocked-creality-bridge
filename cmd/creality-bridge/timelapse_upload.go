@@ -429,25 +429,28 @@ func (u *timelapseUploads) putTimelapse(ctx context.Context, address storageAddr
 		return errVideoUpload
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
+		return nil
+	default:
 		return errVideoUpload
 	}
-	return nil
 }
 
 func (u *timelapseUploads) cloudJSON(req *http.Request, target any) error {
 	switch req.URL.Hostname() {
 	case "api.crealitycloud.com", "api.crealitycloud.cn":
 		req.Header.Set("User-Agent", registration.CloudUserAgent)
+		req.Header.Set("Accept", "application/json")
 	}
 	resp, err := u.cloud.Do(req)
 	if err != nil {
 		return errVideoUpload
 	}
 	defer resp.Body.Close()
-	const limit = 256 * 1024
+	const limit = 128 * 1024
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(body) > limit || resp.StatusCode != http.StatusOK || json.Unmarshal(body, target) != nil {
+	if err != nil || len(body) > limit || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated) || json.Unmarshal(body, target) != nil {
 		return errVideoUpload
 	}
 	return nil

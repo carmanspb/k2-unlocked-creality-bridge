@@ -47,8 +47,8 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		hosts = append(hosts, req.URL.Host)
 		switch req.URL.Host {
 		case "api.crealitycloud.com":
-			if req.Header.Get("User-Agent") != registration.CloudUserAgent {
-				t.Error("Creality request is missing the compatible user agent")
+			if req.Header.Get("User-Agent") != registration.CloudUserAgent || req.Header.Get("Accept") != "application/json" {
+				t.Error("Creality request is missing the media API headers")
 			}
 			var body struct {
 				Name, PrintID, DeviceName, MD5 string
@@ -78,7 +78,9 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 			address := base64.StdEncoding.EncodeToString([]byte(`{"Endpoint":"oss-cn-shanghai.aliyuncs.com","Bucket":"test-bucket","FileName":"folder/sample + lid.mp4"}`))
 			auth := base64.StdEncoding.EncodeToString([]byte(`{"AccessKeyId":"oss-id","AccessKeySecret":"oss-secret","SecurityToken":"oss-token"}`))
 			body, _ := json.Marshal(map[string]string{"UploadAddress": address, "UploadAuth": auth, "VideoId": "storage-id"})
-			return reply(string(body)), nil
+			resp := reply(string(body))
+			resp.StatusCode = http.StatusCreated
+			return resp, nil
 		case "test-bucket.oss-cn-shanghai.aliyuncs.com":
 			body, err := io.ReadAll(req.Body)
 			if err != nil || req.Method != http.MethodPut || req.URL.EscapedPath() != "/folder/sample%20%2B%20lid.mp4" || string(body) != clip ||
@@ -89,7 +91,7 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 			storageAttempts++
 			resp := reply("")
 			if storageAttempts == 1 {
-				resp.StatusCode = http.StatusServiceUnavailable
+				resp.StatusCode = http.StatusAccepted
 			}
 			return resp, nil
 		default:
@@ -178,8 +180,8 @@ func TestCloudTimelapsePreview(t *testing.T) {
 	u.cloud.Transport = downloadTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host {
 		case "api.crealitycloud.com":
-			if req.Header.Get("User-Agent") != registration.CloudUserAgent {
-				t.Error("Creality request is missing the compatible user agent")
+			if req.Header.Get("User-Agent") != registration.CloudUserAgent || req.Header.Get("Accept") != "application/json" {
+				t.Error("Creality request is missing the media API headers")
 			}
 			var body struct {
 				LocalPrintID, FileName, ThumbnailMd5 string
