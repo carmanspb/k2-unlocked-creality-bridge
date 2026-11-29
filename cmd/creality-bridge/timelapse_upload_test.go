@@ -39,6 +39,7 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 	u := newTimelapseUploads(cfg, local, nil)
 	defer u.close()
 	var hosts []string
+	storageAttempts := 0
 	u.cloud.Transport = downloadTransport(func(req *http.Request) (*http.Response, error) {
 		hosts = append(hosts, req.URL.Host)
 		switch req.URL.Host {
@@ -67,7 +68,12 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 				!strings.HasPrefix(req.Header.Get("Authorization"), "OSS oss-id:") {
 				t.Error("invalid storage request")
 			}
-			return reply(""), nil
+			storageAttempts++
+			resp := reply("")
+			if storageAttempts == 1 {
+				resp.StatusCode = http.StatusServiceUnavailable
+			}
+			return resp, nil
 		default:
 			t.Error("unexpected destination")
 			return reply(""), nil
@@ -84,21 +90,30 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		t.Fatalf("unexpected initial history: %s", initial)
 	}
 	request := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":%q,"file":"http://media.invalid/timelapse/sample.mp4","token":"test-token"}}}`, id)
-	_, response, _ := d.dispatch(ctx, requestPrefix+"2", false, []byte(request))
-	if string(response) != `{"code":0}` {
-		t.Fatalf("upload was not accepted: %s", response)
+	for i, requestID := range []string{"2", "4"} {
+		_, response, _ := d.dispatch(ctx, requestPrefix+requestID, false, []byte(request))
+		if string(response) != `{"code":0}` {
+			t.Fatalf("upload was not admitted: %s", response)
+		}
+		select {
+		case <-u.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("upload did not finish")
+		}
+		if i == 0 {
+			_, unchanged, _ := d.dispatch(ctx, requestPrefix+"3", false, history)
+			if u.record(id) != "" || !strings.Contains(string(unchanged), `"upload":0`) ||
+				strings.Contains(string(unchanged), "cloud-record") {
+				t.Fatalf("rejected storage write changed history: %s", unchanged)
+			}
+		}
 	}
-	select {
-	case <-u.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("upload did not finish")
-	}
-	if len(hosts) != 3 || u.record(id) != "cloud-record" {
+	if len(hosts) != 6 || u.record(id) != "cloud-record" {
 		t.Fatalf("upload result: %v, %q", hosts, u.record(id))
 	}
 	restarted := newTimelapseUploads(cfg, local, nil)
 	d.uploader = restarted
-	_, uploaded, _ := d.dispatch(ctx, requestPrefix+"3", false, history)
+	_, uploaded, _ := d.dispatch(ctx, requestPrefix+"5", false, history)
 	for _, field := range []string{`"upload":1`, `"cloudElapseVideoId":"cloud-record"`, `"cloudElapseVideold":"cloud-record"`} {
 		if !strings.Contains(string(uploaded), field) {
 			t.Fatalf("history after restart missing %s: %s", field, uploaded)
