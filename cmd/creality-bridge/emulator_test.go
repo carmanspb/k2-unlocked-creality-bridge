@@ -236,7 +236,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		}
 	}
 	attrs, telemetry, err := snapshot(ctx, backend, "", *controls)
-	if err != nil || attrs["nozzleTemp2"] != 215 || telemetry["curFeedratePct"] != 110 || telemetry["curFlowratePct"] != 105 {
+	if err != nil || attrs["nozzleTemp2"] != 215 || telemetry["curFeedratePct"] != 110 || telemetry["curFlowratePct"] != 105 || !strings.HasPrefix(fmt.Sprint(attrs["curPosition"]), "X:") {
 		t.Fatalf("unexpected readback without a fan profile: attributes=%v telemetry=%v error=%v", attrs, telemetry, err)
 	}
 	controls.PeripheralProfile = "stock-k2"

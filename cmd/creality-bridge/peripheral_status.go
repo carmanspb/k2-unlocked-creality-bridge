@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/url"
 )
 
@@ -30,6 +32,15 @@ func peripheralQuery(objects url.Values, profile string) peripheralObjects {
 }
 
 func reportPeripherals(status map[string]json.RawMessage, pins peripheralObjects, attrs map[string]any, telemetry map[string]int) {
+	var motion struct {
+		Position []*float64 `json:"gcode_position"`
+	}
+	if json.Unmarshal(status["gcode_move"], &motion) == nil && len(motion.Position) >= 3 {
+		x, y, z := motion.Position[0], motion.Position[1], motion.Position[2]
+		if x != nil && y != nil && z != nil && math.Abs(*x) <= 100000 && math.Abs(*y) <= 100000 && math.Abs(*z) <= 100000 {
+			attrs["curPosition"] = fmt.Sprintf("X:%.2f Y:%.2f Z:%.2f", *x, *y, *z)
+		}
+	}
 	move := numbers(status["gcode_move"])
 	if value, ok := move["speed_factor"]; ok && value >= 0 && value <= 100 {
 		telemetry["curFeedratePct"] = int(value*100 + 1e-9)
