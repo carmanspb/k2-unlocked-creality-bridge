@@ -142,13 +142,27 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 }
 
 func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawMessage) []byte {
-	if !d.cfg.Printer.Controls.NativeCFS || len(params) != 1 || string(params["cfsList"]) != "1" {
+	if !d.cfg.Printer.Controls.NativeCFS || len(params) != 1 {
+		return controlReply(false)
+	}
+	if raw, exists := params["cId"]; exists {
+		return d.slotDetail(ctx, raw)
+	}
+	if string(params["cfsList"]) != "1" && string(params["cfsInfo"]) != "1" {
 		return controlReply(false)
 	}
 	inventory, err := d.backend.cfsInventory(ctx, d.cfg.Printer.Controls.CFSModel)
 	if err != nil {
 		return controlReply(false)
 	}
+	if string(params["cfsInfo"]) == "1" {
+		delete(inventory, "cfsList")
+		delete(inventory, "rackFilament")
+	}
+	return cfsDataReply(inventory)
+}
+
+func cfsDataReply(inventory map[string]any) []byte {
 	reply := make(map[string]any, len(inventory)+2)
 	for key, value := range inventory {
 		reply[key] = value

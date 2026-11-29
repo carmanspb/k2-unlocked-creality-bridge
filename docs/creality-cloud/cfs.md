@@ -158,3 +158,7 @@ PC tests exercised integer 0/1 requests for `cAutoFeed` and `cSelfTest`. The set
 Enable the versioned `box` object with `printer.controls.native_cfs`. The bridge publishes live inventory with printer status and handles `get cfsList` using a fresh backend query. It forwards the refill toggle to the native CFS runout-swap setting. The controller owns material matching and the eventual spool change.
 
 The native inventory provides box humidity and optional box temperature, per-slot material and color, the selected slot, and optional RFID percentage. A native percentage of 62 is represented as `filamentProgress: 0.62` in the TK report. A missing reading stays absent. The external holder's existence does not establish that a spool is attached. The native backend currently supplies no vendor RFID identifier or dryer activity code through this inventory path.
+
+Slot details, RFID refresh, and load/unload use the shared native CFS API through Moonraker. Cloud acknowledges an accepted submission. Inventory reports the resulting slot selection independently. The API supplies a topology value with each new operation and a revision for each profile update, so a stale update fails instead of overwriting a changed slot.
+
+Native profile edits support material, name, brand, and RGB color. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.

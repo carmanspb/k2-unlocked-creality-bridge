@@ -120,7 +120,7 @@ func rpcObject(decoder *json.Decoder) (map[string]json.RawMessage, bool) {
 
 func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawMessage) bool {
 	if len(params) != 1 {
-		return false
+		return d.cfsCommand(ctx, params)
 	}
 	for key, value := range params {
 		raw := string(bytes.TrimSpace(value))
