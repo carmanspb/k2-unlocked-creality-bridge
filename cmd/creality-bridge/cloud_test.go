@@ -29,6 +29,8 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	t.Helper()
 	var pauses atomic.Int32
 	var ready atomic.Bool
+	var nozzleTemperature, nozzleTarget atomic.Int32
+	nozzleTemperature.Store(24)
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/printer/objects/query":
@@ -38,9 +40,10 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
 					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120}}}}}}`)
 			} else {
-				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
+				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
 					"state":"standby","print_duration":0},"virtual_sdcard":{"progress":0},
-					"extruder":{"temperature":24,"target":0},"heater_bed":{"temperature":25,"target":0}}}}`)
+					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0}}}}`,
+					nozzleTemperature.Load(), nozzleTarget.Load())
 			}
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
@@ -61,8 +64,8 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	listener.SetDeadline(time.Now().Add(5 * time.Second))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	listener.SetDeadline(time.Now().Add(10 * time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000001"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
@@ -79,7 +82,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	read := func() packets.ControlPacket {
 		t.Helper()
 		packet, err := packets.ReadPacket(conn)
@@ -168,6 +171,11 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 			break
 		}
 	}
+	packet := readPublication()
+	if packet.TopicName != telemetryTopic || string(packet.Payload) != `[{"bedTemp":25,"nozzleTemp":24,"printJobTime":0,"printProgress":0}]` {
+		t.Fatalf("expected full telemetry after recovery, got %s %s", packet.TopicName, packet.Payload)
+	}
+
 	sendRequest(1, "41", `{"method":"get","params":{"pFileList":1}}`)
 	sawCatalog := false
 	for {
@@ -208,6 +216,19 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	if calls := pauses.Load(); calls != 1 {
 		t.Fatalf("Moonraker pause calls=%d, want 1", calls)
 	}
+	nozzleTemperature.Store(26)
+	packet = readPublication()
+	if packet.TopicName != telemetryTopic || string(packet.Payload) != `[{"nozzleTemp":26}]` {
+		t.Fatalf("expected only changed nozzle telemetry, got %s %s", packet.TopicName, packet.Payload)
+	}
+
+	nozzleTarget.Store(200)
+	packet = readPublication()
+	var target struct{ NozzleTemp2 int }
+	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &target) != nil || target.NozzleTemp2 != 200 {
+		t.Fatalf("expected updated nozzle target attribute, got %s %s", packet.TopicName, packet.Payload)
+	}
+
 	conn.Close()
 	select {
 	case err := <-done:
