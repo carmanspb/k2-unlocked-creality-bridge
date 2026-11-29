@@ -20,7 +20,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 				t.Error("unexpected catalog root")
 			}
 			if deletes == 0 {
-				fmt.Fprint(w, `{"result":[{"path":"day/part + lid.mp4","size":300,"modified":1785508800,"permissions":"rw","gcode_file":"part.gcode","duration":3},{"path":"../escape.mp4","size":5,"permissions":"rw"}]}`)
+				fmt.Fprint(w, `{"result":[{"path":"day/part + lid.mp4","size":300,"modified":1785508800,"permissions":"rw","duration":3},{"path":"day/part + lid.png","size":25,"modified":1785508800,"permissions":"r"},{"path":"../escape.mp4","size":5,"permissions":"rw"}]}`)
 			} else {
 				fmt.Fprint(w, `{"result":[]}`)
 			}
@@ -64,7 +64,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 	item := page.Content[0]
 	media := item.Elapsefiles[0]
 	if media.File != "http://media.example.invalid/timelapse/day/part%20+%20lid.mp4" ||
-		media.Thumbnail != "http://media.example.invalid/gcodes/.thumbs/part.png" || media.Duration != 3 {
+		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.png" || media.Duration != 3 {
 		t.Fatalf("unexpected media: %+v", media)
 	}
 	bridge.cfg.StateDir = t.TempDir()

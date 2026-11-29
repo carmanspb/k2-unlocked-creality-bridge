@@ -17,6 +17,7 @@ type timelapseFile struct {
 	gcodeFile
 	Gcode    string `json:"gcode_file"`
 	Duration *float64
+	cover    string
 }
 
 func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]json.RawMessage) []byte {
@@ -66,12 +67,26 @@ func (d *rpcDispatcher) timelapseFiles(ctx context.Context) ([]timelapseFile, bo
 	if err := d.backend.fileQuery(ctx, "/server/files/list", url.Values{"root": {root}}, &listed); err != nil {
 		return nil, false
 	}
+	covers := make(map[string]string)
 	files := listed[:0]
-	for _, clip := range listed {
-		if relativeFile(clip.Path) && strings.EqualFold(path.Ext(clip.Path), ".mp4") &&
-			clip.Size > 0 && clip.Modified >= 0 && clip.Modified < 1<<53 && strings.Contains(clip.Permissions, "r") {
-			files = append(files, clip)
+	for _, entry := range listed {
+		if !relativeFile(entry.Path) || entry.Size <= 0 || entry.Modified < 0 || entry.Modified >= 1<<53 ||
+			!strings.Contains(entry.Permissions, "r") {
+			continue
 		}
+		ext := path.Ext(entry.Path)
+		switch strings.ToLower(ext) {
+		case ".mp4":
+			files = append(files, entry)
+		case ".png":
+			stem := strings.TrimSuffix(entry.Path, ext)
+			if previous := covers[stem]; previous == "" || entry.Path < previous {
+				covers[stem] = entry.Path
+			}
+		}
+	}
+	for i := range files {
+		files[i].cover = covers[strings.TrimSuffix(files[i].Path, path.Ext(files[i].Path))]
 	}
 	return files, true
 }
@@ -105,20 +120,28 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 	}
 	item := map[string]any{"printId": id, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
 		"elapsefiles": []map[string]any{media}}
+	var thumbnail string
+	if clip.cover != "" {
+		thumbnail, _ = url.JoinPath(d.cfg.Printer.MediaBaseURL, root, (&url.URL{Path: clip.cover}).EscapedPath())
+	}
 	if relativeFile(clip.Gcode) && strings.EqualFold(path.Ext(clip.Gcode), ".gcode") {
 		item["gcodeFile"] = clip.Gcode
 		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
-		if _, thumbnail := d.preview(ctx, clip.Gcode); thumbnail != "" {
-			item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
-			if d.cfg.Cloud.TimelapseUpload && d.uploader != nil && d.video != nil {
-				if preview := d.uploader.preview(ctx, id, thumbnail, clip.Gcode, d.video.currentToken()); preview.URL != "" {
-					item["printId"] = preview.ID
-					for _, field := range []string{"thumbnail", "preview", "cxy_thumbnail"} {
-						item[field], media[field] = preview.URL, preview.URL
-					}
+		if thumbnail == "" {
+			_, thumbnail = d.preview(ctx, clip.Gcode)
+		}
+		if thumbnail != "" && d.cfg.Cloud.TimelapseUpload && d.uploader != nil && d.video != nil {
+			if preview := d.uploader.preview(ctx, id, thumbnail, clip.Gcode, d.video.currentToken()); preview.URL != "" {
+				item["printId"] = preview.ID
+				thumbnail = preview.URL
+				for _, field := range []string{"preview", "cxy_thumbnail"} {
+					item[field], media[field] = preview.URL, preview.URL
 				}
 			}
 		}
+	}
+	if thumbnail != "" {
+		item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
 	}
 	return item
 }
