@@ -25,7 +25,6 @@ async def run(args):
         from .media import FixtureMediaServer,prepare_assets
         assets=await asyncio.to_thread(prepare_assets,directory/'fixtures')
         media=FixtureMediaServer(config['media_base_url'],assets,recorder)
-        model.media_base_url=media.url
         model.media_assets=assets
     server=EmulatorServer(model,recorder,args.host,args.port,tick=args.tick_seconds,
                           profile_interval=args.profile_interval,profile_enabled=config.get('performance_metrics',True))
@@ -34,13 +33,17 @@ async def run(args):
     profiler=cProfile.Profile() if args.cpu_profile else None
     if profiler:profiler.enable()
     try:
-        if media:await media.start()
+        if media:
+            await media.start()
+            model.media_base_url = media.url
         port=await server.start()
         url_host=f'[{server.host}]' if ':' in server.host else server.host
         metadata=dict(synthetic=True,moonraker_url=f'http://{url_host}:{port}',
             log_directory=str(directory.resolve()),stages=model.stages,
             cycle_seconds=model.cycle_seconds,profile_interval=args.profile_interval,
             cfs_schema=args.cfs_schema,cloud_connected=False)
+        if media:
+            metadata['media_base_url'] = media.url
         (directory/'run.json').write_text(json.dumps(metadata,indent=2)+'\n')
         print(json.dumps(metadata),flush=True)
         deadline=None if not args.duration else loop.time()+args.duration

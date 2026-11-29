@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,8 +24,17 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, python, "-m", "development_tools.printer_emulator",
-		"--port", "0", "--tick-seconds", "0.1", "--log-directory", filepath.Join(t.TempDir(), "emulator"))
+	dir := t.TempDir()
+	args := []string{"-m", "development_tools.printer_emulator", "--port", "0", "--tick-seconds", "0.1",
+		"--log-directory", filepath.Join(dir, "emulator")}
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		cfg := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(cfg, []byte(`{"media_base_url":"http://127.0.0.1:0"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--config", cfg)
+	}
+	command := exec.CommandContext(ctx, python, args...)
 	command.Dir = "../.."
 	output, err := command.StdoutPipe()
 	if err != nil {
@@ -38,7 +48,8 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		_ = command.Wait()
 	}()
 	var endpoint struct {
-		URL string `json:"moonraker_url"`
+		URL   string `json:"moonraker_url"`
+		Media string `json:"media_base_url"`
 	}
 	if err := json.NewDecoder(bufio.NewReader(output)).Decode(&endpoint); err != nil {
 		t.Fatalf("emulator did not report its endpoint: %v", err)
@@ -58,6 +69,50 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		backend: backend, transfers: transfers, completed: make(map[string]rpcReply),
 		cfg: registration.Config{Printer: registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true}}},
 	}
+	if endpoint.Media != "" {
+		t.Run("timelapse media", func(t *testing.T) {
+			dispatcher.cfg.Printer.MediaBaseURL = endpoint.Media
+			dispatcher.cfg.Printer.TimelapseRoot = "timelapse"
+			_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"38", false,
+				[]byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`))
+			var history struct {
+				Content []struct {
+					Elapsefiles []struct{ File, Thumbnail string }
+				}
+			}
+			if json.Unmarshal(reply, &history) != nil || len(history.Content) != 1 || len(history.Content[0].Elapsefiles) != 1 {
+				t.Fatalf("unexpected timelapse history: %s", reply)
+			}
+			clip := history.Content[0].Elapsefiles[0]
+			for _, item := range []struct {
+				url, mediaType, byteRange string
+				status                    int
+			}{
+				{clip.Thumbnail, "image/png", "", http.StatusOK},
+				{clip.File, "video/mp4", "", http.StatusOK},
+				{clip.File, "video/mp4", "bytes=0-15", http.StatusPartialContent},
+			} {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.url, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if item.byteRange != "" {
+					req.Header.Set("Range", item.byteRange)
+				}
+				resp, err := backend.client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				count, err := io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if err != nil || resp.StatusCode != item.status || resp.Header.Get("Content-Type") != item.mediaType ||
+					count < 16 || (item.byteRange != "" && count != 16) {
+					t.Fatalf("unexpected %s response: status=%d bytes=%d error=%v", item.mediaType, resp.StatusCode, count, err)
+				}
+			}
+		})
+	}
+
 	_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"42", false, []byte(`{
 		"method":"set","params":{"print":"https://files.example.invalid/downloaded.gcode","enableCfs":1,
 		"filamentsList":[{"filamentId":"T1A","cId":"R1A"},{"filamentId":"T1B","cId":"T1B"}]}}`))

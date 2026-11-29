@@ -7,7 +7,7 @@ import struct
 import subprocess
 import zlib
 import hashlib
-from urllib.parse import urlsplit,unquote
+from urllib.parse import urlsplit,urlunsplit,unquote
 
 
 def preview_png(color=(230,90,45)):
@@ -51,12 +51,15 @@ class FixtureMediaServer:
     def __init__(self,url,assets,recorder):
         parsed=urlsplit(url)
         address=ipaddress.ip_address(parsed.hostname)
-        if parsed.scheme!='http' or parsed.path not in ('','/') or parsed.query or parsed.fragment or parsed.username or parsed.password or not parsed.port or address.is_multicast:
+        if parsed.scheme!='http' or parsed.path not in ('','/') or parsed.query or parsed.fragment or parsed.username or parsed.password or parsed.port is None or (parsed.port == 0 and not address.is_loopback) or address.is_multicast:
             raise ValueError('Expected explicit PC media listener URL')
         self.host=str(address);self.port=parsed.port;self.url=url.rstrip('/')
         self.assets=assets;self.recorder=recorder;self.server=None;self.tasks=set()
     async def start(self):
         self.server=await asyncio.start_server(self.handle,self.host,self.port,limit=16384)
+        self.port = self.server.sockets[0].getsockname()[1]
+        host = f'[{self.host}]' if ':' in self.host else self.host
+        self.url = urlunsplit(('http', f'{host}:{self.port}', '', '', ''))
     async def close(self):
         if self.server:self.server.close();await self.server.wait_closed()
         for task in tuple(self.tasks):task.cancel()

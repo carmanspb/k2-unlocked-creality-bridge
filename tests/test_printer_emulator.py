@@ -133,13 +133,13 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
         clip = b'fixture mp4 bytes'
         with tempfile.TemporaryDirectory() as directory:
             recorder = Recorder(Path(directory))
-            media = FixtureMediaServer('http://127.0.0.1:17126', {
+            media = FixtureMediaServer('http://127.0.0.1:0', {
                 'timelapse/sample.mp4': ('video/mp4', clip),
             }, recorder)
-            media.port = 0
             try:
                 await media.start()
                 port = media.server.sockets[0].getsockname()[1]
+                self.assertEqual(media.url, f"http://127.0.0.1:{port}")
                 for method, byte_range, status, expected, content_range in (
                     ('GET', '', b'200 OK', clip, None),
                     ('HEAD', '', b'200 OK', b'', None),
