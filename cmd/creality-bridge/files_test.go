@@ -29,7 +29,7 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 			if r.URL.Query().Get("filename") != "sub/bracket + lid.gcode" {
 				t.Error("unexpected metadata request")
 			}
-			fmt.Fprint(w, `{"result":{"filename":"sub/bracket + lid.gcode","thumbnails":[{"relative_path":".thumbs/bracket + lid.png","width":128,"height":128}]}}`)
+			fmt.Fprint(w, `{"result":{"filename":"sub/bracket + lid.gcode","thumbnails":[{"relative_path":".thumbs/bracket + lid.png","width":128,"height":128,"size":128},{"relative_path":".thumbs/bracket + lid.jpg","width":128,"height":128,"size":129},{"relative_path":".thumbs/bracket + lid.jpeg","width":128,"height":128,"size":129},{"relative_path":".thumbs/oversized.png","width":129,"height":129,"size":2097153}]}}`)
 		case "/printer/print/start":
 			starts++
 			var data struct{ Filename string }
@@ -61,7 +61,7 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 	if json.Unmarshal(reply, &page) != nil || page.Code == nil || *page.Code != 0 ||
 		len(attrs) != 2 || len(page.PFileList) != 1 ||
 		page.PFileList[0].Name != "bracket + lid.gcode" ||
-		page.PFileList[0].ThumbnailURL != "http://media.example.invalid:17128/gcodes/sub/.thumbs/bracket%20%2B%20lid.png" {
+		page.PFileList[0].ThumbnailURL != "http://media.example.invalid:17128/gcodes/sub/.thumbs/bracket%20%2B%20lid.jpg" {
 		t.Fatalf("catalog reply=%s attributes=%d", reply, len(attrs))
 	}
 	var tkResult struct {

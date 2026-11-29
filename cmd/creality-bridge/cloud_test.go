@@ -65,7 +65,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 			if r.URL.Query().Get("filename") != "fixture.gcode" {
 				t.Error("unexpected job thumbnail lookup")
 			}
-			fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128}]}}`)
+			fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128,"size":128}]}}`)
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
 		case "/printer/print/pause":

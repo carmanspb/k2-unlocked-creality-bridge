@@ -32,6 +32,7 @@ type gcodeMetadata struct {
 		RelativePath string `json:"relative_path"`
 		Width        int
 		Height       int
+		Size         int
 	}
 }
 
@@ -530,19 +531,25 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 		return "", ""
 	}
 	metadata, err := d.backend.gcodeMetadata(ctx, name)
-	if err != nil {
+	if err != nil || len(metadata.Thumbnails) > 32 {
 		return "", ""
 	}
 	var selected string
-	var pixels int64
+	var pixels, size int
 	for _, thumb := range metadata.Thumbnails {
-		if !relativeFile(thumb.RelativePath) || !strings.EqualFold(path.Ext(thumb.RelativePath), ".png") ||
-			thumb.Width <= 0 || thumb.Width > 4096 || thumb.Height <= 0 || thumb.Height > 4096 {
+		if !relativeFile(thumb.RelativePath) ||
+			thumb.Width <= 0 || thumb.Width > 8192 || thumb.Height <= 0 || thumb.Height > 8192 ||
+			thumb.Size <= 0 || thumb.Size > 2*1024*1024 {
 			continue
 		}
-		area := int64(thumb.Width) * int64(thumb.Height)
-		if area > pixels {
-			selected, pixels = thumb.RelativePath, area
+		switch strings.ToLower(path.Ext(thumb.RelativePath)) {
+		case ".png", ".jpg", ".jpeg":
+		default:
+			continue
+		}
+		area := thumb.Width * thumb.Height
+		if area > pixels || (area == pixels && (thumb.Size > size || (thumb.Size == size && thumb.RelativePath > selected))) {
+			selected, pixels, size = thumb.RelativePath, area, thumb.Size
 		}
 	}
 	if selected == "" {

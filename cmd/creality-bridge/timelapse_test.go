@@ -25,7 +25,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 				fmt.Fprint(w, `{"result":[]}`)
 			}
 		case "/server/files/metadata":
-			fmt.Fprint(w, `{"result":{"filename":"part.gcode","thumbnails":[{"relative_path":".thumbs/part.png","width":128,"height":128}]}}`)
+			fmt.Fprint(w, `{"result":{"filename":"part.gcode","thumbnails":[{"relative_path":".thumbs/part.png","width":128,"height":128,"size":128}]}}`)
 		case "/server/files/timelapse/day/part + lid.mp4":
 			if r.Method != "DELETE" {
 				t.Error("expected Moonraker delete")
