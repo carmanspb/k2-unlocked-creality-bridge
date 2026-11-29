@@ -273,3 +273,27 @@ func TestCloudDownloadRequiresPublicDNSAnswers(t *testing.T) {
 		}
 	}
 }
+
+func TestTKPrintRejectsInvalidURLBeforeTransfer(t *testing.T) {
+	dispatcher := &rpcDispatcher{
+		transfers: newCloudTransfers([]string{"files.example.test"}, nil, nil),
+		completed: make(map[string]rpcReply),
+	}
+	defer dispatcher.transfers.close()
+	for i, source := range []string{
+		"https://files.example.test/clip.mp4",
+		"https://files.example.test/part%2Ffixture.gcode",
+		"https://files.example.test/fixture.gcode?invalid=%zz",
+		"https://files.example.test/fixture.gcode#",
+		"https://files.example.test/fixture.gcode/",
+	} {
+		body, _ := json.Marshal(map[string]any{"method": "set", "params": map[string]string{"print": source}})
+		_, reply, attrs := dispatcher.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, body)
+		if string(reply) != `{"code":-1}` || len(attrs) != 0 || dispatcher.transfers.job != nil {
+			t.Fatalf("invalid source admitted at step %d: %s", i, reply)
+		}
+	}
+	if !validTKPrintURL("https://files.example.test/fixture%20part.gcode.gz?example=1") {
+		t.Fatal("valid encoded TK filename was rejected")
+	}
+}

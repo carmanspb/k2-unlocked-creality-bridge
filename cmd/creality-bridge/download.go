@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,8 @@ import (
 )
 
 const maxPrintBytes int64 = 128 * 1024 * 1024
+
+var tkPrintFilename = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_. -]*\.gcode(?:\.gz)?$`)
 
 type cloudTransfers struct {
 	mu      sync.Mutex
@@ -360,6 +363,22 @@ func (m *moonraker) uploadGcode(ctx context.Context, name string, data io.Reader
 	return nil
 }
 
+func validTKPrintURL(source string) bool {
+	if len(source) == 0 || len(source) > 8192 || strings.ContainsAny(source, "#\\") ||
+		strings.IndexFunc(source, func(c rune) bool { return c <= 32 || c >= 127 }) >= 0 {
+		return false
+	}
+	location, err := url.Parse(source)
+	if err != nil {
+		return false
+	}
+	if _, err := url.QueryUnescape(location.RawQuery); err != nil {
+		return false
+	}
+	name, err := url.PathUnescape(path.Base(location.EscapedPath()))
+	return err == nil && !strings.HasSuffix(location.EscapedPath(), "/") && len(name) <= 255 && tkPrintFilename.MatchString(name)
+}
+
 func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.RawMessage) ([]byte, [][]byte) {
 	if d.transfers == nil {
 		return controlReply(false), nil
@@ -376,6 +395,9 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 	var printID string
 	var assignments []printAssignment
 	if print {
+		if (len(params) == 1 || (len(params) == 2 && params["printId"] != nil)) && !validTKPrintURL(source) {
+			return controlReply(false), nil
+		}
 		var ok bool
 		printID, assignments, ok = printOptions(params, key, d.cfg.Printer.Controls.NativeCFS, false)
 		if !ok {
