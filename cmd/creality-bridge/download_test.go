@@ -36,18 +36,28 @@ func TestCloudDownload(t *testing.T) {
 	corrupt[len(corrupt)-8] ^= 1 // Corrupt the gzip trailer while keeping the outer CRC valid.
 
 	for _, test := range []struct {
-		name, filename                                                 string
-		print, badChecksum, opaque, mapped, unknownLength, invalidGzip bool
-		bytes                                                          []byte
+		name, filename, source                                             string
+		print, badChecksum, attachment, mapped, unknownLength, invalidGzip bool
+		invalidMetadata                                                    string
+		bytes                                                              []byte
 	}{
-		{"TK print", "fixture.gcode", true, false, false, false, false, false, []byte(gcode)},
-		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, false, false, false, zipped.Bytes()},
-		{"stock gzip upload", "fixture.gcode.gz", false, false, false, false, true, false, zipped.Bytes()},
-		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, false, false, false, zipped.Bytes()},
-		{"TK mapped print", "fixture.gcode", true, false, false, true, false, false, []byte(gcode)},
-		{"stock invalid gzip", "fixture.gcode.gz", false, false, false, false, false, true, corrupt},
-		{"stock lengthless print", "fixture.gcode.gz", true, false, true, false, true, false, zipped.Bytes()},
-		{"stock named attachment print", "fixture.gcode.gz", true, false, true, false, false, false, zipped.Bytes()},
+		{name: "TK print", filename: "fixture.gcode", print: true, bytes: []byte(gcode)},
+		{name: "TK opaque URL with attachment", filename: "fixture.gcode.gz", print: true, attachment: true,
+			source: "/object/fixture-key", bytes: zipped.Bytes()},
+		{name: "stock gzip upload", filename: "fixture.gcode.gz", unknownLength: true, bytes: zipped.Bytes()},
+		{name: "stock checksum mismatch", filename: "fixture.gcode.gz", badChecksum: true, bytes: zipped.Bytes()},
+		{name: "TK mapped print", filename: "fixture.gcode", print: true, mapped: true, bytes: []byte(gcode)},
+		{name: "stock invalid gzip", filename: "fixture.gcode.gz", invalidGzip: true, bytes: corrupt},
+		{name: "stock lengthless print", filename: "fixture.gcode.gz", print: true, attachment: true,
+			source: "/object/fixture-key", unknownLength: true, bytes: zipped.Bytes()},
+		{name: "stock named attachment print", filename: "fixture.gcode.gz", print: true, attachment: true,
+			source: "/alternate.gcode", bytes: zipped.Bytes()},
+		{name: "stock lengthless print without checksum", filename: "fixture.gcode.gz", print: true, attachment: true,
+			source: "/object/fixture-key", unknownLength: true, invalidMetadata: "missing checksum", bytes: zipped.Bytes()},
+		{name: "stock named print with ambiguous attachment", filename: "fixture.gcode.gz", print: true, attachment: true,
+			source: "/alternate.gcode", invalidMetadata: "duplicate attachment", bytes: zipped.Bytes()},
+		{name: "stock named print with nonlocal attachment", filename: "../fixture.gcode.gz", print: true, attachment: true,
+			source: "/alternate.gcode", invalidMetadata: "unsafe filename", bytes: zipped.Bytes()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			received := make(chan string, 4)
@@ -106,13 +116,19 @@ func TestCloudDownload(t *testing.T) {
 			defer transfers.close()
 			transfers.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {
 				headers := make(http.Header)
-				if !test.print || test.opaque {
+				if !test.print || test.attachment {
 					headers.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", test.filename))
 					sum := crc64.Checksum(test.bytes, crc64.MakeTable(crc64.ECMA))
 					if test.badChecksum {
 						sum++
 					}
 					headers.Set("x-oss-hash-crc64ecma", fmt.Sprint(sum))
+				}
+				switch test.invalidMetadata {
+				case "missing checksum":
+					headers.Del("x-oss-hash-crc64ecma")
+				case "duplicate attachment":
+					headers.Add("Content-Disposition", `attachment; filename="other.gcode"`)
 				}
 				length := int64(len(test.bytes))
 				if test.unknownLength {
@@ -137,18 +153,15 @@ func TestCloudDownload(t *testing.T) {
 					t.Fatal("unsupported mapping queued a download")
 				}
 				source := "https://files.example.test/" + test.filename
-				if test.opaque {
-					source = "https://files.example.test/object/fixture-key"
-					if test.name == "stock named attachment print" {
-						source = "https://files.example.test/alternate.gcode"
-					}
+				if test.source != "" {
+					source = "https://files.example.test" + test.source
 				}
 				mapping := "[]"
 				if test.mapped {
 					mapping = `[{"filamentId":"T1A","cId":"R1A"}]`
 				}
 				name, selfTest := "fixture.gcode", 0
-				if test.opaque {
+				if test.attachment {
 					name, selfTest = "", -1
 				}
 				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":%q,"enableCfs":1,"enableSelfTest":%d,"filamentsList":%s,"printId":"fixture-job"}}`, source, name, selfTest, mapping)
@@ -173,7 +186,7 @@ func TestCloudDownload(t *testing.T) {
 			want := []string{"upload"}
 			wantProgress := 100
 			switch {
-			case test.badChecksum || test.invalidGzip:
+			case test.badChecksum || test.invalidGzip || test.invalidMetadata != "":
 				want, wantProgress = nil, 0
 			case test.mapped:
 				want = append(want, `BOX_PRINT_INFO FILENAME="fixture.gcode"`, `BOX_PRINT_START FILENAME="fixture.gcode" MAP=0:16`)
