@@ -162,3 +162,5 @@ The native inventory provides box humidity and optional box temperature, per-slo
 Slot details, RFID refresh, and load/unload use the shared native CFS API through Moonraker. Cloud acknowledges an accepted submission. Inventory reports the resulting slot selection independently. The API supplies a topology value with each new operation and a revision for each profile update, so a stale update fails instead of overwriting a changed slot.
 
 Native profile edits support material, name, brand, and RGB color. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
+
+The bridge includes the native material profile's `cBrandName` and `name` when available in the slot or external holder inventory. These fields come from backend readback, so an acknowledged edit still needs a later inventory update before the new values appear.

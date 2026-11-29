@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 const nativeCFSFields = "api_version,api_revision,data_ready,driver_ready,boxes,slots,loaded_slot,runout_swap_enabled"
@@ -34,6 +35,7 @@ type nativeCFSSlot struct {
 	Index       *int
 	Present     *bool
 	External    bool
+	Brand, Name string
 	Material    string
 	Color       string
 	RFIDPercent *float64 `json:"rfid_percent"`
@@ -128,6 +130,11 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 	}
 	if slot.Material != "" {
 		port["filamentType"] = slot.Material
+	}
+	for key, value := range map[string]string{"cBrandName": slot.Brand, "name": slot.Name} {
+		if value != "" && len(value) <= 128 && strings.IndexFunc(value, unicode.IsControl) == -1 {
+			port[key] = value
+		}
 	}
 	color := strings.TrimPrefix(strings.ToUpper(slot.Color), "#")
 	if len(color) == 6 && strings.IndexFunc(color, func(r rune) bool {
