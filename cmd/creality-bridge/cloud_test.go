@@ -185,6 +185,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		}
 		acks = append(acks, ack)
 	}
+	if got := offlineSnapshots.Load(); got != 0 {
+		t.Fatalf("Moonraker queried before MQTT subscriptions were acknowledged: %d", got)
+	}
 	for _, ack := range acks {
 		send(ack)
 	}
@@ -196,6 +199,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 			}
 		case <-ctx.Done():
 			t.Fatal("session stayed connected after a subscription was rejected")
+		}
+		if got := offlineSnapshots.Load(); got != 0 {
+			t.Fatalf("Moonraker queried after an MQTT subscription was rejected: %d", got)
 		}
 		return
 	}
