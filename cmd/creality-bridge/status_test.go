@@ -29,18 +29,19 @@ func TestDeviceDeclaration(t *testing.T) {
 func TestMoonrakerSnapshot(t *testing.T) {
 	const chamber = "heater_generic chamber_heater"
 	for _, test := range []struct {
-		name, state    string
-		code, progress int
+		name, state          string
+		code, progress, feed int
+		operation            string
 	}{
-		{"active", "printing", 1, 67},
-		{"paused", "paused", 5, 67},
-		{"complete", "complete", 2, 100},
-		{"idle", "standby", 0, 0},
+		{"active", "printing", 1, 67, 1, `{"kind":"load","state":"running"}`},
+		{"paused", "paused", 5, 67, 11, `{"kind":"unload","state":"running"}`},
+		{"complete", "complete", 2, 100, 0, `{"kind":"unload","state":"failed"}`},
+		{"idle", "standby", 0, 0, 0, `null`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "GET" || r.URL.Path != "/printer/objects/query" ||
-					r.URL.Query().Get(chamber) != "temperature,target" {
+					r.URL.Query().Get(chamber) != "temperature,target" || r.URL.Query().Get("box") != nativeCFSFields+",operation" {
 					t.Error("unexpected Moonraker query")
 				}
 				fmt.Fprintf(w, `{"result":{"status":{
@@ -49,19 +50,21 @@ func TestMoonrakerSnapshot(t *testing.T) {
 					"virtual_sdcard":{"progress":0.67},
 					"extruder":{"temperature":199.7,"target":210},
 					"heater_bed":{"temperature":60,"target":60},
-					"heater_generic chamber_heater":{"temperature":39,"target":40}
-				}}}`, test.state)
+					"heater_generic chamber_heater":{"temperature":39,"target":40},
+					"box":{"api_version":1,"api_revision":6,"data_ready":true,"driver_ready":true,
+					       "runout_swap_enabled":true,"operation":%s}
+				}}}`, test.state, test.operation)
 			}))
 			defer server.Close()
 			backend, err := newMoonraker(server.URL)
 			if err != nil {
 				t.Fatal(err)
 			}
-			attrs, telemetry, err := snapshot(context.Background(), backend, chamber, registration.ControlConfig{})
+			attrs, telemetry, err := snapshot(context.Background(), backend, chamber, registration.ControlConfig{NativeCFS: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if attrs["state"] != test.code || attrs["connect"] != 1 || attrs["nozzleTemp2"] != 210 ||
+			if attrs["state"] != test.code || attrs["connect"] != 1 || attrs["feedState"] != test.feed || attrs["nozzleTemp2"] != 210 ||
 				attrs["boxTemp2"] != 40 || telemetry["printProgress"] != test.progress ||
 				telemetry["printJobTime"] != 45 || telemetry["nozzleTemp"] != 199 || telemetry["boxTemp"] != 39 {
 				t.Errorf("unexpected snapshot: %v, %v", attrs, telemetry)

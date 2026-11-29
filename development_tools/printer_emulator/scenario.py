@@ -155,6 +155,9 @@ class PrinterScenario(PCSimulatorTransport):
                 percent=max(0,100-index*20-int(self.progress*15)),selected=index==selected))
         if self.schema=='native-v1':
             box=self._status['box'];box['loaded_slot']=4 if external_selected else selected
+            operation = self.filament_operation
+            box['operation'] = ({'kind': 'load' if operation['feed'] else 'unload', 'state': 'running'}
+                                if operation else None)
             box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],

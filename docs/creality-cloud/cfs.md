@@ -166,3 +166,5 @@ Native profile edits support material, name, brand, and RGB color. The shared AP
 The bridge includes the native material profile's `cBrandName` and `name` when available in the slot or external holder inventory. These fields come from backend readback, so an acknowledged edit still needs a later inventory update before the new values appear.
 
 In a feed request, an omitted `cId` selects the external spool holder. An omitted or zero `feedStateTemp2` leaves the target temperature to the native filament API. A supplied slot or temperature must still pass validation.
+
+With native CFS status enabled, a running Moonraker load or change reports `feedState:1`, and a running unload reports `feedState:11`. The bridge reports `0` when the operation ends. This is a coarse activity signal. Check the selected slot to confirm the result. Detailed native step-to-Cloud codes remain unverified.

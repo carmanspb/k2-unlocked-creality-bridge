@@ -71,7 +71,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	}
 	pins := peripheralQuery(objects, controls.PeripheralProfile)
 	if controls.NativeCFS {
-		objects.Set("box", nativeCFSFields)
+		objects.Set("box", nativeCFSFields+",operation")
 	}
 	var status struct {
 		readiness
@@ -140,9 +140,27 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	}
 	reportPeripherals(extras, pins, attributes, telemetry)
 	if controls.NativeCFS {
-		var box nativeCFS
+		var box struct {
+			nativeCFS
+			Operation json.RawMessage
+		}
 		if json.Unmarshal(extras["box"], &box) == nil {
 			if inventory, err := box.inventory(controls.CFSModel); err == nil {
+				if box.Operation != nil {
+					var operation struct{ Kind, State string }
+					if json.Unmarshal(box.Operation, &operation) == nil {
+						feed := 0
+						if operation.State == "running" {
+							switch operation.Kind {
+							case "load", "change":
+								feed = 1
+							case "unload":
+								feed = 11
+							}
+						}
+						attributes["feedState"] = feed
+					}
+				}
 				for key, value := range inventory {
 					attributes[key] = value
 				}
