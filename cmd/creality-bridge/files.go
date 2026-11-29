@@ -419,6 +419,9 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		}
 		row := map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
 			"file_size": file.Size, "file_create_time": timestamp, "thumbnail": ""}
+		if (app || stock) && d.cfg.Printer.MediaBaseURL != "" {
+			row["name"], row["preview"] = path.Base(file.Path), ""
+		}
 		if app {
 			row["create_time"], row["custom_types"] = timestamp, 1
 		}
@@ -438,7 +441,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 				row["cxy_thumbnail"] = image
 				row["thumbnail"] = stockPath
 				row["preview"] = row["thumbnail"]
-				native = append(native, map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
+				native = append(native, map[string]any{"name": row["name"], "path": gcodeRoot + file.Path,
 					"file_size": file.Size, "file_create_time": timestamp, "thumbnail": reference, "preview": row["preview"], "cxy_thumbnail": image,
 					"create_time": timestamp, "custom_types": 1})
 			} else {
@@ -542,7 +545,11 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 		return "", ""
 	}
 	relative := path.Join(path.Dir(name), selected)
-	target, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, "gcodes", (&url.URL{Path: relative}).EscapedPath())
+	segments := strings.Split(relative, "/")
+	for i, segment := range segments {
+		segments[i] = percentEncode(segment)
+	}
+	target, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, "gcodes", strings.Join(segments, "/"))
 	if err != nil {
 		return "", ""
 	}

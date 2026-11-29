@@ -60,7 +60,8 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 	}
 	if json.Unmarshal(reply, &page) != nil || page.Code == nil || *page.Code != 0 ||
 		len(attrs) != 2 || len(page.PFileList) != 1 ||
-		page.PFileList[0].ThumbnailURL != "http://media.example.invalid:17128/gcodes/sub/.thumbs/bracket%20+%20lid.png" {
+		page.PFileList[0].Name != "bracket + lid.gcode" ||
+		page.PFileList[0].ThumbnailURL != "http://media.example.invalid:17128/gcodes/sub/.thumbs/bracket%20%2B%20lid.png" {
 		t.Fatalf("catalog reply=%s attributes=%d", reply, len(attrs))
 	}
 	var tkResult struct {
