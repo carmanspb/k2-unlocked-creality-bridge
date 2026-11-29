@@ -126,3 +126,45 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await media.close()
                 recorder.close()
+
+    async def test_timelapse_media_download_and_ranges(self):
+        clip = b'fixture mp4 bytes'
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = Recorder(Path(directory))
+            media = FixtureMediaServer('http://127.0.0.1:17126', {
+                'timelapse/sample.mp4': ('video/mp4', clip),
+            }, recorder)
+            media.port = 0
+            try:
+                await media.start()
+                port = media.server.sockets[0].getsockname()[1]
+                for method, byte_range, status, expected, content_range in (
+                    ('GET', '', b'200 OK', clip, None),
+                    ('HEAD', '', b'200 OK', b'', None),
+                    ('GET', 'bytes=0-3', b'206 Partial Content', clip[:4], b'bytes 0-3/17'),
+                    ('GET', 'bytes=-4', b'206 Partial Content', clip[-4:], b'bytes 13-16/17'),
+                    ('GET', 'bytes=12-', b'206 Partial Content', clip[12:], b'bytes 12-16/17'),
+                    ('GET', 'bytes=99-', b'416 Range Not Satisfiable', b'', b'bytes */17'),
+                ):
+                    with self.subTest(method=method, byte_range=byte_range):
+                        reader, writer = await asyncio.open_connection('127.0.0.1', port)
+                        try:
+                            header = f'Range: {byte_range}\r\n' if byte_range else ''
+                            writer.write((f'{method} /timelapse/sample.mp4 HTTP/1.1\r\n'
+                                          f'Host: localhost\r\n{header}\r\n').encode())
+                            await writer.drain()
+                            headers, body = (await reader.read()).split(b'\r\n\r\n', 1)
+                            self.assertIn(status, headers.split(b'\r\n', 1)[0])
+                            self.assertEqual(body, expected)
+                            if method == 'HEAD':
+                                self.assertIn(b'Content-Length: 17', headers)
+                            if content_range:
+                                self.assertIn(b'Content-Range: ' + content_range, headers)
+                            if expected:
+                                self.assertIn(b'Content-Type: video/mp4', headers)
+                        finally:
+                            writer.close()
+                            await writer.wait_closed()
+            finally:
+                await media.close()
+                recorder.close()

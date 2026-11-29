@@ -92,12 +92,22 @@ class FixtureMediaServer:
                     if not sep or name.lower() in headers:raise ValueError()
                     headers[name.lower()]=value.strip()
                 mime,data=self.assets[key];size=len(data);start=0;end=size-1;status='200 OK';extra=''
-                if 'range' in headers:
-                    match=re.fullmatch(r'bytes=(\d+)-(\d*)',headers['range'])
-                    if not match:raise ValueError()
-                    start=int(match[1]);end=min(int(match[2]) if match[2] else size-1,size-1)
-                    if not 0<=start<=end<size:raise ValueError()
-                    status='206 Partial Content';extra=f'Content-Range: bytes {start}-{end}/{size}\r\n'
+                if 'range' in headers and method == 'GET':
+                    match = re.fullmatch(r'bytes=([0-9]{0,19})-([0-9]{0,19})', headers['range'])
+                    if match and match[1]:
+                        start = int(match[1])
+                        end = min(int(match[2]), size - 1) if match[2] else size - 1
+                    elif match and match[2]:
+                        start = max(0, size - int(match[2]))
+                    else:
+                        start = size
+                    if not 0 <= start <= end < size:
+                        writer.write((f'HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\n'
+                                      'Content-Length: 0\r\nConnection: close\r\n\r\n').encode())
+                        await writer.drain()
+                        return
+                    status = '206 Partial Content'
+                    extra = f'Content-Range: bytes {start}-{end}/{size}\r\n'
                 body=data[start:end+1]
                 writer.write((f'HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {len(body)}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\n{extra}Connection: close\r\n\r\n').encode())
                 if method=='GET':writer.write(body)
