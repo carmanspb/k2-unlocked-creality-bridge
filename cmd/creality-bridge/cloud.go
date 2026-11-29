@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
+	"net/http"
 	"net/url"
 	"reflect"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -53,6 +57,16 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 		return err
 	}
 	defer backend.client.CloseIdleConnections()
+	if cfg.Printer.MediaPort != 0 {
+		listener, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.Printer.MediaPort))
+		if err != nil {
+			return err
+		}
+		media := &http.Server{Handler: backend.serveMedia(cfg.Printer.TimelapseRoot),
+			ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute}
+		defer media.Close()
+		go func() { _ = media.Serve(listener) }()
+	}
 	token, release, err := registration.OpenSession(cfg)
 	if err != nil {
 		return err
@@ -103,7 +117,29 @@ func cloudReconnectDelay(delay time.Duration, readyAt, now time.Time) (wait, nex
 
 func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, dispatcher *rpcDispatcher, logger *slog.Logger, statusInterval time.Duration, readyAt *time.Time) error {
 	ctx, cancel := context.WithCancel(ctx)
+	var localIP atomic.Pointer[string]
 	options := mqtt.NewClientOptions().AddBroker(broker).
+		SetCustomOpenConnectionFn(func(endpoint *url.URL, options mqtt.ClientOptions) (net.Conn, error) {
+			dialCtx, stop := context.WithTimeout(ctx, options.ConnectTimeout)
+			defer stop()
+			dialer := &net.Dialer{}
+			var conn net.Conn
+			var err error
+			switch endpoint.Scheme {
+			case "tcp":
+				conn, err = dialer.DialContext(dialCtx, "tcp", endpoint.Host)
+			case "ssl":
+				secure := tls.Dialer{NetDialer: dialer, Config: options.TLSConfig}
+				conn, err = secure.DialContext(dialCtx, "tcp", endpoint.Host)
+			default:
+				return nil, errors.New("unsupported MQTT transport")
+			}
+			if err == nil {
+				ip := conn.LocalAddr().(*net.TCPAddr).IP.String()
+				localIP.Store(&ip)
+			}
+			return conn, err
+		}).
 		SetClientID("K2Unlocked-" + cfg.Printer.MAC).
 		SetUsername(token).
 		SetProtocolVersion(4).
@@ -121,6 +157,18 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	defer cancel()
 	if err := waitMQTT(ctx, client.Connect()); err != nil {
 		return err
+	}
+	cfg.Printer.IP = *localIP.Load()
+	if port := cfg.Printer.MediaPort; port != 0 {
+		cfg.Printer.MediaBaseURL = "http://" + net.JoinHostPort(cfg.Printer.IP, strconv.Itoa(port))
+	}
+	if dispatcher.cfg.Printer.MediaBaseURL != cfg.Printer.MediaBaseURL {
+		for i := len(dispatcher.order) - 1; i >= 0; i-- {
+			if dispatcher.completed[dispatcher.order[i]].readOnly {
+				dispatcher.evict(i)
+			}
+		}
+		dispatcher.cfg.Printer.MediaBaseURL = cfg.Printer.MediaBaseURL
 	}
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		done := make(chan struct{})

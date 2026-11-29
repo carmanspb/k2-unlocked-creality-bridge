@@ -7,7 +7,7 @@ python -m development_tools.printer_emulator --cpu-profile
 ```
 
 This standalone process serves a synthetic Moonraker HTTP backend at
-`http://127.0.0.1:17125`. It opens no printer connection, uses no account/key,
+`http://127.0.0.1:17127`. It opens no printer connection, uses no account/key,
 and does not connect to Creality Cloud. Stop with Ctrl+C or SIGTERM.
 Use `--port 0` for an automatically allocated port; the startup JSON prints it.
 
@@ -27,9 +27,9 @@ Physical CFS mechanics are not executed.
 `--cfs-schema stock-t1` selects the legacy query layout; default is native-v1.
 
 ```sh
-curl http://127.0.0.1:17125/emulator/status
-curl 'http://127.0.0.1:17125/printer/objects/query?extruder=temperature,target&print_stats=state,filename,print_duration,info'
-curl -H 'Content-Type: application/json' -d '{"script":"M104 S220"}' http://127.0.0.1:17125/printer/gcode/script
+curl http://127.0.0.1:17127/emulator/status
+curl 'http://127.0.0.1:17127/printer/objects/query?extruder=temperature,target&print_stats=state,filename,print_duration,info'
+curl -H 'Content-Type: application/json' -d '{"script":"M104 S220"}' http://127.0.0.1:17127/printer/gcode/script
 ```
 
 Each run writes a separate ignored directory under
@@ -57,13 +57,9 @@ A bounded full-cycle check:
 python -m development_tools.printer_emulator --port 0 --stage-seconds 2 --duration 15 --profile-interval 1 --cpu-profile
 ```
 
-## Optional media fixtures
+## Media fixtures
 
-Set `media_base_url` in the JSON file passed to `--config` to serve generated PNG thumbnails and the bundled synthetic [MP4 timelapse](fixtures/fixture_timelapse.mp4). The synthetic Moonraker control endpoint stays on loopback.
-
-```json
-{"media_base_url":"http://127.0.0.1:17126"}
-```
+The emulator serves synthetic G-code, generated PNG thumbnails, and the bundled [MP4 timelapse](fixtures/fixture_timelapse.mp4) through its loopback Moonraker file API. Set `printer.media_port` in the bridge config to serve those files to the Creality app through the bridge.
 
 With the native CFS profile, `fixture_multicolor.gcode` reports two tools through
 `BOX_PRINT_INFO`. Send both assignments in a Creality Cloud start request, for

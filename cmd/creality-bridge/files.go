@@ -591,9 +591,25 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 	if d.cfg.Printer.MediaBaseURL == "" {
 		return "", ""
 	}
-	metadata, err := d.backend.gcodeMetadata(ctx, name)
-	if err != nil || len(metadata.Thumbnails) > 32 {
+	relative := d.backend.thumbnailPath(ctx, name)
+	if relative == "" {
 		return "", ""
+	}
+	segments := strings.Split(relative, "/")
+	for i, segment := range segments {
+		segments[i] = percentEncode(segment)
+	}
+	target, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, "gcodes", strings.Join(segments, "/"))
+	if err != nil {
+		return "", ""
+	}
+	return "humbnail/" + relative, target
+}
+
+func (m *moonraker) thumbnailPath(ctx context.Context, name string) string {
+	metadata, err := m.gcodeMetadata(ctx, name)
+	if err != nil || len(metadata.Thumbnails) > 32 {
+		return ""
 	}
 	var selected string
 	var pixels, size int
@@ -614,16 +630,7 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 		}
 	}
 	if selected == "" {
-		return "", ""
+		return ""
 	}
-	relative := path.Join(path.Dir(name), selected)
-	segments := strings.Split(relative, "/")
-	for i, segment := range segments {
-		segments[i] = percentEncode(segment)
-	}
-	target, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, "gcodes", strings.Join(segments, "/"))
-	if err != nil {
-		return "", ""
-	}
-	return "humbnail/" + relative, target
+	return path.Join(path.Dir(name), selected)
 }

@@ -25,9 +25,38 @@ dist/
 
 # Local emulator output and registration keys
 /local-reports/
-*.tk
 *.[tT][kK]
+*.[aA][tT][kK]
+cloud-credentials.json
+.cloud-credentials.json-*
+cloud-media-token.json
+.cloud-media-token.json-*
+registration.lock
+timelapse-uploads.json
+timelapse-previews.json
+.timelapse-history-*
 
-# Local Go service configuration and executable
+# Emulator logs and profiles when using a custom output directory
+traffic.jsonl
+traffic.jsonl.[0-9]*
+events.jsonl
+events.jsonl.[0-9]*
+profile.jsonl
+profile.jsonl.[0-9]*
+cpu.prof
+*.log
+
+# Local secrets and configuration
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
 /config.local.json
+/config.local.*.json
+
+# Go binaries, test executables, and coverage output
 /creality-bridge
+*.test
+/coverage.out

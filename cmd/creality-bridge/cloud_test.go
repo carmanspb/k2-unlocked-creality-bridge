@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,6 +42,23 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	var pauses atomic.Int32
 	var ready, invalidateNextSnapshot atomic.Bool
 	var offlineSnapshots atomic.Int32
+	fixtureBytes, err := os.ReadFile("../../docs/creality-cloud/fixtures/tk-pc-cfs-inventory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Backend struct {
+			Result struct{ Status map[string]json.RawMessage }
+		}
+		Steps []struct{ Body json.RawMessage }
+	}
+	if err := json.Unmarshal(fixtureBytes, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Steps) != 2 || len(fixture.Backend.Result.Status["box"]) == 0 {
+		t.Fatal("incomplete CFS replay fixture")
+	}
+	box := fixture.Backend.Result.Status["box"]
 	var nozzleTemperature, nozzleTarget atomic.Int32
 	nozzleTemperature.Store(24)
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,11 +74,13 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 			} else if r.URL.Query().Has("configfile") {
 				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
 					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120}}}}}}`)
+			} else if r.URL.Query().Get("box") == nativeCFSFields {
+				fmt.Fprintf(w, `{"result":{"status":{"box":%s}}}`, box)
 			} else {
 				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
 					"state":"standby","filename":"fixture.gcode","print_duration":0},"virtual_sdcard":{"progress":0},
-					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0}}}}`,
-					nozzleTemperature.Load(), nozzleTarget.Load())
+					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0},"box":%s}}}`,
+					nozzleTemperature.Load(), nozzleTarget.Load(), box)
 			}
 		case "/server/files/metadata":
 			if r.URL.Query().Get("filename") != "fixture.gcode" {
@@ -88,7 +109,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	listener.SetDeadline(time.Now().Add(10 * time.Second))
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
-	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaBaseURL: "http://media.example.invalid"}}
+	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, IP: "192.0.2.55", Controls: registration.ControlConfig{NativeCFS: true}}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
 	// Seed a completed request from the previous transport.
 	// The TK catalog belongs to the bridge session across broker reconnects.
@@ -185,7 +206,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	initial := readPublication()
 	// Sanitized device_declaration output from the Python PC profile, plus
 	// its status-source fields. Heater limits arrive once Moonraker is ready.
-	const offline = `{"camera":0,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"media.example.invalid","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":0}`
+	const offline = `{"camera":0,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":0}`
 	if initial.TopicName != attributesTopic || string(initial.Payload) != offline {
 		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
@@ -196,14 +217,28 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	}
 	packet = readPublication()
 	var status struct {
-		Connect                   *int
-		MaxNozzleTemp, MaxBedTemp int
-		PrintFileImg              string
+		Connect                           *int
+		MaxNozzleTemp, MaxBedTemp         int
+		PrintFileImg                      string
+		CFSConnect, CFSInsert, Multicolor int
+		CFSList                           []struct{ PortList []json.RawMessage }
 	}
 	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &status) != nil ||
 		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 ||
-		status.PrintFileImg != "http://media.example.invalid/gcodes/.thumbs/fixture.png" {
+		status.PrintFileImg != "http://127.0.0.1:17128/gcodes/.thumbs/fixture.png" ||
+		status.CFSConnect != 1 || status.CFSInsert != 1 || status.Multicolor != 1 ||
+		len(status.CFSList) != 1 || len(status.CFSList[0].PortList) != 4 {
 		t.Fatalf("expected recovered attributes, got %s %s", packet.TopicName, packet.Payload)
+	}
+
+	sendRequest(11, "45", string(fixture.Steps[0].Body))
+	packet = readPublication()
+	var inventory, expectedInventory any
+	if packet.TopicName != responsePrefix+"45" ||
+		json.Unmarshal(packet.Payload, &inventory) != nil ||
+		json.Unmarshal(fixture.Steps[1].Body, &expectedInventory) != nil ||
+		!reflect.DeepEqual(inventory, expectedInventory) {
+		t.Fatalf("MQTT inventory did not match the reference: %s %s", packet.TopicName, packet.Payload)
 	}
 
 	sendRequest(10, "40", `{"method":"get","params":{"reqGcodeFile":1}}`)

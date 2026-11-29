@@ -12,7 +12,7 @@ This repository is in early development.
 
 ## Registration test
 
-Copy [config.example.json](config.example.json) to `config.local.json`. Replace the sample MAC and IP with the intended device settings, choose the model and Cloud region, and set `tk_file` to the exported [Creality Cloud key](docs/creality-cloud/registration.md). Relative paths are resolved from the configuration file's directory.
+Copy [config.example.json](config.example.json) to `config.local.json`. Replace the sample MAC with the intended device setting, choose the model and Cloud region, and set `tk_file` to the exported [Creality Cloud key](docs/creality-cloud/registration.md). Relative paths are resolved from the configuration file's directory. The bridge reports the local address used by its Creality Cloud connection. Set `printer.media_port` to listen for app file downloads on that address. The bridge streams the files from Moonraker.
 
 ```sh
 go build -o creality-bridge ./cmd/creality-bridge
@@ -40,7 +40,8 @@ Keep the configuration and state directory stable across service restarts. Chang
 | `printer.controls.peripheral_profile` | Select the profile matching the backend's fans and LED. |
 | `printer.controls.max_speed_percent` and `max_flow_percent` | Set explicit override limits. Zero disables the corresponding control. |
 | `printer.controls.native_cfs` and `cfs_model` | Enable the native CFS API and provide the accessory model when known. |
-| `printer.media_base_url` | Set a read-only media origin reachable by the client for local thumbnails and clips. |
+| `printer.media_port` | Listen for Creality app file downloads backed by Moonraker. |
+| `printer.media_base_url` | Optional external media origin for existing deployments. Use either this setting or `printer.media_port`. |
 | `printer.timelapse_root` | Set the name of the registered Moonraker timelapse root served by the media origin. |
 | `cloud.download_hosts` | List the exact HTTPS hosts the bridge can use to download Cloud print files. |
 | `cloud.file_previews`, `cloud.timelapse_upload`, and `cloud.file_rename` | Enable these operations individually when needed. See the [file](docs/creality-cloud/print-files.md) and [timelapse](docs/creality-cloud/timelapses.md) configuration notes. |

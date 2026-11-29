@@ -137,6 +137,9 @@ func (u *timelapseUploads) submit(ctx context.Context, id, source, name string, 
 			}
 		}
 		u.records[id] = record
+		if u.logger != nil {
+			u.logger.Info("Cloud timelapse upload completed")
+		}
 		if err := u.saveState("timelapse-uploads.json", u.records); err != nil && u.logger != nil {
 			u.logger.Warn("Could not persist timelapse upload history")
 		}

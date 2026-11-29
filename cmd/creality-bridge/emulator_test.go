@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +30,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	args := []string{"-m", "development_tools.printer_emulator", "--port", "0", "--tick-seconds", "0.1",
 		"--log-directory", filepath.Join(dir, "emulator")}
 	cfg := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(cfg, []byte(`{"media_base_url":"http://127.0.0.1:0"}`), 0600); err != nil {
+	if err := os.WriteFile(cfg, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	args = append(args, "--config", cfg)
@@ -48,7 +49,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	}()
 	var endpoint struct {
 		URL   string `json:"moonraker_url"`
-		Media string `json:"media_base_url"`
+		Media string
 	}
 	if err := json.NewDecoder(bufio.NewReader(output)).Decode(&endpoint); err != nil {
 		t.Fatalf("emulator did not report its endpoint: %v", err)
@@ -57,6 +58,9 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	media := httptest.NewServer(backend.serveMedia("timelapse"))
+	defer media.Close()
+	endpoint.Media = media.URL
 	transfers := newCloudTransfers([]string{"files.example.invalid"}, backend, nil)
 	defer transfers.close()
 	transfers.client.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
@@ -83,6 +87,15 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			if json.Unmarshal(reply, &catalog) != nil || catalog.Code == nil || *catalog.Code != 0 ||
 				len(catalog.Files) != 3 || len(attrs) != 2 {
 				t.Fatalf("unexpected file catalog: %s", reply)
+			}
+			gcode, err := backend.client.Get(endpoint.Media + "/gcodes/fixture_cube.gcode")
+			if err != nil {
+				t.Fatal(err)
+			}
+			program, err := io.ReadAll(gcode.Body)
+			gcode.Body.Close()
+			if err != nil || gcode.StatusCode != http.StatusOK || !bytes.HasSuffix(program, []byte("G28\n")) {
+				t.Fatalf("unexpected G-code download: HTTP %d, %v", gcode.StatusCode, err)
 			}
 			legacyURL := endpoint.Media + "/downloads/thumbnail/humbnail%2F%2Fmnt%2FUDISK%2Fcreality%2Flocal_gcode%2Foriginal%2Ffixture_cube.png"
 			legacyResponse, legacyErr := backend.client.Get(legacyURL)
@@ -196,6 +209,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				{http.MethodGet, clip.CxyThumbnail, "image/png", "", http.StatusOK},
 				{http.MethodHead, clip.File, "video/mp4", "", http.StatusOK},
 				{http.MethodGet, clip.File, "video/mp4", "", http.StatusOK},
+				{http.MethodGet, endpoint.Media + "/downloads/video/fixture_timelapse.mp4", "video/mp4", "", http.StatusOK},
 				{http.MethodGet, clip.File, "video/mp4", "bytes=0-15", http.StatusPartialContent},
 			} {
 				req, err := http.NewRequestWithContext(ctx, item.method, item.url, nil)

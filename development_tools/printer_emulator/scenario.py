@@ -212,7 +212,7 @@ class PrinterScenario(PCSimulatorTransport):
             result = {key: self.app_status[key] for key in
                       ('enableSelfTest', 'autoLeveling', 'chatteringOpt', 'opGcodeFile', 'printId')
                       if key in self.app_status}
-            if getattr(self, 'media_base_url', None):
+            if getattr(self, 'media_assets', None):
                 filename = self._status['print_stats']['filename'] or 'fixture_cube.gcode'
                 result['printFileImg'] = self.preview_names.get(filename, 'fixture_cube.png')
             return {'result': result}
@@ -377,7 +377,7 @@ class PrinterScenario(PCSimulatorTransport):
                 self.material_details[detail.c_id]=dict(payload)
             self.advance(self.elapsed)
             return {'result':'ok'}
-        if path == '/server/files/upload' and set(payload) == {'filename', 'size', 'tools'}:
+        if path == '/server/files/upload' and set(payload) == {'filename', 'size', 'tools', 'data'}:
             name, size = payload['filename'], payload['size']
             if (not isinstance(name, str) or len(name) > 255
                     or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. +#-]*\.gcode', name, re.IGNORECASE) is None
@@ -387,6 +387,8 @@ class PrinterScenario(PCSimulatorTransport):
             self.files[name] = {'path': name, 'size': size, 'modified': int(1700000000 + self.elapsed),
                                 'permissions': 'rw'}
             self.file_tools[name] = payload['tools']
+            if hasattr(self, 'media_assets'):
+                self.media_assets['gcodes/' + name] = ('application/octet-stream', payload['data'])
             return {'item': {'path': name, 'root': 'gcodes'}}
         if path=='/server/files/move' and set(payload)=={'source','dest'}:
             from .support.catalog_paths import relative_path
@@ -399,6 +401,9 @@ class PrinterScenario(PCSimulatorTransport):
             if source in self.preview_names:
                 self.preview_names[dest]=self.preview_names.pop(source)
             self.files[dest]=dict(self.files.pop(source),path=dest)
+            assets = getattr(self, 'media_assets', {})
+            if asset := assets.pop('gcodes/' + source, None):
+                assets['gcodes/' + dest] = asset
             if source in self.file_tools:
                 self.file_tools[dest] = self.file_tools.pop(source)
             return {'result':{'action':'move_file','source_item':{'root':'gcodes','path':source},
@@ -520,6 +525,7 @@ class PrinterScenario(PCSimulatorTransport):
         if job['state'] in ('printing','paused') and job['filename']==filename:
             raise BackendError('Virtual file is printing')
         del self.files[filename]
+        getattr(self, 'media_assets', {}).pop('gcodes/' + filename, None)
         self.file_tools.pop(filename, None)
         self.preview_names.pop(filename, None)
         return {'result':{'action':'delete_file','item':{'root':'gcodes','path':filename}}}

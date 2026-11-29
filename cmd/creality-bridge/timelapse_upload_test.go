@@ -24,7 +24,7 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 	id := mediaRecordID(root, file)
 	cfg := registration.Config{
 		StateDir: t.TempDir(), Cloud: registration.CloudConfig{TimelapseUpload: true},
-		Printer: registration.PrinterConfig{TimelapseRoot: root, MediaBaseURL: "http://media.invalid"},
+		Printer: registration.PrinterConfig{TimelapseRoot: root, MediaPort: 17128, MediaBaseURL: "http://media.invalid"},
 	}
 	reply := func(body string) *http.Response {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
@@ -34,7 +34,7 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 			data, _ := json.Marshal(map[string]any{"result": []gcodeFile{file}})
 			return reply(string(data)), nil
 		}
-		if req.Method != http.MethodGet || req.URL.Path != "/timelapse/sample.mp4" {
+		if req.Method != http.MethodGet || (req.URL.Host != "printer.invalid" || req.URL.Path != "/server/files/timelapse/sample.mp4") {
 			t.Errorf("unexpected media request: %s %s", req.Method, req.URL.Path)
 		}
 		return reply(clip), nil

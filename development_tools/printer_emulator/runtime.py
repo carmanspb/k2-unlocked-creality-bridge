@@ -9,7 +9,7 @@ import re
 import os
 from pathlib import Path
 import time
-from urllib.parse import urlsplit,parse_qsl
+from urllib.parse import urlsplit,parse_qsl,unquote
 
 from .support.errors import BackendError
 from .support.json_input import _object, _reject_constant
@@ -56,7 +56,7 @@ def parse_gcode_upload(content_type, body):
                 'color': color if re.fullmatch(r'#[0-9A-Fa-f]{6}', color) else '',
                 'material': material if re.fullmatch(r'[A-Za-z0-9 _+./:-]{1,64}', material) else '',
             })
-    return {'filename': parts['file'].get_filename(), 'size': len(data), 'tools': tools}
+    return {'filename': parts['file'].get_filename(), 'size': len(data), 'tools': tools, 'data': data}
 
 
 class EmulatorServer:
@@ -134,6 +134,7 @@ class EmulatorServer:
         if len(self.peers)>=16:
             writer.close();await writer.wait_closed();return
         self.peers.add(writer);self.tasks.add(task)
+        media_response=None
         started=time.perf_counter();status=400;path='[invalid]';method='[invalid]';request_id=None
         try:
             async with asyncio.timeout(5):
@@ -141,7 +142,7 @@ class EmulatorServer:
                 if len(head)>16384:raise ValueError()
                 lines=head.decode('ascii').split('\r\n')
                 method,target,version=lines[0].split(' ')
-                if method not in ('GET','POST','DELETE') or version not in ('HTTP/1.0','HTTP/1.1'):
+                if method not in ('GET','HEAD','POST','DELETE') or version not in ('HTTP/1.0','HTTP/1.1'):
                     raise ValueError()
                 url=urlsplit(target)
                 if url.scheme or url.netloc or url.fragment or not url.path.startswith('/'):raise ValueError()
@@ -172,8 +173,23 @@ class EmulatorServer:
                 self.recorder.record('traffic','request',side='emulator',request_id=request_id,
                                      method=method,path=path,
                                      params={'size': params['size']} if path == '/server/files/upload' else params)
-                response=await self.dispatch(method,path,params)
-                status=200
+                asset_key = unquote(path.removeprefix('/server/files/'))
+                asset = getattr(self.model, 'media_assets', {}).get(asset_key)
+                if asset_key.startswith('gcodes/') and asset_key.lower().endswith(('.gcode', '.gco', '.g')):
+                    if asset_key.removeprefix('gcodes/') not in self.model.files:
+                        asset = None
+                if (method in ('GET', 'HEAD') and not params and path.startswith('/server/files/')
+                        and asset_key.startswith(('gcodes/', 'timelapse/'))):
+                    if asset is None:
+                        status, response = 404, {'error': {'code': 404, 'message': 'Fixture file unavailable'}}
+                    else:
+                        from .media import asset_http_response, asset_response
+                        status, media = asset_response(method, headers, asset)
+                        media_response = asset_http_response(method, status, media)
+                        response = {'media_bytes': len(media[1])}
+                else:
+                    response=await self.dispatch(method,path,params)
+                    status=200
         except asyncio.CancelledError:raise
         except BackendError:
             status=400;response={'error':{'code':400,'message':'Unsupported or unavailable simulated operation'}}
@@ -191,9 +207,9 @@ class EmulatorServer:
                     method=method,path=path,status=status,payload=response,
                     elapsed_ms=1000*(time.perf_counter()-started))
                 try:
-                    writer.write(f'HTTP/1.1 {status} Emulator\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\nConnection: close\r\n\r\n'.encode()+raw)
+                    writer.write(media_response if media_response is not None else f'HTTP/1.1 {status} Emulator\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\nConnection: close\r\n\r\n'.encode()+(raw if method != 'HEAD' else b''))
                     await asyncio.wait_for(writer.drain(),2)
-                    self.output_bytes+=len(raw)
+                    self.output_bytes+=len(media_response if media_response is not None else raw)
                 except (OSError,TimeoutError):pass
             self.latency_total+=time.perf_counter()-started
             self.latency_max=max(self.latency_max,time.perf_counter()-started)

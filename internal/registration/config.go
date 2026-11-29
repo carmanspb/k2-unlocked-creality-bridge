@@ -25,6 +25,7 @@ type Config struct {
 type PrinterConfig struct {
 	CameraBaseURL   string        `json:"camera_base_url"`
 	TimelapseRoot   string        `json:"timelapse_root"`
+	MediaPort       int           `json:"media_port"`
 	MediaBaseURL    string        `json:"media_base_url"`
 	Controls        ControlConfig `json:"controls"`
 	Model           string        `json:"model"`
@@ -93,10 +94,6 @@ func (cfg Config) validate() error {
 	if !macPattern.MatchString(cfg.Printer.MAC) {
 		return errors.New("printer.mac must contain 12 hexadecimal digits without separators")
 	}
-	ip, err := netip.ParseAddr(cfg.Printer.IP)
-	if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
-		return errors.New("printer.ip must be a concrete IPv4 or IPv6 address without a port")
-	}
 	if !validText(cfg.Printer.FirmwareVersion, 128) {
 		return errors.New("printer.firmware_version must be a nonempty printable value")
 	}
@@ -120,14 +117,18 @@ func (cfg Config) validate() error {
 			return errors.New("cloud.download_hosts must contain lowercase dotted DNS names without ports or wildcards")
 		}
 	}
-	if cfg.Cloud.FilePreviews && cfg.Printer.MediaBaseURL == "" {
-		return errors.New("cloud.file_previews requires printer.media_base_url")
+	if cfg.Printer.MediaPort < 0 || cfg.Printer.MediaPort > 65535 || (cfg.Printer.MediaPort != 0 && cfg.Printer.MediaBaseURL != "") {
+		return errors.New("printer.media_port must be 1..65535 when set and cannot be combined with printer.media_base_url")
+	}
+	hasMedia := cfg.Printer.MediaPort != 0 || cfg.Printer.MediaBaseURL != ""
+	if cfg.Cloud.FilePreviews && !hasMedia {
+		return errors.New("cloud.file_previews requires printer.media_port or printer.media_base_url")
 	}
 	if cfg.Cloud.TimelapseUpload && cfg.Printer.TimelapseRoot == "" {
 		return errors.New("cloud.timelapse_upload requires printer.timelapse_root")
 	}
-	if cfg.Printer.TimelapseRoot != "" && (!mediaRootPattern.MatchString(cfg.Printer.TimelapseRoot) || cfg.Printer.MediaBaseURL == "") {
-		return errors.New("printer.timelapse_root requires a simple Moonraker root name and printer.media_base_url")
+	if cfg.Printer.TimelapseRoot != "" && (!mediaRootPattern.MatchString(cfg.Printer.TimelapseRoot) || !hasMedia) {
+		return errors.New("printer.timelapse_root requires a simple Moonraker root name and a media port or base URL")
 	}
 	if cfg.Printer.CameraBaseURL != "" {
 		camera, err := url.Parse(cfg.Printer.CameraBaseURL)

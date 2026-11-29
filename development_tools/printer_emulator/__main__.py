@@ -21,11 +21,11 @@ async def run(args):
     settings=config.get('printer_settings')
     model=PrinterScenario(stage_seconds=args.stage_seconds,cfs_schema=args.cfs_schema,printer_settings=settings)
     media=None
+    from .media import FixtureMediaServer, prepare_assets
+    assets = await asyncio.to_thread(prepare_assets, directory / 'fixtures')
+    model.media_assets = assets
     if config.get('media_base_url'):
-        from .media import FixtureMediaServer,prepare_assets
-        assets=await asyncio.to_thread(prepare_assets,directory/'fixtures')
         media=FixtureMediaServer(config['media_base_url'],assets,recorder)
-        model.media_assets=assets
     server=EmulatorServer(model,recorder,args.host,args.port,tick=args.tick_seconds,
                           profile_interval=args.profile_interval,profile_enabled=config.get('performance_metrics',True))
     stopped=asyncio.Event();loop=asyncio.get_running_loop()
@@ -65,9 +65,9 @@ async def run(args):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config',type=Path,help='JSON configuration containing printer_settings')
+    parser.add_argument('--config',type=Path,help='Emulator JSON configuration')
     parser.add_argument('--host',default='127.0.0.1')
-    parser.add_argument('--port',type=int,default=17125)
+    parser.add_argument('--port',type=int,default=17127)
     parser.add_argument('--stage-seconds',type=int,help='Override every stage, 1..120 seconds')
     parser.add_argument('--tick-seconds',type=float,default=1.)
     parser.add_argument('--profile-interval',type=float,default=10.)

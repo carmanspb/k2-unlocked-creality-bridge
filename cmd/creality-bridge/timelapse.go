@@ -245,7 +245,14 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 			continue
 		}
 		if upload {
-			return d.uploader.submit(ctx, localID, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
+			source := clipURL
+			if d.cfg.Printer.MediaPort != 0 {
+				source, err = url.JoinPath(d.backend.baseURL, "server/files", root, (&url.URL{Path: clip.Path}).EscapedPath())
+				if err != nil {
+					return false
+				}
+			}
+			return d.uploader.submit(ctx, localID, source, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
 		}
 		if d.uploader != nil && d.uploader.uploading(localID) {
 			return false
