@@ -276,6 +276,12 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		t.Fatalf("unexpected readback without a fan profile: attributes=%v telemetry=%v error=%v", attrs, telemetry, err)
 	}
 	controls.PeripheralProfile = "stock-k2"
+	if endpoint.Media != "" {
+		preview, _, err := snapshot(ctx, backend, "", *controls)
+		if err != nil || preview["printFileImg"] != "fixture_cube.png" {
+			t.Fatalf("expected the PC fallback image for a job without a thumbnail: %v, %v", preview["printFileImg"], err)
+		}
+	}
 	for index, body := range []string{
 		`{"method":"set","params":{"modelFanPct":50}}`,
 		`{"method":"set","params":{"caseFanPct":70}}`,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/url"
 	"reflect"
 	"sync/atomic"
 	"time"
@@ -265,7 +266,14 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if attrs != nil {
 			backendReady = err == nil
 		}
-		if err == nil && cfg.Printer.MediaBaseURL != "" {
+		if relative, ok := attrs["printFileImg"].(string); ok {
+			delete(attrs, "printFileImg")
+			if cfg.Printer.MediaBaseURL != "" {
+				if image, err := url.JoinPath(cfg.Printer.MediaBaseURL, (&url.URL{Path: relative}).EscapedPath()); err == nil {
+					attrs["printFileImg"] = image
+				}
+			}
+		} else if err == nil && cfg.Printer.MediaBaseURL != "" {
 			filename, _ := attrs["print"].(string)
 			if filename == "" {
 				previewFile, printImage = "", ""

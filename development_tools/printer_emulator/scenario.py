@@ -209,9 +209,13 @@ class PrinterScenario(PCSimulatorTransport):
 
     async def get(self,path,params):
         if path == '/printer/print/preparation_options' and not params:
-            return {'result': {key: self.app_status[key] for key in
-                               ('enableSelfTest', 'autoLeveling', 'chatteringOpt', 'opGcodeFile', 'printId')
-                               if key in self.app_status}}
+            result = {key: self.app_status[key] for key in
+                      ('enableSelfTest', 'autoLeveling', 'chatteringOpt', 'opGcodeFile', 'printId')
+                      if key in self.app_status}
+            if getattr(self, 'media_base_url', None):
+                filename = self._status['print_stats']['filename'] or 'fixture_cube.gcode'
+                result['printFileImg'] = self.preview_names.get(filename, 'fixture_cube.png')
+            return {'result': result}
         if path=='/printer/objects/query' and params in ({'configfile':'settings'},{'configfile':'settings','webhooks':'state'}):
             settings = deepcopy(self.printer_settings)
             settings['cloud_manual_motion'] = {'enabled': True}
