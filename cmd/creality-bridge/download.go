@@ -206,11 +206,12 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		(resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
 		return errors.New("unexpected or oversized Cloud file response")
 	}
-	stockAttachment := !job.print || resp.ContentLength < 0
+	checksums := resp.Header.Values("x-oss-hash-crc64ecma")
+	dispositions := resp.Header.Values("Content-Disposition")
+	stockAttachment := !job.print || resp.ContentLength < 0 || (len(checksums) > 0 && len(dispositions) > 0)
 	name := path.Base(job.url.Path)
 	urlName := strings.TrimSuffix(strings.ToLower(name), ".gz")
 	if stockAttachment || path.Ext(urlName) != ".gcode" {
-		dispositions := resp.Header.Values("Content-Disposition")
 		if len(dispositions) != 1 {
 			return errors.New("missing or ambiguous Cloud attachment filename")
 		}
@@ -230,7 +231,6 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 	if !strings.EqualFold(path.Ext(name), ".gcode") {
 		return errors.New("only G-code print files are supported")
 	}
-	checksums := resp.Header.Values("x-oss-hash-crc64ecma")
 	var expected uint64
 	if len(checksums) > 1 || (len(checksums) == 0 && stockAttachment) {
 		return errors.New("missing or ambiguous Cloud checksum")

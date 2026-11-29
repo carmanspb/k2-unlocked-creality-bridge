@@ -47,6 +47,7 @@ func TestCloudDownload(t *testing.T) {
 		{"TK mapped print", "fixture.gcode", true, false, false, true, false, false, []byte(gcode)},
 		{"stock invalid gzip", "fixture.gcode.gz", false, false, false, false, false, true, corrupt},
 		{"stock lengthless print", "fixture.gcode.gz", true, false, true, false, true, false, zipped.Bytes()},
+		{"stock named attachment print", "fixture.gcode.gz", true, false, true, false, false, false, zipped.Bytes()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			received := make(chan string, 4)
@@ -138,6 +139,9 @@ func TestCloudDownload(t *testing.T) {
 				source := "https://files.example.test/" + test.filename
 				if test.opaque {
 					source = "https://files.example.test/object/fixture-key"
+					if test.name == "stock named attachment print" {
+						source = "https://files.example.test/alternate.gcode"
+					}
 				}
 				mapping := "[]"
 				if test.mapped {
