@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -204,6 +205,24 @@ type cameraMessage struct {
 	Value string `json:"value"`
 }
 
+type cameraPeer struct {
+	*websocket.Conn
+	write sync.Mutex
+	state cloudPeerState
+}
+
+func (p *cameraPeer) send(message cameraMessage) error {
+	p.write.Lock()
+	defer p.write.Unlock()
+	return sendSignal(p.Conn, message)
+}
+
+type cloudPeerState struct {
+	ClientID      string `json:"clientId"`
+	ICEState      string `json:"iceState"`
+	ConnectedTime int64  `json:"connectedTime"`
+}
+
 func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	cameraEndpoint, err := cameraSignalEndpoint(ctx, v.camera)
 	if err != nil {
@@ -230,10 +249,55 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	defer stopHeartbeat()
 	v.online.Store(true)
 	defer v.online.Store(false)
-	var peerMu sync.Mutex
+	var peerMu, cloudWrite sync.Mutex
+	sendCloud := func(message any) error {
+		cloudWrite.Lock()
+		defer cloudWrite.Unlock()
+		return sendSignal(conn, message)
+	}
 	var peerReaders sync.WaitGroup
-	peers := make(map[string]*websocket.Conn)
+	peers := make(map[string]*cameraPeer)
+	publishStates := func() {
+		states := make([]cloudPeerState, 0, len(peers))
+		for _, peer := range peers {
+			if peer.state.ICEState != "" {
+				states = append(states, peer.state)
+			}
+		}
+		slices.SortFunc(states, func(a, b cloudPeerState) int { return strings.Compare(a.ClientID, b.ClientID) })
+		if sendCloud(map[string]any{"action": "push_state", "to": "server",
+			"pushState": map[string]any{"pcPool": states}}) != nil {
+			conn.Close()
+		}
+	}
+	pollCtx, stopPoll := context.WithCancel(ctx)
+	peerReaders.Add(1)
+	go func() {
+		defer peerReaders.Done()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pollCtx.Done():
+				return
+			case <-ticker.C:
+				peerMu.Lock()
+				active := make([]*cameraPeer, 0, len(peers))
+				for _, peer := range peers {
+					active = append(active, peer)
+				}
+				peerMu.Unlock()
+				for _, peer := range active {
+					if peer.send(cameraMessage{"webrtc/session", ""}) != nil {
+						peer.Close()
+					}
+				}
+			}
+		}
+	}()
 	defer func() {
+		stopPoll()
+		conn.Close()
 		peerMu.Lock()
 		for _, peer := range peers {
 			peer.Close()
@@ -255,7 +319,7 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 			peerMu.Unlock()
 			candidate := frame.SDP.Data.Candidate
 			if peer != nil && candidate != nil && len(*candidate) <= 4096 {
-				if sendSignal(peer, cameraMessage{"webrtc/candidate", *candidate}) != nil {
+				if peer.send(cameraMessage{"webrtc/candidate", *candidate}) != nil {
 					peer.Close()
 				}
 			}
@@ -278,31 +342,59 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		if err != nil {
 			continue
 		}
+		if sendCloud(map[string]any{
+			"action": "ice_msg", "to": frame.From, "sdpmessage": map[string]any{
+				"type": "answer", "data": map[string]string{"type": "answer", "sdp": answer},
+			},
+		}) != nil {
+			peer.Close()
+			return
+		}
+		session := &cameraPeer{Conn: peer}
+		id := frame.From
 		peerMu.Lock()
-		peers[frame.From] = peer
+		peers[id] = session
 		peerMu.Unlock()
 		peerReaders.Add(1)
-		go func(id string, session *websocket.Conn) {
+		go func() {
 			defer peerReaders.Done()
 			for {
-				if _, _, err := session.ReadMessage(); err != nil {
+				var report struct {
+					Type  string
+					Value json.RawMessage
+				}
+				if err := session.ReadJSON(&report); err != nil {
 					break
 				}
+				var status struct {
+					Version int
+					State   string
+				}
+				if report.Type != "webrtc/session" || json.Unmarshal(report.Value, &status) != nil || status.Version != 1 {
+					continue
+				}
+				switch status.State {
+				case "new", "checking", "connected", "completed", "disconnected", "failed", "closed":
+				default:
+					continue
+				}
+				peerMu.Lock()
+				if peers[id] == session && session.state.ICEState != status.State {
+					session.state = cloudPeerState{id, status.State, time.Now().Unix()}
+					publishStates()
+				}
+				peerMu.Unlock()
 			}
 			session.Close()
 			peerMu.Lock()
 			if peers[id] == session {
 				delete(peers, id)
+				if session.state.ICEState != "" && pollCtx.Err() == nil {
+					publishStates()
+				}
 			}
 			peerMu.Unlock()
-		}(frame.From, peer)
-		if sendSignal(conn, map[string]any{
-			"action": "ice_msg", "to": frame.From, "sdpmessage": map[string]any{
-				"type": "answer", "data": map[string]string{"type": "answer", "sdp": answer},
-			},
-		}) != nil {
-			return
-		}
+		}()
 	}
 }
 

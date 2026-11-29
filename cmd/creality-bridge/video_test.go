@@ -57,7 +57,15 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 			return
 		}
 		candidates <- request.Value
-		socket.ReadJSON(&request)
+		for socket.ReadJSON(&request) == nil {
+			if request.Type != "webrtc/session" {
+				t.Error("unexpected camera message")
+				return
+			}
+			if socket.WriteJSON(map[string]any{"type": "webrtc/session", "value": map[string]any{"version": 1, "id": 1, "state": "connected"}}) != nil {
+				return
+			}
+		}
 	}))
 	defer camera.Close()
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +75,7 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 			return
 		}
 		defer socket.Close()
-		socket.SetReadDeadline(time.Now().Add(3 * time.Second))
+		socket.SetReadDeadline(time.Now().Add(5 * time.Second))
 		var join struct {
 			Action string
 			Token  map[string]string
@@ -114,11 +122,28 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 				case <-time.After(2 * time.Second):
 					t.Error("replacement offer did not close the previous camera session")
 				}
+				for peers := 0; peers < 2; {
+					var report struct {
+						Action    string
+						PushState struct{ PCPool []cloudPeerState }
+					}
+					if socket.ReadJSON(&report) != nil || report.Action != "push_state" {
+						t.Error("Cloud peer state was not reported")
+						return
+					}
+					peers = len(report.PushState.PCPool)
+					for _, state := range report.PushState.PCPool {
+						if state.ICEState != "connected" || state.ConnectedTime <= 0 ||
+							(state.ClientID != "peer-one" && state.ClientID != "peer-two") {
+							t.Errorf("invalid Cloud peer state: %+v", state)
+						}
+					}
+				}
 			}
 		}
 	}))
 	defer cloud.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
 	video := newCloudVideo("global", camera.URL)
 	video.relay(ctx, "ws"+strings.TrimPrefix(cloud.URL, "http"), "fake-token")
