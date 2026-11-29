@@ -47,3 +47,5 @@ Set `printer.camera_base_url` to the camera service's HTTP origin on loopback or
 The current camera API is an answerer with a host candidate. Service-generated offers, local STUN/TURN allocation, and Cloud relay playback need additional camera capabilities or verification. A camera capability check or successful signaling join does not prove internet media connectivity. The bridge queries the state of active camera sessions every two seconds and sends `push_state` when a reported state changes or a reported session closes. The timestamp is when the bridge observed the change. Cloud-specific departure notifications still need protocol evidence.
 
 The bridge sends WebSocket pings every 20 seconds while connected. If the signaling socket stops answering, its read deadline expires after 60 seconds and the bridge closes the camera sessions attached to that socket.
+
+If the token declares an expiration, the bridge stops using it at that time and closes its signaling session. A reconnect can reuse a token that is still current. Creality Cloud authenticates the token during signaling and media authorization.

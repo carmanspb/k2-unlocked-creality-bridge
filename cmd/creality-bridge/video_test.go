@@ -15,13 +15,22 @@ import (
 
 func TestCloudVideoRoute(t *testing.T) {
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"example-device"}`))
-	target, ok := cloudVideoURL("global", "fixture."+payload+".signature")
+	target, _, ok := cloudVideoURL("global", "fixture."+payload+".signature")
 	if !ok || target != "wss://api.crealitycloud.com/api/cxy/ws/webrtc/signal/push/example-device" {
 		t.Fatal("unexpected route")
 	}
 	invalid := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"../../../unsafe"}`))
-	if _, ok := cloudVideoURL("global", "fixture."+invalid+".signature"); ok {
+	if _, _, ok := cloudVideoURL("global", "fixture."+invalid+".signature"); ok {
 		t.Error("invalid subject accepted")
+	}
+	expired := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"example-device","exp":1}`))
+	if _, _, ok := cloudVideoURL("global", "fixture."+expired+".signature"); ok {
+		t.Error("expired signaling token accepted")
+	}
+	v := newCloudVideo("global", "")
+	v.update("fixture."+expired+".signature", nil)
+	if v.currentToken() != "" || v.deviceName() != "" {
+		t.Error("expired signaling token remained available for uploads")
 	}
 }
 

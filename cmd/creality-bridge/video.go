@@ -39,42 +39,55 @@ func newCloudVideo(region, camera string) *cloudVideo {
 	return &cloudVideo{camera: strings.TrimRight(camera, "/"), region: region, enabled: true, wake: make(chan struct{}, 1)}
 }
 
-func cloudVideoURL(region, token string) (string, bool) {
+func cloudVideoURL(region, token string) (string, time.Time, bool) {
 	if len(token) > 8192 {
-		return "", false
+		return "", time.Time{}, false
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", false
+		return "", time.Time{}, false
 	}
 	for _, part := range parts {
 		if part == "" || strings.Trim(part, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" {
-			return "", false
+			return "", time.Time{}, false
 		}
 	}
 	data, err := base64.RawURLEncoding.DecodeString(parts[1])
-	var claims struct{ Sub string }
+	var claims struct {
+		Sub string
+		Exp *int64
+	}
 	if err != nil || json.Unmarshal(data, &claims) != nil || !videoID.MatchString(claims.Sub) {
-		return "", false
+		return "", time.Time{}, false
+	}
+	var expiry time.Time
+	if claims.Exp != nil {
+		expiry = time.Unix(*claims.Exp, 0)
+		if !time.Now().Before(expiry) {
+			return "", time.Time{}, false
+		}
 	}
 	host := "api.crealitycloud.com"
 	if region == "cn" {
 		host = "api.crealitycloud.cn"
 	}
 	// The subject is a route segment. The Cloud authenticates the token at join.
-	return "wss://" + host + "/api/cxy/ws/webrtc/signal/push/" + claims.Sub, true
+	return "wss://" + host + "/api/cxy/ws/webrtc/signal/push/" + claims.Sub, expiry, true
 }
 
 func (v *cloudVideo) currentToken() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if _, _, valid := cloudVideoURL(v.region, v.token); !valid {
+		return ""
+	}
 	return v.token
 }
 
 func (v *cloudVideo) deviceName() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	location, ok := cloudVideoURL(v.region, v.token)
+	location, _, ok := cloudVideoURL(v.region, v.token)
 	if !ok {
 		return ""
 	}
@@ -116,7 +129,7 @@ func (v *cloudVideo) command(params map[string]json.RawMessage) []byte {
 		if json.Unmarshal(raw, &token) != nil {
 			return controlReply(false)
 		}
-		if _, valid := cloudVideoURL(v.region, token); !valid {
+		if _, _, valid := cloudVideoURL(v.region, token); !valid {
 			return controlReply(false)
 		}
 	}
@@ -170,8 +183,14 @@ func (v *cloudVideo) run(ctx context.Context) {
 		session, cancel := context.WithCancel(ctx)
 		v.cancel = cancel
 		v.mu.Unlock()
-		if location, valid := cloudVideoURL(v.region, token); enabled && valid {
-			v.relay(session, location, token)
+		if location, expiry, valid := cloudVideoURL(v.region, token); enabled && valid {
+			if expiry.IsZero() {
+				v.relay(session, location, token)
+			} else {
+				expiring, stop := context.WithDeadline(session, expiry)
+				v.relay(expiring, location, token)
+				stop()
+			}
 			cancel()
 			select {
 			case <-ctx.Done():
