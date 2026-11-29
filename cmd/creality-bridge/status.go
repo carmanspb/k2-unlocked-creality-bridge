@@ -184,6 +184,11 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 				for key, value := range inventory {
 					attributes[key] = value
 				}
+				if controls.PeripheralProfile == "stock-k2" {
+					for key, value := range backend.cfsPreloadSettings(ctx) {
+						attributes[key] = value
+					}
+				}
 			}
 		}
 	}

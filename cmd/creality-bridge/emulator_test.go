@@ -290,6 +290,11 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			t.Fatalf("preloading settings rejected: %s", reply)
 		}
 	}
+	attrs, _, err = snapshot(ctx, backend, "", *controls)
+	if err != nil || attrs["cAutoFeed"] != 1 || attrs["cSelfTest"] != 1 || attrs["cAutoUpdateFilament"] != 0 {
+		t.Fatalf("CFS settings missing from periodic attributes: %v", err)
+	}
+
 	_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"92", false, []byte(`{"method":"get","params":{"cfsInfo":1}}`))
 	// cfsName is a string, so read only the numeric settings of interest.
 	var readback struct {
