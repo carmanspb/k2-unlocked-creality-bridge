@@ -172,7 +172,8 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				if method, params, ok := decodeRPC(message.Payload()); ok {
 					for _, key := range []string{
 						"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
-						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill",
+						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
+						"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
 						"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
 					} {
 						if _, exists := params[key]; exists {

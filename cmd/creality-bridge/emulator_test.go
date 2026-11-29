@@ -318,18 +318,21 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	}
 	controls := &dispatcher.cfg.Printer.Controls
 	controls.MaxSpeedPercent, controls.MaxFlowPercent = 200, 150
+	dispatcher.cfg.ChamberHeater = "heater_generic chamber_heater"
 	for index, body := range []string{
 		`{"method":"set","params":{"setFeedratePct":110}}`,
 		`{"method":"set","params":{"setFlowratePct":105}}`,
 		`{"method":"set","params":{"nozzleTemp2":215}}`,
+		`{"method":"set","params":{"bedTemp2":62}}`,
+		`{"method":"set","params":{"boxTemp2":42}}`,
 	} {
 		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 50+index), false, []byte(body))
 		if string(reply) != `{"code":0}` {
 			t.Fatalf("setting %s returned %s", body, reply)
 		}
 	}
-	attrs, telemetry, err := snapshot(ctx, backend, "", *controls)
-	if err != nil || attrs["nozzleTemp2"] != 215 || telemetry["curFeedratePct"] != 110 || telemetry["curFlowratePct"] != 105 || !strings.HasPrefix(fmt.Sprint(attrs["curPosition"]), "X:") {
+	attrs, telemetry, err := snapshot(ctx, backend, dispatcher.cfg.ChamberHeater, *controls)
+	if err != nil || attrs["nozzleTemp2"] != 215 || attrs["bedTemp2"] != 62 || attrs["boxTemp2"] != 42 || telemetry["curFeedratePct"] != 110 || telemetry["curFlowratePct"] != 105 || !strings.HasPrefix(fmt.Sprint(attrs["curPosition"]), "X:") {
 		t.Fatalf("unexpected readback without a fan profile: attributes=%v telemetry=%v error=%v", attrs, telemetry, err)
 	}
 	controls.PeripheralProfile = "stock-k2"
