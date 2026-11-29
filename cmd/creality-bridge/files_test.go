@@ -258,3 +258,42 @@ func TestStockFilePageReplay(t *testing.T) {
 		t.Fatalf("unexpected extra publications: %q", outgoing)
 	}
 }
+
+func TestTKFilePagesKeepCatalogSnapshot(t *testing.T) {
+	catalogs := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		catalogs++
+		count := 6
+		if catalogs > 1 {
+			count = 1
+		}
+		files := make([]gcodeFile, 0, count)
+		for i := range count {
+			files = append(files, gcodeFile{Path: fmt.Sprintf("part%d.gcode", i), Size: 64, Modified: float64(10-i) + 0.5, Permissions: "rw"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": files})
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	for i, tc := range []struct {
+		page, calls int
+		want        string
+	}{
+		{1, 0, `{"code":-1}`},
+		{65536, 0, `{"code":-1}`},
+		{0, 1, `/local:part0.gcode:64:10.5;`},
+		{1, 1, `{"code":0,"retGcodeFileInfo":{"fileinfo":"/local:part5.gcode:64:5.5;","pageindex":1,"tf":0}}`},
+		{0, 2, `/local:part0.gcode:64:10.5;`},
+		{1, 2, `{"code":0,"retGcodeFileInfo":null}`},
+	} {
+		body := fmt.Sprintf(`{"method":"get","params":{"reqGcodeFile":%d}}`, tc.page)
+		_, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(body))
+		if !bytes.Contains(reply, []byte(tc.want)) || catalogs != tc.calls {
+			t.Fatalf("case %d reply=%s catalog reads=%d", i, reply, catalogs)
+		}
+	}
+}

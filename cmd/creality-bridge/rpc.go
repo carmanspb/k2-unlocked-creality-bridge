@@ -29,6 +29,7 @@ type rpcDispatcher struct {
 	completed map[string]rpcReply
 	order     [rpcHistorySize]string
 	next      int
+	tkCatalog []gcodeFile
 	backend   *moonraker
 	cfg       registration.Config
 	transfers *cloudTransfers

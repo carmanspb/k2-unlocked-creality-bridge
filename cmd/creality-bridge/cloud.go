@@ -104,6 +104,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	if err := waitMQTT(ctx, client.Connect()); err != nil {
 		return err
 	}
+	dispatcher.mu.Lock()
+	dispatcher.tkCatalog = nil
+	dispatcher.mu.Unlock()
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		done := make(chan struct{})
 		go func() {

@@ -36,7 +36,7 @@ For example, this TK plugin-style request asks for local origin zero and page ze
 {"method":"get","params":{"reqGcodeFile":0}}
 ```
 
-The data portion of the reply can include the following property. The semicolon terminates the file record. Page zero starts a new listing.
+The data portion of the reply can include the following property. The semicolon terminates the file record. Page zero reads and sorts a fresh catalog. Later pages use that same catalog even if files are added or removed in Moonraker. They require a successful page-zero request in the current MQTT session and return null when the page is beyond the end.
 
 ```json
 {"retGcodeFileInfo":{"tf":0,"fileinfo":"/local:bracket.gcode:20480:1785508800;","pageindex":0}}

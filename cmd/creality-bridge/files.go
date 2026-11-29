@@ -311,19 +311,41 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 	if stock {
 		pageSize = 10
 	}
-	files, err := d.backend.gcodeCatalog(ctx)
-	if err != nil {
+	tk := !app && !stock
+	files := d.tkCatalog
+	if tk && page > 0 && files == nil {
 		return controlReply(false), nil
 	}
-	slices.SortFunc(files, func(a, b gcodeFile) int {
-		if a.Modified > b.Modified {
-			return -1
+	if !tk || page == 0 {
+		if tk {
+			d.tkCatalog = nil
 		}
-		if a.Modified < b.Modified {
-			return 1
+		var err error
+		files, err = d.backend.gcodeCatalog(ctx)
+		if err != nil {
+			return controlReply(false), nil
 		}
-		return strings.Compare(a.Path, b.Path)
-	})
+		slices.SortFunc(files, func(a, b gcodeFile) int {
+			if a.Modified > b.Modified {
+				return -1
+			}
+			if a.Modified < b.Modified {
+				return 1
+			}
+			return strings.Compare(a.Path, b.Path)
+		})
+		if tk {
+			for _, file := range files {
+				if strings.ContainsAny(file.Path, ":;") {
+					return controlReply(false), nil
+				}
+			}
+			d.tkCatalog = files
+			if d.tkCatalog == nil {
+				d.tkCatalog = []gcodeFile{}
+			}
+		}
+	}
 	start := min(page, len(files)/pageSize+1) * pageSize
 	start = min(start, len(files))
 	end := min(start+pageSize, len(files))
@@ -335,7 +357,11 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 			return controlReply(false), nil
 		}
 		timestamp := int64(file.Modified)
-		fmt.Fprintf(&oldRecords, "/local:%s:%d:%d;", file.Path, file.Size, timestamp)
+		modified := strconv.FormatInt(timestamp, 10)
+		if tk {
+			modified = strconv.FormatFloat(file.Modified, 'f', -1, 64)
+		}
+		fmt.Fprintf(&oldRecords, "/local:%s:%d:%s;", file.Path, file.Size, modified)
 		row := map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
 			"file_size": file.Size, "file_create_time": timestamp, "thumbnail": ""}
 		if app || stock {
