@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
 type moonraker struct {
@@ -63,20 +65,16 @@ type readiness struct {
 	Webhooks struct{ State string }
 }
 
-func checkMoonraker(ctx context.Context, baseURL, timelapseRoot string) error {
-	m, err := newMoonraker(baseURL)
+func checkMoonraker(ctx context.Context, cfg registration.Config) error {
+	m, err := newMoonraker(cfg.MoonrakerURL)
 	if err != nil {
 		return err
 	}
 	defer m.client.CloseIdleConnections()
-	var status readiness
-	if err := m.query(ctx, url.Values{"webhooks": {"state"}}, &status); err != nil {
+	if _, _, err := snapshot(ctx, m, cfg.ChamberHeater, cfg.Printer.Controls); err != nil {
 		return err
 	}
-	if status.Webhooks.State != "ready" {
-		return errors.New("Moonraker did not report ready")
-	}
-	if timelapseRoot != "" {
+	if timelapseRoot := cfg.Printer.TimelapseRoot; timelapseRoot != "" {
 		var files []gcodeFile
 		if err := m.fileQuery(ctx, "/server/files/list", url.Values{"root": {timelapseRoot}}, &files); err != nil {
 			return errors.New("Moonraker could not list the configured timelapse root")

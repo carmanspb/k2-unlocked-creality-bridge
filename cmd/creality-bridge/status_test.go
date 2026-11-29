@@ -72,3 +72,21 @@ func TestMoonrakerSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestBackendReadinessRejectsUnavailableCloudStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("box") != "" {
+			http.Error(w, "unsupported box query", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"}}}}`)
+	}))
+	defer server.Close()
+	cfg := registration.Config{
+		MoonrakerURL: server.URL,
+		Printer:      registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true}},
+	}
+	if err := checkMoonraker(context.Background(), cfg); err == nil || err.Error() != "Moonraker rejected the object query" {
+		t.Fatalf("readiness check did not identify the rejected Cloud status query: %v", err)
+	}
+}

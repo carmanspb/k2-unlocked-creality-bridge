@@ -37,7 +37,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if *checkBackend {
-		if err := checkMoonraker(ctx, cfg.MoonrakerURL, cfg.Printer.TimelapseRoot); err != nil {
+		if err := checkMoonraker(ctx, cfg); err != nil {
 			logger.Error("Moonraker check failed", "error", err)
 			os.Exit(1)
 		}
