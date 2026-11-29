@@ -167,13 +167,21 @@ class PrinterScenario(PCSimulatorTransport):
                 'progress': 0 if active else 100,
                 'temperature': operation['temperature'],
             } if operation else None)
-            box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
+            box['boxes'][0].update(temp_c=self.cfs_temperature, humidity_pct=self.humidity,
+                cloud_compatibility=dict(type='MF003', sn='', drierState=0, ac=0, materialBinStatus=[
+                    dict(addr=1, num=0, targetTemp=0, temperature=int(self.cfs_temperature),
+                         dryAndHumidity=int(self.humidity), totalTime=0, leftTime=0, mode=0,
+                         autoDryEnable=0, autoHumidityEnable=0, progress=0, humidityFanOn=0)]))
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
                     color=spool['color'],brand=self.material_details.get('T1'+'ABCD'[slot['index']], {}).get('brand', 'PC fixture'),name=spool['name'],rfid_percent=spool['percent'],
-                    rfid_refresh_active=self.rfid_deadlines.get('T1'+'ABCD'[slot['index']], 0) > self.elapsed)
+                    rfid_refresh_active=self.rfid_deadlines.get('T1'+'ABCD'[slot['index']], 0) > self.elapsed,
+                    cloud_compatibility=dict(rfid='', rfidState=1 if spool['present'] else 2,
+                                             editStatus=int(spool['present']), state=0, scrap=0))
             box['slots'][4].update(material=self.external_spool['material'],color=self.external_spool['color'],
-                                   name=self.external_spool['name'],brand=self.material_details.get('R1A', {}).get('brand', 'PC fixture'),loaded=external_selected)
+                                   name=self.external_spool['name'],brand=self.material_details.get('R1A', {}).get('brand', 'PC fixture'),loaded=external_selected,
+                                   cloud_compatibility=dict(rfid='', rfidState=1, editStatus=1, state=0,
+                                       attach=self.external_spool['present'], progress=self.external_spool['percent']/100))
         else:
             box=self._status['box'];unit=box['T1']
             unit.update(temperature=str(self.cfs_temperature),dry_and_humidity=str(int(self.humidity)),

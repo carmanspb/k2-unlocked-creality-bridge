@@ -25,11 +25,18 @@ type nativeCFS struct {
 }
 
 type nativeCFSBox struct {
-	Address     int
-	Online      bool
-	Slots       []int
-	Humidity    *float64 `json:"humidity_pct"`
-	Temperature *float64 `json:"temp_c"`
+	Address       int
+	Online        bool
+	Slots         []int
+	Humidity      *float64 `json:"humidity_pct"`
+	Temperature   *float64 `json:"temp_c"`
+	Compatibility *struct {
+		Type              string
+		Serial            string `json:"sn"`
+		DrierState        int
+		AC                int
+		MaterialBinStatus []map[string]int
+	} `json:"cloud_compatibility"`
 }
 
 type nativeCFSSlot struct {
@@ -41,6 +48,12 @@ type nativeCFSSlot struct {
 	Color             string
 	RFIDPercent       *float64 `json:"rfid_percent"`
 	RFIDRefreshActive *bool    `json:"rfid_refresh_active"`
+	Compatibility     *struct {
+		RFID                                string
+		RFIDState, EditStatus, State, Scrap int
+		Progress                            *float64
+		Attach                              *bool
+	} `json:"cloud_compatibility"`
 }
 
 func (m *moonraker) cfsInventory(ctx context.Context, model string) (map[string]any, error) {
@@ -77,7 +90,9 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 			if c.LoadedSlot != nil && *c.LoadedSlot == index {
 				rack["attach"] = true
 			} else {
-				delete(rack, "attach")
+				if slot.Compatibility == nil || slot.Compatibility.Attach == nil {
+					delete(rack, "attach")
+				}
 			}
 		}
 	}
@@ -105,6 +120,15 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 		}
 		if box.Temperature != nil && *box.Temperature >= -100 && *box.Temperature <= 150 {
 			entry["cfsTemp"] = *box.Temperature
+		}
+		if compat := box.Compatibility; compat != nil {
+			entry["type"], entry["sn"], entry["drierState"], entry["ac"] = compat.Type, compat.Serial, compat.DrierState, compat.AC
+			if len(compat.MaterialBinStatus) <= 16 {
+				entry["materialBinStatus"] = compat.MaterialBinStatus
+			}
+			if model == "" {
+				model = compat.Type
+			}
 		}
 		if model != "" {
 			entry["type"] = model
@@ -186,6 +210,11 @@ func legacyBoxes(boxes []map[string]any) map[string]any {
 					item["state"], item["editStatus"] = 1, 1
 				}
 			}
+			for field, source := range map[string]string{"rfid": "rfid", "state": "rfidState", "editStatus": "editStatus"} {
+				if value, ok := port[source]; ok {
+					item[field] = value
+				}
+			}
 			materials = append(materials, item)
 		}
 		entry := map[string]any{"id": address, "state": 1, "type": 0, "materials": materials}
@@ -202,8 +231,20 @@ func legacyBoxes(boxes []map[string]any) map[string]any {
 
 func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 	port := map[string]any{"cId": id}
+	if compat := slot.Compatibility; compat != nil {
+		port["rfid"], port["rfidState"], port["editStatus"], port["state"] = compat.RFID, compat.RFIDState, compat.EditStatus, compat.State
+		if !slot.External {
+			port["scrap"] = compat.Scrap
+		}
+		if compat.Progress != nil && *compat.Progress >= 0 && *compat.Progress <= 1 {
+			port["filamentProgress"] = *compat.Progress
+		}
+	}
 	if slot.Present != nil {
 		port["attach"] = *slot.Present
+	}
+	if slot.Compatibility != nil && slot.Compatibility.Attach != nil {
+		port["attach"] = *slot.Compatibility.Attach
 	}
 	if c.LoadedSlot != nil {
 		port["selected"] = *slot.Index == *c.LoadedSlot

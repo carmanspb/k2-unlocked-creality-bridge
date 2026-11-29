@@ -323,26 +323,33 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"73", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
 	var inventory struct {
 		AutoRefill   *int
+		CFSName      string
 		SameMaterial json.RawMessage `json:"same_material"`
 		RackFilament struct {
-			CID   string
-			Name  string
-			Brand string `json:"cBrandName"`
-			Color string `json:"filamentsColor"`
+			RFIDState *int
+			CID       string
+			Name      string
+			Brand     string `json:"cBrandName"`
+			Color     string `json:"filamentsColor"`
 		}
 		CFSList []struct {
-			Humidity *int
-			PortList []struct {
+			Humidity          *int
+			DrierState        *int
+			MaterialBinStatus []map[string]int
+			PortList          []struct {
 				CID   string
 				State *int
 			}
 		}
 	}
 	if err := json.Unmarshal(reply, &inventory); err != nil || inventory.AutoRefill == nil || *inventory.AutoRefill != 0 ||
+		inventory.CFSName != "MF003" || inventory.RackFilament.RFIDState == nil || *inventory.RackFilament.RFIDState != 1 ||
 		string(inventory.SameMaterial) != `[["PLA","#FFFF0000",["T1A","T1D"],"PLA"]]` ||
 		inventory.RackFilament.CID != "R1A" || inventory.RackFilament.Name != "Blue PLA" ||
 		inventory.RackFilament.Brand != "Fixture maker" || inventory.RackFilament.Color != "#FF3366FF" ||
 		len(inventory.CFSList) != 1 || inventory.CFSList[0].Humidity == nil ||
+		inventory.CFSList[0].DrierState == nil || len(inventory.CFSList[0].MaterialBinStatus) != 1 ||
+		inventory.CFSList[0].MaterialBinStatus[0]["dryAndHumidity"] != *inventory.CFSList[0].Humidity ||
 		len(inventory.CFSList[0].PortList) != 4 || inventory.CFSList[0].PortList[1].CID != "T1B" ||
 		inventory.CFSList[0].PortList[1].State == nil || *inventory.CFSList[0].PortList[1].State != 1 {
 		t.Fatalf("unexpected CFS readback: %s", reply)
