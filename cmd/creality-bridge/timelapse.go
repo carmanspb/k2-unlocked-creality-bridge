@@ -154,7 +154,7 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 	}
 	if thumbnail != "" {
 		item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
-		item["cxy_thumbnail"] = thumbnail
+		item["cxy_thumbnail"], media["cxy_thumbnail"] = thumbnail, thumbnail
 	}
 	return item
 }
@@ -190,7 +190,7 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 		}
 		clipURL, err := d.clipURL(root, clip)
 		if err != nil || target != clipURL {
-			return false
+			continue
 		}
 		if upload {
 			return d.uploader.submit(ctx, localID, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())

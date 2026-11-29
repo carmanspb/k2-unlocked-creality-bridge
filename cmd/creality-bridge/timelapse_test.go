@@ -46,6 +46,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 	}}
 	type clip struct {
 		File, Thumbnail string
+		CxyThumbnail    string `json:"cxy_thumbnail"`
 		Duration        int
 	}
 	var page struct {
@@ -65,7 +66,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 	item := page.Content[0]
 	media := item.Elapsefiles[0]
 	if media.File != "http://media.example.invalid/timelapse/day/part%20+%20lid.mp4" ||
-		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.png" || media.Duration != 3 || item.CxyThumbnail != media.Thumbnail {
+		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.png" || media.Duration != 3 || item.CxyThumbnail != media.Thumbnail || media.CxyThumbnail != media.Thumbnail {
 		t.Fatalf("unexpected media: %+v", media)
 	}
 	bridge.cfg.StateDir = t.TempDir()
@@ -156,5 +157,36 @@ func TestTimelapseControlRejectsMissingReferenceBeforeBackendLookup(t *testing.T
 		if bridge.timelapseControl(context.Background(), body) {
 			t.Fatal("accepted a removal without a complete clip reference")
 		}
+	}
+}
+
+func TestTimelapseRemovalSelectsClipByURLForSharedCloudPrintID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list":
+			fmt.Fprint(w, `{"result":[{"path":"first.mp4","size":100,"modified":1,"permissions":"rw"},{"path":"second.mp4","size":100,"modified":2,"permissions":"rw"}]}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/server/files/timelapse/second.mp4":
+			fmt.Fprint(w, `{"result":{"action":"delete_file","item":{"root":"timelapse","path":"second.mp4"}}}`)
+		default:
+			t.Errorf("unexpected Moonraker request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := registration.Config{StateDir: t.TempDir(), Printer: registration.PrinterConfig{
+		TimelapseRoot: "timelapse", MediaBaseURL: "https://media.example.invalid",
+	}}
+	uploader := newTimelapseUploads(cfg, backend.client, nil)
+	for i, name := range []string{"first.mp4", "second.mp4"} {
+		id := mediaRecordID("timelapse", gcodeFile{Path: name, Size: 100, Modified: float64(i + 1)})
+		uploader.previews[id] = cloudPreview{ID: "fixture-shared-job"}
+	}
+	d := rpcDispatcher{cfg: cfg, backend: backend, uploader: uploader}
+	if !d.timelapseControl(context.Background(), json.RawMessage(`{"cmd":"remove","printId":"fixture-shared-job","file":"https://media.example.invalid/timelapse/second.mp4"}`)) {
+		t.Fatal("second clip could not be selected by its URL")
 	}
 }
