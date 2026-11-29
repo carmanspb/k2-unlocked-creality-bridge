@@ -199,6 +199,24 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 	return port
 }
 
+func (m *moonraker) cfsPreloadSettings(ctx context.Context) map[string]int {
+	var status struct {
+		Box struct {
+			Settings map[string]int `json:"cloud_cfs_settings"`
+		}
+	}
+	if m.query(ctx, url.Values{"box": {"cloud_cfs_settings"}}, &status) != nil {
+		return nil
+	}
+	settings := make(map[string]int)
+	for _, name := range []string{"cAutoFeed", "cSelfTest", "cAutoUpdateFilament"} {
+		if value, exists := status.Box.Settings[name]; exists && (value == 0 || value == 1) {
+			settings[name] = value
+		}
+	}
+	return settings
+}
+
 func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawMessage) []byte {
 	if !d.cfg.Printer.Controls.NativeCFS || len(params) != 1 {
 		return controlReply(false)
@@ -216,6 +234,9 @@ func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawM
 	if string(params["cfsInfo"]) == "1" {
 		delete(inventory, "cfsList")
 		delete(inventory, "rackFilament")
+		for key, value := range d.backend.cfsPreloadSettings(ctx) {
+			inventory[key] = value
+		}
 	}
 	return rpcDataReply(inventory)
 }

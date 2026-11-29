@@ -55,6 +55,8 @@ class PrinterScenario(PCSimulatorTransport):
         self.thumbnail_exports={}
         self.rfid_deadlines={}
         self.app_status={}
+        if cfs_schema == 'native-v1':
+            self._status['box']['cloud_cfs_settings'] = dict(cAutoFeed=0, cSelfTest=0, cAutoUpdateFilament=0)
         self.filament_operation=None
         self.last_filament_operation=None
         self.options={}
@@ -404,6 +406,16 @@ class PrinterScenario(PCSimulatorTransport):
                 self.loaded_override = 'R1A' if first == 4 else 'T1' + 'ABCD'[first]
                 self.advance(self.elapsed)
                 return result
+            preload = {
+                'BOX_SET_PRE_LOADING ACTION=CLOSE': ('cAutoFeed', 0),
+                'BOX_SET_PRE_LOADING ACTION=OPEN': ('cAutoFeed', 1),
+                'BOX_SET_PRE_LOADING POWER_ON=DISABLE': ('cSelfTest', 0),
+                'BOX_SET_PRE_LOADING POWER_ON=ENABLE': ('cSelfTest', 1),
+            }.get(script)
+            if preload and self.schema == 'native-v1':
+                key, value = preload
+                self._status['box']['cloud_cfs_settings'][key] = value
+                return {'result': 'ok'}
             nozzle=re.fullmatch(r'M104 S(0|[1-9][0-9]{0,2})',script)
             if nozzle:
                 if int(nozzle[1])>self.printer_settings['extruder']['max_temp']:raise BackendError('Simulated nozzle limit exceeded')

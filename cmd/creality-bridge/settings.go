@@ -15,6 +15,18 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 	controls := d.cfg.Printer.Controls
 	var script string
 	switch key {
+	case "cAutoFeed", "cSelfTest":
+		if !controls.NativeCFS || controls.PeripheralProfile != "stock-k2" || value > 1 {
+			return false
+		}
+		if _, supported := d.backend.cfsPreloadSettings(ctx)[key]; !supported {
+			return false
+		}
+		if key == "cAutoFeed" {
+			script = [2]string{"BOX_SET_PRE_LOADING ACTION=CLOSE", "BOX_SET_PRE_LOADING ACTION=OPEN"}[value]
+		} else {
+			script = [2]string{"BOX_SET_PRE_LOADING POWER_ON=DISABLE", "BOX_SET_PRE_LOADING POWER_ON=ENABLE"}[value]
+		}
 	case "autoRefill":
 		if !d.cfg.Printer.Controls.NativeCFS || value > 1 {
 			return false

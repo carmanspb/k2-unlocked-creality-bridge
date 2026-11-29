@@ -257,6 +257,28 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		t.Fatalf("unexpected fan and LED readback: attributes=%v error=%v", attrs, err)
 	}
 
+	for i, command := range []string{
+		`{"method":"set","params":{"cAutoFeed":1}}`,
+		`{"method":"set","params":{"cSelfTest":1}}`,
+	} {
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 90+i), false, []byte(command))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("preloading settings rejected: %s", reply)
+		}
+	}
+	_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"92", false, []byte(`{"method":"get","params":{"cfsInfo":1}}`))
+	// cfsName is a string, so read only the numeric settings of interest.
+	var readback struct {
+		Result struct {
+			CAutoFeed, CSelfTest int
+			CAutoUpdateFilament  *int
+		}
+	}
+	if json.Unmarshal(reply, &readback) != nil || readback.Result.CAutoFeed != 1 ||
+		readback.Result.CSelfTest != 1 || readback.Result.CAutoUpdateFilament == nil || *readback.Result.CAutoUpdateFilament != 0 {
+		t.Fatalf("unexpected CFS settings readback: %s", reply)
+	}
+
 	for index, step := range []struct {
 		request string
 		state   int
