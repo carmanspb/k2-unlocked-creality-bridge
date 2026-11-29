@@ -435,8 +435,8 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	if err := json.Unmarshal(reply, &inventory); err != nil || inventory.AutoRefill == nil || *inventory.AutoRefill != 0 ||
 		inventory.CFSName != "MF003" || inventory.RackFilament.RFIDState == nil || *inventory.RackFilament.RFIDState != 1 ||
 		string(inventory.SameMaterial) != `[["PLA","#FFFF0000",["T1A","T1D"],"PLA"]]` ||
-		inventory.RackFilament.CID != "R1A" || inventory.RackFilament.Name != "Blue PLA" ||
-		inventory.RackFilament.Brand != "Fixture maker" || inventory.RackFilament.Color != "#FF3366FF" ||
+		inventory.RackFilament.CID != "R1A" || inventory.RackFilament.Name != "" ||
+		inventory.RackFilament.Brand != "" || inventory.RackFilament.Color != "#FF3366FF" ||
 		len(inventory.CFSList) != 1 || inventory.CFSList[0].Humidity == nil ||
 		inventory.CFSList[0].DrierState == nil || len(inventory.CFSList[0].MaterialBinStatus) != 1 ||
 		inventory.CFSList[0].MaterialBinStatus[0]["dryAndHumidity"] != *inventory.CFSList[0].Humidity ||
@@ -448,10 +448,13 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	_, detail, _ := dispatcher.dispatch(ctx, requestPrefix+"94", false, []byte(`{"method":"get","params":{"cId":"R1A"}}`))
 	var material struct {
 		NozzleTempMin, NozzleTempMax, CPressureAdvance string
+		Name                                           string
+		Brand                                          string `json:"cBrandName"`
 		EditStatus                                     int
 	}
 	if json.Unmarshal(detail, &material) != nil || material.NozzleTempMin != "205" || material.NozzleTempMax != "225" ||
-		material.CPressureAdvance != "0.05" || material.EditStatus != 1 {
+		material.CPressureAdvance != "0.05" || material.EditStatus != 1 ||
+		material.Name != "Blue PLA" || material.Brand != "Fixture maker" {
 		t.Fatalf("CFS edit screen metadata did not round-trip: %s", detail)
 	}
 

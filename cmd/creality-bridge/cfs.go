@@ -277,9 +277,11 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 	if slot.Material != "" {
 		port["filamentType"] = slot.Material
 	}
-	for key, value := range map[string]string{"cBrandName": slot.Brand, "name": slot.Name} {
-		if value != "" && len(value) <= 128 && strings.IndexFunc(value, unicode.IsControl) == -1 {
-			port[key] = value
+	if slot.Compatibility == nil {
+		for key, value := range map[string]string{"cBrandName": slot.Brand, "name": slot.Name} {
+			if value != "" && len(value) <= 128 && strings.IndexFunc(value, unicode.IsControl) == -1 {
+				port[key] = value
+			}
 		}
 	}
 	color := strings.TrimPrefix(strings.ToUpper(slot.Color), "#")
