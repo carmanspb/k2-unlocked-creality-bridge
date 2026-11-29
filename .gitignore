@@ -1,0 +1,29 @@
+# Python bytecode and tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+
+# Virtual environments and test reports
+.venv/
+venv/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Python build and packaging output
+build/
+dist/
+*.egg-info/
+*.egg
+*.whl
+
+# Local emulator output and registration keys
+/local-reports/
+*.tk
+*.[tT][kK]

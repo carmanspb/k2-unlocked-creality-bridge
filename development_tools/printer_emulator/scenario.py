@@ -1,0 +1,360 @@
+"""Deterministic scenario engine. No devices, files, sockets or cloud access."""
+import math
+import re
+from copy import deepcopy
+
+from .support.errors import BackendError
+from .support.pc_simulator import PCSimulatorTransport
+
+STAGES=(('idle',60),('heating',30),('printing',90),('paused',20),
+        ('printing_final',30),('complete',20),('cooling',30))
+MATERIALS=(('PLA','FF0000','Fixture PLA'),('PETG','00FF00','Fixture PETG'),
+           ('ABS','0000FF','Fixture ABS'),('PLA','FF0000','Refill PLA'))
+
+
+class PrinterScenario(PCSimulatorTransport):
+    def __init__(self, *, stage_seconds=None, cfs_schema='native-v1', printer_settings=None):
+        if stage_seconds is not None and (type(stage_seconds) is not int or not 1<=stage_seconds<=120):
+            raise ValueError('Stage duration must be 1..120 seconds')
+        super().__init__(cfs_schema=cfs_schema,peripheral_profile='stock-k2',
+                         speed_max_percent=300,flow_max_percent=200,
+                         enable_cfs_settings=cfs_schema=='native-v1',enable_homing=True)
+        # The stock settings UI hides its Auto action when this policy is off.
+        # Enable it in the demonstration fixture; real adapters report backend state.
+        self._status['box']['runout_swap_enabled' if cfs_schema=='native-v1' else 'auto_refill']=(
+            True if cfs_schema=='native-v1' else 1)
+        self.printer_settings=deepcopy(printer_settings if printer_settings is not None else {
+            'extruder':{'max_temp':350},'heater_bed':{'max_temp':120},
+            'heater_generic chamber_heater':{'max_temp':65},
+            **{'stepper_'+axis:{'position_min':0,'position_max':maximum} for axis,maximum in (('x',350),('y',350),('z',350))}})
+        for heater in ('extruder','heater_bed','heater_generic chamber_heater'):
+            maximum=self.printer_settings[heater]['max_temp']
+            if type(maximum) not in (int,float) or not math.isfinite(maximum) or not 0<maximum<=1000:
+                raise ValueError('Invalid fixture heater limit')
+        self.schema=cfs_schema
+        self.stages=tuple((name,stage_seconds or duration) for name,duration in STAGES)
+        self.cycle_seconds=sum(duration for _,duration in self.stages)
+        self.stage=None;self.cycle=0;self.elapsed=0.;self.manual_job=None
+        self.timeline=0.;self.manual_until=0.;self.manual_print_active=False
+        self.loaded_override=''
+        self.progress=0.;self.transitions=[]
+        self.peripheral_overrides=set();self.motion_overrides=set()
+        self.files={name:dict(path=name,size=size,modified=1700000000+index,permissions='rw')
+                    for index,(name,size) in enumerate((('fixture_cube.gcode',12000),
+                        ('fixture_multicolor.gcode',24000),('fixture_benchy.gcode',36000)))}
+        self.preview_names={name:name.removesuffix('.gcode')+'.png' for name in self.files}
+        self.thumbnail_exports={}
+        self.rfid_deadlines={}
+        self.app_status={}
+        self.filament_operation=None
+        self.options={}
+        self.material_edits={}
+        self.timelapse_removed=False
+        self.timelapse_uploaded=None
+        self.material_details={}
+        self.external_spool=dict(c_id='R1A',present=True,material='PLA',color='FFAA00',
+                                 name='Fixture external PLA',percent=100,selected=False)
+        self.advance(0)
+
+    def advance(self, elapsed):
+        if type(elapsed) not in (int,float) or not math.isfinite(elapsed) or elapsed<self.elapsed:
+            raise ValueError('Expected monotonic scenario time')
+        dt=elapsed-self.elapsed
+        self.timeline+=max(0,elapsed-max(self.elapsed,self.manual_until))
+        self.elapsed=float(elapsed)
+        cycle=int(self.timeline//self.cycle_seconds)
+        local=self.timeline%self.cycle_seconds
+        for name,duration in self.stages:
+            if local<duration:break
+            local-=duration
+        changed=(name,cycle)!=(self.stage,self.cycle)
+        if changed:
+            old=self.stage;self.stage=name;self.cycle=cycle;self.manual_job=None;self.manual_print_active=False
+            self.peripheral_overrides.clear();self.motion_overrides.clear()
+            if name=='idle':self.progress=0.
+            if name=='complete':self.progress=1.
+            hot=name in ('heating','printing','paused','printing_final')
+            for heater,target in (('extruder',210),('heater_bed',60),('heater_generic chamber_heater',40)):
+                self._status[heater]['target']=float(min(target,self.printer_settings[heater]['max_temp']) if hot else 0)
+            self.transitions.append(dict(previous=old,stage=name,cycle=cycle,
+                                         elapsed_seconds=round(elapsed,3)))
+            self.transitions=self.transitions[-16:]
+        if self.manual_print_active and self.elapsed>=getattr(self,'manual_print_ends',float('inf')):
+            self.manual_print_active=False;self.manual_job='complete';self.progress=1.
+        if self.filament_operation and self.elapsed>=self.filament_operation['deadline']:
+            operation=self.filament_operation;self.filament_operation=None
+            self.app_status.update(feedState=0,feedStateProgress=100)
+            selected=operation['cId'] if operation['feed']==1 else ''
+            self.external_spool['selected']=selected in ('R1A','T0A')
+            self.loaded_override=selected
+        job=self._status['print_stats']
+        states={'idle':'standby','heating':'standby','printing':'printing','paused':'paused',
+                'printing_final':'printing','complete':'complete','cooling':'complete'}
+        state=self.manual_job or states[name]
+        # A skipped stage does not manufacture time spent printing.
+        step=min(dt,5)
+        if state=='printing':
+            self.progress=min(.999,self.progress+step/120)
+            job['print_duration']+=step
+            self._status['gcode_move']['gcode_position']=[round(110+80*math.sin(elapsed/5),2),
+                round(110+80*math.cos(elapsed/7),2),round(20*self.progress,2),
+                round(1000*self.progress,2)]
+        for axis in 'XYZ':
+            limits=self.printer_settings.get('stepper_'+axis.lower())
+            if limits:
+                index='XYZ'.index(axis);position=self._status['gcode_move']['gcode_position']
+                position[index]=max(limits.get('position_min',0),min(limits['position_max'],position[index]))
+        if name=='idle' and state=='standby':job['print_duration']=0.
+        job.update(state=state,filename='' if name=='idle' and self.manual_job is None else
+                   job.get('filename') or 'fixture_multicolor.gcode',
+                   info={'current_layer':int(self.progress*100) if self.progress else None,
+                         'total_layer':100 if state!='standby' else None})
+        self._status['virtual_sdcard']['progress']=self.progress
+        for index,key in enumerate(('modelFanPct','caseFanPct','auxiliaryFanPct')):
+            if key not in self.peripheral_overrides:
+                percent=int(40+index*10+10*math.sin(elapsed/(6+index))) if state=='printing' else 0
+                duty=int(percent/100*255)
+                minimum=self._status['gcode_macro PRINTER_PARAM'][f'fan{index}_min']
+                self._status[f'output_pin fan{index}']['value']=((minimum+(255-minimum)*duty/255)/255 if duty else 0.)
+        if 'led' not in self.peripheral_overrides:
+            self._status['output_pin LED']['value']=float(name!='idle' or int(local//15)%2==0)
+        for field,base,amplitude in (('speed_factor',1.,.1),('extrude_factor',1.,.02)):
+            if field not in self.motion_overrides:
+                self._status['gcode_move'][field]=round(base+amplitude*math.sin(elapsed/9),3) if state=='printing' else 1.
+        for index,heater in enumerate(('extruder','heater_bed','heater_generic chamber_heater')):
+            reading=self._status[heater]
+            target=reading['target'] or 25+index+1.5*math.sin(elapsed/11)
+            delta=target-reading['temperature']
+            heating_rate=(8,2,1)[index]
+            reading['temperature']=round(reading['temperature']+max(-step*3,min(step*heating_rate,delta)),2)
+        self.humidity=round(45+8*math.sin(elapsed/23),1)
+        self.cfs_temperature=round(29+3*math.sin(elapsed/31),1)
+        self.spools=[]
+        selected=int(self.progress*4)%4 if state in ('printing','paused') else -1
+        if hasattr(self,'loaded_override'):selected=ord(self.loaded_override[-1])-65 if self.loaded_override.startswith('T1') else -1
+        for index,(material,color,label) in enumerate(MATERIALS):
+            material,color,label=self.material_edits.get(index,(material,color,label))
+            present=index==selected or not(name=='idle' and int(local//15)%4==2 and index==2)
+            self.spools.append(dict(index=index,present=present,material=material,color=color,name=label,
+                percent=max(0,100-index*20-int(self.progress*15)),selected=index==selected))
+        if self.schema=='native-v1':
+            box=self._status['box'];box['loaded_slot']=selected
+            box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
+            for spool,slot in zip(self.spools,box['slots']):
+                slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
+                    color=spool['color'],brand='PC fixture',name=spool['name'],rfid_percent=spool['percent'])
+            box['slots'][4].update(material=self.external_spool['material'],color=self.external_spool['color'],
+                                   name=self.external_spool['name'],brand='PC fixture')
+        else:
+            box=self._status['box'];unit=box['T1']
+            unit.update(temperature=str(self.cfs_temperature),dry_and_humidity=str(int(self.humidity)),
+                vender=['PC fixture']*4,material_type=[s['material'] for s in self.spools],
+                color_value=[s['color'] for s in self.spools])
+        return changed
+
+    def summary(self):
+        return dict(synthetic=True,stage=self.stage,cycle=self.cycle,elapsed_seconds=round(self.elapsed,3),
+                    cycle_seconds=self.cycle_seconds,job=deepcopy(self._status['print_stats']),
+                    progress=self.progress,spools=deepcopy(self.spools),
+                    heaters={name:deepcopy(self._status[name]) for name in
+                        ('extruder','heater_bed','heater_generic chamber_heater')},
+                    motion=deepcopy(self._status['gcode_move']),
+                    fans={f'fan{index}':self._status[f'output_pin fan{index}']['value'] for index in range(3)},
+                    led=self._status['output_pin LED']['value'],
+                    auto_refill=int(self._status['box'].get('runout_swap_enabled',self._status['box'].get('auto_refill',0))),
+                    material_details=deepcopy(self.material_details),
+                    external_spool=deepcopy(self.external_spool),
+                    cfs_temperature=self.cfs_temperature,humidity=self.humidity,
+                    rfid_states={slot:1 for slot,deadline in self.rfid_deadlines.items() if deadline>self.elapsed},
+                    app_status=deepcopy(self.app_status),
+                    media_base_url=getattr(self,'media_base_url',None),file_previews=dict(self.preview_names),
+                    timelapse_removed=self.timelapse_removed)
+
+    async def get(self,path,params):
+        if path=='/printer/objects/query' and params in ({'configfile':'settings'},{'configfile':'settings','webhooks':'state'}):
+            return {'result':{'status':{'configfile':{'settings':deepcopy(self.printer_settings)},
+                                      **({'webhooks':{'state':'ready'}} if 'webhooks' in params else {})}}}
+
+        if path=='/server/files/metadata' and set(params)=={'filename'}:
+            name=params['filename']
+            if name not in self.files:raise BackendError('Fixture file unavailable')
+            asset=self.preview_names[name]
+            thumbnail='.thumbs/'+asset.removesuffix('.png')+'-128x128.png'
+            from .media import preview_png
+            stored=getattr(self,'media_assets',{}).get(asset)
+            image=stored[1] if stored else preview_png()
+            if hasattr(self,'media_assets'):
+                from .support.catalog_paths import stock_thumbnail_path
+                reference=stock_thumbnail_path(name)
+                self.media_assets['downloads/thumbnail/'+reference]=('image/png',image)
+                self.media_assets['downloads/humbnail/'+reference]=('image/png',image)
+                self.thumbnail_exports[reference]=None
+                while len(self.thumbnail_exports)>128:
+                    expired=next(iter(self.thumbnail_exports));del self.thumbnail_exports[expired]
+                    for route in ('downloads/thumbnail/','downloads/humbnail/'):
+                        self.media_assets.pop(route+expired,None)
+            return {'result':dict(self.files[name],filename=name,thumbnails=[
+                {'relative_path':thumbnail,'width':128,'height':128,'size':len(image)}])}
+        if path=='/server/files/list' and params=={'root':'gcodes'}:
+            return {'result':deepcopy(list(self.files.values()))}
+        return await super().get(path,params)
+
+    async def post(self,path,payload):
+        if not isinstance(payload,dict):raise BackendError('Expected object payload')
+        job=self._status['print_stats']
+        if path=='/emulator/action':return self.application_action(payload)
+        if path=='/emulator/material':
+            from .support.cfs_wire import CFSSlotDetail
+            try:
+                detail=CFSSlotDetail(**payload);detail.wire()
+                if detail.c_id not in ('R1A','T0A') and not re.fullmatch(r'T1[A-D]',detail.c_id):raise ValueError()
+            except (TypeError,ValueError):raise BackendError('Invalid fixture material profile') from None
+            color=detail.color.removeprefix('#FF')
+            if re.fullmatch(r'[0-9A-Fa-f]{6}',color) is None:raise BackendError('Invalid fixture RGB color')
+            if detail.c_id in ('R1A','T0A'):
+                self.external_spool.update(material=detail.filament_type,color=color,name=detail.name)
+                self.material_details['R1A']=dict(payload,c_id='R1A')
+            else:
+                index=ord(detail.c_id[-1])-ord('A')
+                self.material_edits[index]=(detail.filament_type,color,detail.name)
+                self.material_details[detail.c_id]=dict(payload)
+            self.advance(self.elapsed)
+            return {'result':'ok'}
+        if path=='/server/files/move' and set(payload)=={'source','dest'}:
+            from .support.catalog_paths import relative_path
+            source,dest=payload['source'],payload['dest']
+            if not all(isinstance(v,str) and v.startswith('gcodes/') for v in (source,dest)):
+                raise BackendError('Invalid fixture file root')
+            source,dest=relative_path(source[7:]),relative_path(dest[7:])
+            if source not in self.files or dest in self.files:raise BackendError('Invalid virtual file move')
+            if job['state'] in ('printing','paused') and job['filename']==source:raise BackendError('Virtual file is printing')
+            self.preview_names[dest]=self.preview_names.pop(source)
+            self.files[dest]=dict(self.files.pop(source),path=dest)
+            return {'result':{'action':'move_file','source_item':{'root':'gcodes','path':source},
+                              'item':{'root':'gcodes','path':dest}}}
+        if path in ('/printer/print/pause','/printer/print/resume','/printer/print/cancel') and not payload:
+            state={'/printer/print/pause':'paused','/printer/print/resume':'printing',
+                   '/printer/print/cancel':'cancelled'}[path]
+            if state=='paused' and job['state']!='printing':raise BackendError('No simulated print to pause')
+            if state=='printing' and job['state']!='paused':raise BackendError('No paused simulated print')
+            self.manual_job=state;job['state']=state
+            if state=='cancelled':
+                self.manual_print_active=False
+                self.manual_until=self.elapsed+60
+                for heater in ('extruder','heater_bed','heater_generic chamber_heater'):
+                    self._status[heater]['target']=0
+            return {'result':'ok'}
+        if path=='/printer/print/start' and set(payload)=={'filename'}:
+            if payload['filename'] not in self.files:raise BackendError('Unknown virtual file')
+            if job['state'] in ('printing','paused'):raise BackendError('Simulated printer is busy')
+            self.app_status['opGcodeFile']='printbox:/local/'+payload['filename']
+            if 'printId' in self.options:self.app_status['printId']=self.options['printId']
+            self.manual_job='printing';self.progress=0.;self.manual_print_active=True
+            self.manual_print_ends=self.elapsed+90;self.manual_until=self.manual_print_ends
+            materials=self.options.get('filamentsList',[])
+            if materials:self.loaded_override=materials[0]['cId']
+            self.advance(self.elapsed)
+            job.update(state='printing',filename=payload['filename'],print_duration=0.)
+            for heater,target in (('extruder',210),('heater_bed',60),('heater_generic chamber_heater',40)):
+                self._status[heater]['target']=min(target,self.printer_settings[heater]['max_temp'])
+            return {'result':'ok'}
+        if path=='/printer/gcode/script' and set(payload)=={'script'} and isinstance(payload['script'],str):
+            script=payload['script']
+            nozzle=re.fullmatch(r'M104 S(0|[1-9][0-9]{0,2})',script)
+            if nozzle:
+                if int(nozzle[1])>self.printer_settings['extruder']['max_temp']:raise BackendError('Simulated nozzle limit exceeded')
+                self._status['extruder']['target']=int(nozzle[1])
+                return {'result':'ok'}
+            match=re.fullmatch(r'(M140 S|SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=)(0|[1-9][0-9]{0,2})',script)
+            if match:
+                heater,limit=('heater_bed',120) if match[1]=='M140 S' else ('heater_generic chamber_heater',65)
+                limit=self.printer_settings[heater]['max_temp']
+                if int(match[2])>limit:raise BackendError('Simulated heater limit exceeded')
+                self._status[heater]['target']=int(match[2]);return {'result':'ok'}
+        result=await super().post(path,payload)
+        if path=='/printer/gcode/script':
+            if payload['script'].startswith('M220 '):self.motion_overrides.add('speed_factor')
+            if payload['script'].startswith('M221 '):self.motion_overrides.add('extrude_factor')
+            if payload['script']=='G28':self._status['gcode_move']['gcode_position']=[0.,0.,0.,0.]
+        return result
+
+    def _peripheral_script(self,script):
+        accepted=super()._peripheral_script(script)
+        if accepted:self.peripheral_overrides.add(self.events[-1]['property'])
+        return accepted
+
+    async def delete(self,path,params):
+        from urllib.parse import unquote
+        from .support.catalog_paths import relative_path
+        prefix='/server/files/gcodes/'
+        if not path.startswith(prefix) or params:
+            raise BackendError('Unsupported virtual deletion')
+        filename=relative_path(unquote(path[len(prefix):],errors='strict'))
+        if filename not in self.files:
+            raise BackendError('Unknown virtual file')
+        job=self._status['print_stats']
+        if job['state'] in ('printing','paused') and job['filename']==filename:
+            raise BackendError('Virtual file is printing')
+        del self.files[filename]
+        return {'result':{'action':'delete_file','item':{'root':'gcodes','path':filename}}}
+
+    def application_action(self,payload):
+        if set(payload)!={'action','value'}:raise BackendError('Invalid fixture operation')
+        action,value=payload['action'],payload['value']
+        if action in ('inspect_slot','begin_manual'):
+            if not self.manual_print_active:
+                self.manual_job='standby';self.manual_until=self.elapsed+60
+                self.advance(self.elapsed)
+        elif action=='rfid':
+            if not isinstance(value,str) or not re.fullmatch(r'T1[A-D]',value):raise BackendError('Invalid RFID slot')
+            self.rfid_deadlines[value]=self.elapsed+2
+            self.manual_until=self.elapsed+60
+        elif action in ('options','print_options'):
+            if not isinstance(value,dict):raise BackendError('Invalid options')
+            self.options.update(deepcopy(value))
+            self.app_status.update({key:value[key] for key in ('enableSelfTest','autoLeveling','chatteringOpt','cAutoFeed','cSelfTest') if key in value})
+        elif action=='feed':
+            if self._status['print_stats']['state']=='printing':raise BackendError('Printing')
+            if value['temperature']>self.printer_settings['extruder']['max_temp']:raise BackendError('Temperature limit')
+            if self.filament_operation:raise BackendError('Filament operation is busy')
+            self.manual_until=self.elapsed+60
+            self.filament_operation=dict(value,deadline=self.elapsed+3)
+            self._status['extruder']['target']=value['temperature']
+            self.app_status.update(feedState=1 if value['feed'] else 11,feedStateTemp2=value['temperature'],feedStateProgress=0)
+        elif action in ('home','move'):
+            if self._status['print_stats']['state']=='printing':raise BackendError('Printing')
+            pos=self._status['gcode_move']['gcode_position']
+            if action=='home':
+                for axis in value:pos['XYZ'.index(axis)]=0.
+            else:
+                axis=value['axis'];target=value['position']
+                settings=self.printer_settings.get('stepper_'+axis.lower())
+                if settings is None:raise BackendError('Axis limits unavailable')
+                if not settings.get('position_min',0)<=target<=settings['position_max']:raise BackendError('Axis limit')
+                pos['XYZ'.index(axis)]=target
+        elif action in ('prepare_file','file_detail'):
+            if value['path'] not in self.files:raise BackendError('File unavailable')
+            return {'result':{'state':2,'url':value['url'],'progress':100,
+                'filamentsList':[{'filamentId':'1','filamentType':'PLA','filamentsColor':'#FFFF0000','cId':'T1A'}],
+                'filamentColorUsedList':[1200.0]}}
+        elif action=='uploaded_timelapse':
+            self.timelapse_uploaded=value['videoId']
+        elif action=='remove_timelapse':
+            if value['printId']!='0123456789abcdef01234567' or value['file']!=getattr(self,'media_base_url','')+'/fixture_timelapse.mp4':
+                raise BackendError('Unknown timelapse')
+            self.timelapse_removed=True
+        elif action=='timelapses':
+            content=[]
+            if getattr(self,'media_base_url',None) and value==1 and not self.timelapse_removed:
+                content=[{'printId':'0123456789abcdef01234567','gcodeFile':'fixture_cube.gcode',
+                    'thumbnail':self.media_base_url+'/gcodes/.thumbs/fixture_cube-128x128.png',
+                    'cxy_thumbnail':self.media_base_url+'/gcodes/.thumbs/fixture_cube-128x128.png',
+                    'gcodeName':'Fixture cube','start':'2026-11-28_12-00-00','end':'2026-11-28_12-02-00',
+                    'elapsefiles':[{'file':self.media_base_url+'/fixture_timelapse.mp4','name':'fixture_timelapse.mp4',
+                        'duration':3,'size':len(self.media_assets['fixture_timelapse.mp4'][1]),'upload':1 if self.timelapse_uploaded else 0,
+                        **({'videoId':self.timelapse_uploaded,'cloudElapseVideold':self.timelapse_uploaded,
+                            'cloudElapseVideoId':self.timelapse_uploaded} if self.timelapse_uploaded else {})}]}]
+            return {'result':{'cmd':'getElapseInfor','sn':'PC-EMULATOR','pageNo':value,
+                              'content':content,'total_pages':1 if getattr(self,'media_base_url',None) and not self.timelapse_removed else 0,'totalPrint':1 if getattr(self,'media_base_url',None) and not self.timelapse_removed else 0}}
+        else:raise BackendError('Unsupported fixture operation')
+        return {'result':'ok'}

@@ -1,0 +1,66 @@
+# Printer emulator
+
+Run from the repository root with Python 3.11+. The HTTP backend and profiling use the Python standard library.
+
+```sh
+python -m development_tools.printer_emulator --cpu-profile
+```
+
+This standalone process serves a synthetic Moonraker HTTP backend at
+`http://127.0.0.1:17125`. It opens no printer connection, uses no account/key,
+and does not connect to Creality Cloud. Stop with Ctrl+C or SIGTERM.
+Use `--port 0` for an automatically allocated port; the startup JSON prints it.
+
+The repeating cycle is idle (60 s), heating (30 s), printing (90 s), paused
+(20 s), final printing (30 s), complete (20 s), cooling (30 s): 4 min 40 s total.
+Every stage is under two minutes. Position, progress, layers and filament levels
+change while printing, along with fan/speed/flow readings; temperatures and humidity change continuously. Idle also
+occasionally removes/reinserts a simulated spool. Use `--stage-seconds 2` for
+fast checks, or any integer 1..120 to override each stage.
+
+Queries and commands affect only generated state and an in-memory file catalog.
+Pause/resume/stop/start, bounded heater targets, speed/flow, fans/light, homing,
+and native auto-refill are simulated. No G-code is executed. Job, heater
+and peripheral overrides last until the next automatic stage boundary, which is logged. Material
+editing, RFID refresh, load/unload timing and file thumbnails are simulated.
+Physical CFS mechanics are not executed.
+`--cfs-schema stock-t1` selects the legacy query layout; default is native-v1.
+
+```sh
+curl http://127.0.0.1:17125/emulator/status
+curl 'http://127.0.0.1:17125/printer/objects/query?extruder=temperature,target&print_stats=state,filename,print_duration,info'
+curl -H 'Content-Type: application/json' -d '{"script":"M104 S220"}' http://127.0.0.1:17125/printer/gcode/script
+```
+
+Each run writes a separate ignored directory under
+`local-reports/printer-emulator/`:
+
+| File | Contents |
+| --- | --- |
+| `run.json` | Endpoint and scenario configuration |
+| `traffic.jsonl` | Received backend requests, returned replies, correlation and latency |
+| `events.jsonl` | Stage transitions and generated state |
+| `profile.jsonl` | Continuous CPU, peak RSS, traffic counts and timing measurements |
+| `cpu.prof` | Optional cumulative cProfile snapshot, overwritten every profiling interval |
+
+JSONL logs rotate at 2 MiB with five backups per channel. Headers/credentials are
+not logged; sensitive fields and URLs are redacted. Logs are local diagnostic
+data, not fixtures to commit. Profiling covers the emulator process, not a separate
+bridge process. cProfile adds overhead; omit the flag for baseline measurements.
+
+`RecordingBackendTransport` and `RecordingCloudTransport` in `recording.py` can
+wrap test transports to record bridge-side commands and publications. The standalone emulator has no Cloud connection.
+
+A bounded full-cycle check:
+
+```sh
+python -m development_tools.printer_emulator --port 0 --stage-seconds 2 --duration 15 --profile-interval 1 --cpu-profile
+```
+
+## Optional media fixtures
+
+Set `media_base_url` in the JSON file passed to `--config` to serve generated PNG thumbnails and an MP4 timelapse. The media fixture needs `ffmpeg` on the system. The synthetic Moonraker control endpoint stays on loopback.
+
+```json
+{"media_base_url":"http://127.0.0.1:17126"}
+```

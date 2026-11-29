@@ -1,0 +1,65 @@
+{
+  "profile": "tk-app",
+  "setup": "Configure a fixture camera and signaling peer. This scenario checks MQTT control only.",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/61",
+      "body": {
+        "method": "set",
+        "params": {
+          "jwtToken": "fixture-token"
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/61",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/62",
+      "body": {
+        "method": "set",
+        "params": {
+          "livestream": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/62",
+      "body": {
+        "code": 0,
+        "livestream": 1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/63",
+      "body": {
+        "method": "set",
+        "params": {
+          "livestream": 0
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/63",
+      "body": {
+        "code": 0,
+        "livestream": 0
+      },
+      "match": "exact"
+    }
+  ]
+}

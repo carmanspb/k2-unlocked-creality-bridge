@@ -1,0 +1,45 @@
+{
+  "profile": "tk",
+  "setup": "Enable the TK URL-print fixture path. Handle the synthetic URL with a fixture length-bearing download and an accepting print backend.",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/31",
+      "body": {
+        "method": "set",
+        "params": {
+          "print": "https://media.example.invalid/bracket.gcode",
+          "printId": "job-31"
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "print": "https://media.example.invalid/bracket.gcode",
+        "printId": "job-31"
+      },
+      "match": "subset"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/31",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/telemetry",
+      "body": [
+        {
+          "dProgress": 100
+        }
+      ],
+      "match": "subset"
+    }
+  ]
+}

@@ -1,0 +1,154 @@
+"""Loopback HTTP backend and continuous metrics for the synthetic printer."""
+import asyncio
+import ipaddress
+import json
+import resource
+import os
+from pathlib import Path
+import time
+from urllib.parse import urlsplit,parse_qsl
+
+from .support.errors import BackendError
+from .support.json_input import _object, _reject_constant
+
+MAX_BODY=65536
+
+
+class EmulatorServer:
+    def __init__(self,model,recorder,host='127.0.0.1',port=17125,*,tick=1.,profile_interval=10.,profile_enabled=True):
+        if not ipaddress.ip_address(host).is_loopback:raise ValueError('Emulator must bind loopback')
+        if type(port) is not int or not 0<=port<=65535:raise ValueError('Invalid emulator port')
+        if not .05<=tick<=5 or not 1<=profile_interval<=60:raise ValueError('Invalid sampling interval')
+        self.model,self.recorder=model,recorder
+        self.host,self.port,self.tick,self.profile_interval=host,port,tick,profile_interval
+        self.server=None;self.ticker=None;self.peers=set();self.tasks=set()
+        self.profile_enabled=profile_enabled
+        self.last_profile=None
+        self.requests=self.errors=self.input_bytes=self.output_bytes=0
+        self.latency_total=self.latency_max=0.;self.max_tick_lag=0.
+
+    async def start(self):
+        self.server=await asyncio.start_server(self._handle,self.host,self.port,limit=16384)
+        self.port=self.server.sockets[0].getsockname()[1]
+        self.started=time.monotonic();self.cpu=time.process_time();self.last_profile=self.started
+        self.last_cpu=self.cpu
+        self.recorder.record('events','started',synthetic=True,host=self.host,port=self.port,
+                             stages=self.model.stages,cycle_seconds=self.model.cycle_seconds)
+        self.ticker=asyncio.create_task(self._tick())
+        return self.port
+
+    async def close(self):
+        if self.ticker is not None:
+            self.ticker.cancel();await asyncio.gather(self.ticker,return_exceptions=True);self.ticker=None
+        if self.server is not None:
+            self.server.close();await self.server.wait_closed();self.server=None
+        for writer in tuple(self.peers):writer.close()
+        for task in tuple(self.tasks):task.cancel()
+        await asyncio.gather(*tuple(self.tasks),return_exceptions=True)
+        self.recorder.record('events','stopped',requests=self.requests,errors=self.errors)
+
+    def profile(self):
+        now=time.monotonic();cpu=time.process_time();elapsed=now-self.last_profile
+        try:current_rss=int(Path('/proc/self/statm').read_text().split()[1])*os.sysconf('SC_PAGE_SIZE')//1024
+        except (OSError,ValueError,IndexError):current_rss=None
+        self.recorder.record('profile','sample',scope='emulator process only; excludes bridge and camera',
+            stage=self.model.stage,cycle=self.model.cycle,uptime_seconds=now-self.started,
+            interval_seconds=elapsed,cpu_seconds=cpu-self.last_cpu,
+            one_core_cpu_percent=100*(cpu-self.last_cpu)/max(elapsed,.000001),
+            peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            current_rss_kib=current_rss,
+            requests=self.requests,errors=self.errors,request_bytes=self.input_bytes,response_bytes=self.output_bytes,
+            mean_request_ms=1000*self.latency_total/max(1,self.requests),
+            max_request_ms=1000*self.latency_max,max_tick_lag_ms=1000*self.max_tick_lag,
+            log_bytes=self.recorder.bytes)
+        self.last_profile,self.last_cpu=now,cpu
+
+    async def _tick(self):
+        due=time.monotonic()
+        while True:
+            now=time.monotonic();self.max_tick_lag=max(self.max_tick_lag,max(0,now-due))
+            if self.model.advance(now-self.started):
+                self.recorder.record('events','stage_changed',**self.model.transitions[-1],
+                                     command_overrides_reset=True)
+            self.recorder.record('events','state',**self.model.summary())
+            if self.profile_enabled and now-self.last_profile>=self.profile_interval:self.profile()
+            due=now+self.tick
+            await asyncio.sleep(self.tick)
+
+    async def dispatch(self,method,path,params):
+        if method=='GET' and path=='/emulator/status' and not params:return self.model.summary()
+        if method=='GET' and path=='/server/info' and not params:
+            return {'result':{'klippy_connected':True,'klippy_state':'ready','synthetic':True}}
+        if method=='GET':return await self.model.get(path,params)
+        if method=='POST':return await self.model.post(path,params)
+        if method=='DELETE':return await self.model.delete(path,params)
+        raise BackendError('Unsupported emulator method')
+
+    async def _handle(self,reader,writer):
+        task=asyncio.current_task()
+        if len(self.peers)>=16:
+            writer.close();await writer.wait_closed();return
+        self.peers.add(writer);self.tasks.add(task)
+        started=time.perf_counter();status=400;path='[invalid]';method='[invalid]';request_id=None
+        try:
+            async with asyncio.timeout(5):
+                head=await reader.readuntil(b'\r\n\r\n')
+                if len(head)>16384:raise ValueError()
+                lines=head.decode('ascii').split('\r\n')
+                method,target,version=lines[0].split(' ')
+                if method not in ('GET','POST','DELETE') or version not in ('HTTP/1.0','HTTP/1.1'):
+                    raise ValueError()
+                url=urlsplit(target)
+                if url.scheme or url.netloc or url.fragment or not url.path.startswith('/'):raise ValueError()
+                headers={}
+                for line in lines[1:-2]:
+                    key,sep,value=line.partition(':');key=key.lower()
+                    if not sep or key in headers:raise ValueError()
+                    headers[key]=value.strip()
+                if 'transfer-encoding' in headers:raise ValueError()
+                length=headers.get('content-length','0')
+                if not length.isascii() or not length.isdecimal() or len(length)>6 or int(length)>MAX_BODY:raise ValueError()
+                body=await reader.readexactly(int(length))
+                self.input_bytes+=len(head)+len(body)
+                path=url.path
+                if method=='POST':
+                    if url.query or not body:raise ValueError()
+                    params=json.loads(body.decode('utf-8'),object_pairs_hook=_object,parse_constant=_reject_constant)
+                else:
+                    if body:raise ValueError()
+                    pairs=parse_qsl(url.query,keep_blank_values=True,max_num_fields=32)
+                    if len(dict(pairs))!=len(pairs):raise ValueError()
+                    params=dict(pairs)
+                if not isinstance(params,dict):raise ValueError()
+                self.requests+=1;request_id=self.requests
+                self.recorder.record('traffic','request',side='emulator',request_id=request_id,
+                                     method=method,path=path,params=params)
+                response=await self.dispatch(method,path,params)
+                status=200
+        except asyncio.CancelledError:raise
+        except BackendError:
+            status=400;response={'error':{'code':400,'message':'Unsupported or unavailable simulated operation'}}
+        except (ValueError,UnicodeError,RecursionError,asyncio.IncompleteReadError,asyncio.LimitOverrunError):
+            response={'error':{'code':400,'message':'Invalid emulator request'}}
+        except TimeoutError:
+            status=408;response={'error':{'code':408,'message':'Emulator request timed out'}}
+        except Exception:
+            status=500;response={'error':{'code':500,'message':'Emulator operation failed'}}
+        finally:
+            if not task.cancelling():
+                if status!=200:self.errors+=1
+                raw=json.dumps(response,separators=(',',':'),allow_nan=False).encode()
+                self.recorder.record('traffic','response',side='emulator',request_id=request_id,
+                    method=method,path=path,status=status,payload=response,
+                    elapsed_ms=1000*(time.perf_counter()-started))
+                try:
+                    writer.write(f'HTTP/1.1 {status} Emulator\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\nConnection: close\r\n\r\n'.encode()+raw)
+                    await asyncio.wait_for(writer.drain(),2)
+                    self.output_bytes+=len(raw)
+                except (OSError,TimeoutError):pass
+            self.latency_total+=time.perf_counter()-started
+            self.latency_max=max(self.latency_max,time.perf_counter()-started)
+            writer.close()
+            try:await asyncio.wait_for(writer.wait_closed(),1)
+            except (OSError,TimeoutError):pass
+            self.peers.discard(writer);self.tasks.discard(task)

@@ -1,0 +1,42 @@
+{
+  "profile": "tk",
+  "setup": "Seed an idle printer with bracket.gcode and enable local print selection.",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/21",
+      "body": {
+        "method": "set",
+        "params": {
+          "opGcodeFile": "printbox:/local/bracket.gcode"
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "opGcodeFile": "printbox:/local/bracket.gcode"
+      },
+      "match": "subset"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/21",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "state": 1,
+        "print": "bracket.gcode"
+      },
+      "match": "subset"
+    }
+  ]
+}

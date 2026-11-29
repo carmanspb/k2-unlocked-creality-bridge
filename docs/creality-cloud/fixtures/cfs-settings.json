@@ -1,0 +1,264 @@
+{
+  "profile": "tk",
+  "setup": "Seed the inventory below and configure a writable material profile and refill policy. Verify edit readback and disable refill.",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/41",
+      "body": {
+        "method": "get",
+        "params": {
+          "cfsList": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/41",
+      "body": {
+        "autoRefill": 1,
+        "same_material": [
+          [
+            "PLA",
+            "#FF3366FF",
+            [
+              "T1A",
+              "T1B"
+            ],
+            "PLA"
+          ]
+        ],
+        "rackFilament": {
+          "cId": "R1A",
+          "attach": true,
+          "selected": false,
+          "filamentProgress": 62,
+          "filamentType": "PLA",
+          "filamentsColor": "#111111",
+          "rfid": "",
+          "state": 0,
+          "editStatus": 0,
+          "rfidState": 0
+        },
+        "cfsList": [
+          {
+            "humidity": 45,
+            "drierState": 0,
+            "sn": "EXAMPLE-BOX",
+            "ac": 0,
+            "type": "MF003",
+            "portList": [
+              {
+                "cId": "T1A",
+                "attach": true,
+                "selected": true,
+                "filamentProgress": 62,
+                "filamentType": "PLA",
+                "filamentsColor": "#3366FF",
+                "rfid": "",
+                "state": 0,
+                "editStatus": 0,
+                "rfidState": 0,
+                "scrap": 0
+              },
+              {
+                "cId": "T1B",
+                "attach": true,
+                "selected": false,
+                "filamentProgress": 62,
+                "filamentType": "PLA",
+                "filamentsColor": "#3366FF",
+                "rfid": "",
+                "state": 0,
+                "editStatus": 0,
+                "rfidState": 0,
+                "scrap": 0
+              }
+            ]
+          }
+        ],
+        "code": 0,
+        "result": {
+          "autoRefill": 1,
+          "same_material": [
+            [
+              "PLA",
+              "#FF3366FF",
+              [
+                "T1A",
+                "T1B"
+              ],
+              "PLA"
+            ]
+          ],
+          "rackFilament": {
+            "cId": "R1A",
+            "attach": true,
+            "selected": false,
+            "filamentProgress": 62,
+            "filamentType": "PLA",
+            "filamentsColor": "#111111",
+            "rfid": "",
+            "state": 0,
+            "editStatus": 0,
+            "rfidState": 0
+          },
+          "cfsList": [
+            {
+              "humidity": 45,
+              "drierState": 0,
+              "sn": "EXAMPLE-BOX",
+              "ac": 0,
+              "type": "MF003",
+              "portList": [
+                {
+                  "cId": "T1A",
+                  "attach": true,
+                  "selected": true,
+                  "filamentProgress": 62,
+                  "filamentType": "PLA",
+                  "filamentsColor": "#3366FF",
+                  "rfid": "",
+                  "state": 0,
+                  "editStatus": 0,
+                  "rfidState": 0,
+                  "scrap": 0
+                },
+                {
+                  "cId": "T1B",
+                  "attach": true,
+                  "selected": false,
+                  "filamentProgress": 62,
+                  "filamentType": "PLA",
+                  "filamentsColor": "#3366FF",
+                  "rfid": "",
+                  "state": 0,
+                  "editStatus": 0,
+                  "rfidState": 0,
+                  "scrap": 0
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/42",
+      "body": {
+        "method": "set",
+        "params": {
+          "cId": "T1B",
+          "cBrandName": "Example",
+          "name": "Blue PLA",
+          "filamentType": "PLA",
+          "filamentsColor": "#3366FF",
+          "nozzleTempMin": "190",
+          "nozzleTempMax": "220",
+          "cPressureAdvance": "0.04"
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/42",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/43",
+      "body": {
+        "method": "get",
+        "params": {
+          "cId": "T1B"
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/43",
+      "body": {
+        "cId": "T1B",
+        "cBrandName": "Example",
+        "name": "Blue PLA",
+        "filamentType": "PLA",
+        "filamentsColor": "#3366FF",
+        "nozzleTempMin": "190",
+        "nozzleTempMax": "220",
+        "cPressureAdvance": "0.04",
+        "editStatus": 1,
+        "code": 0,
+        "result": {
+          "cId": "T1B",
+          "cBrandName": "Example",
+          "name": "Blue PLA",
+          "filamentType": "PLA",
+          "filamentsColor": "#3366FF",
+          "nozzleTempMin": "190",
+          "nozzleTempMax": "220",
+          "cPressureAdvance": "0.04",
+          "editStatus": 1
+        }
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/44",
+      "body": {
+        "method": "set",
+        "params": {
+          "autoRefill": 0
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/44",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "autoRefill": 0
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/45",
+      "body": {
+        "method": "get",
+        "params": {
+          "cfsList": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/45",
+      "body": {
+        "code": 0,
+        "autoRefill": 0,
+        "result": {
+          "autoRefill": 0
+        }
+      },
+      "match": "subset"
+    }
+  ]
+}

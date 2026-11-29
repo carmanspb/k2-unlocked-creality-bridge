@@ -4,10 +4,14 @@ The Creality Bridge is a component of [K2 Unlocked](https://github.com/carmanspb
 
 The bridge uses Moonraker to submit print jobs, monitor and control prints, and read CFS status. It uses the K2 Unlocked camera service to stream live video to Creality Print and Creality Cloud.
 
-The production bridge is in early development. Installation instructions and supported printer combinations will follow validation.
+This repository is in early development.
+
+## Documentation
+
+[Creality Cloud messaging](docs/creality-cloud/README.md) is a protocol reference. It describes my current understanding of Creality Cloud requests, replies, status updates, and media exchanges. It identifies which device profiles the examples apply to and where behavior still needs verification.
 
 ## Development
 
-The [research repository](https://github.com/carmanspb/k2-unlocked-creality-bridge-research) contains the Python bridge, protocol evidence, PC printer emulator, and profiling tools. The initial Go prototype will use the emulator to verify LAN and Cloud sessions, including concurrent viewing. Performance comparisons cover combined camera and bridge CPU, memory, and bandwidth under the same workload.
+Run the [printer emulator](development_tools/printer_emulator/README.md) for a local synthetic Moonraker backend with repeatable printer states, CFS data, and profiling. Use the [replay fixtures](docs/creality-cloud/fixtures/README.md) to check selected Cloud message exchanges.
 
 See [Contributing](CONTRIBUTING.md) for test evidence and pull requests. The project uses [GNU GPL v3 only](LICENSE).
