@@ -124,3 +124,25 @@ func TestSnapshotDistinguishesUnavailableFromInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotRejectsIncompleteJobMetadata(t *testing.T) {
+	for _, job := range []string{
+		`{"state":"standby","print_duration":0}`,
+		`{"state":"standby","filename":"","print_duration":0,"info":{"current_layer":-1}}`,
+		`{"state":"standby","filename":"","print_duration":0,"info":{"current_layer":2147483648}}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":%s,"virtual_sdcard":{"progress":0},"extruder":{"temperature":24,"target":0},"heater_bed":{"temperature":25,"target":0}}}}`, job)
+		}))
+		backend, err := newMoonraker(server.URL)
+		if err != nil {
+			server.Close()
+			t.Fatal(err)
+		}
+		attrs, telemetry, err := snapshot(context.Background(), backend, "", registration.ControlConfig{})
+		server.Close()
+		if err == nil || attrs != nil || telemetry != nil {
+			t.Fatalf("malformed job produced status: %v, %v, %v", attrs, telemetry, err)
+		}
+	}
+}

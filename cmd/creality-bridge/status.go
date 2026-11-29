@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"path"
 	"strings"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -80,9 +79,10 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	var status struct {
 		readiness
 		PrintStats struct {
-			State, Filename string
-			Duration        *float64 `json:"print_duration"`
-			Info            struct {
+			State    string
+			Filename *string
+			Duration *float64 `json:"print_duration"`
+			Info     struct {
 				Layer *int `json:"current_layer"`
 			}
 		} `json:"print_stats"`
@@ -107,13 +107,16 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	}
 	job := status.PrintStats
 	state, valid := jobStates[job.State]
-	filename := job.Filename
-	if !valid || job.Duration == nil || *job.Duration < 0 || *job.Duration >= 1<<31 ||
-		status.VirtualSD.Progress == nil || *status.VirtualSD.Progress < 0 || *status.VirtualSD.Progress > 1 ||
-		(filename != "" && (path.IsAbs(filename) || path.Clean(filename) != filename ||
-			filename == ".." || strings.HasPrefix(filename, "../") || strings.ContainsAny(filename, "\\\r\n\x00"))) ||
-		((state == 1 || state == 2 || state == 5) && filename == "") {
+	if !valid || job.Filename == nil || job.Duration == nil || *job.Duration < 0 || *job.Duration >= 1<<31 ||
+		status.VirtualSD.Progress == nil || *status.VirtualSD.Progress < 0 || *status.VirtualSD.Progress > 1 {
 		return nil, nil, errors.New("invalid Moonraker job status")
+	}
+	filename := *job.Filename
+	if (filename != "" && !relativeFile(filename)) || ((state == 1 || state == 2 || state == 5) && filename == "") {
+		return nil, nil, errors.New("invalid Moonraker job filename")
+	}
+	if job.Info.Layer != nil && (*job.Info.Layer < 0 || *job.Info.Layer > 1<<31-1) {
+		return nil, nil, errors.New("invalid Moonraker layer status")
 	}
 	progress := int(*status.VirtualSD.Progress * 100)
 	switch state {
@@ -124,7 +127,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	}
 	attributes := map[string]any{"connect": 1, "state": state, "print": filename}
 	telemetry := map[string]int{"printProgress": progress, "printJobTime": int(*job.Duration)}
-	if job.Info.Layer != nil && *job.Info.Layer >= 0 && *job.Info.Layer <= 1<<31-1 {
+	if job.Info.Layer != nil {
 		attributes["layer"] = *job.Info.Layer
 	}
 	if err := addHeater(attributes, telemetry, "nozzleTemp", status.Extruder); err != nil {
