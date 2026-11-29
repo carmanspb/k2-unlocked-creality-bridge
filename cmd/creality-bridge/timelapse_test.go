@@ -217,3 +217,17 @@ func TestTimelapseRetainsHistoryCoverWithoutSourceGcode(t *testing.T) {
 		t.Fatalf("unexpected history after source deletion: %v", item)
 	}
 }
+
+func TestPCTimelapseHistoryWithoutMedia(t *testing.T) {
+	d := &rpcDispatcher{cfg: registration.Config{Printer: registration.PrinterConfig{
+		MAC: "020000000001", Controls: registration.ControlConfig{PeripheralProfile: "stock-k2"},
+	}}}
+	for index, page := range []int{1, 65535} {
+		body := fmt.Sprintf(`{"method":"get","params":{"getElapseInfor":1,"pageNo":%d}}`, page)
+		_, reply, attributes := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, index+1), false, []byte(body))
+		expected := fmt.Sprintf(`{"cmd":"getElapseInfor","content":[],"pageNo":%d,"sn":"K2U-020000000001","totalPrint":0,"total_pages":0}`, page)
+		if string(reply) != expected || len(attributes) != 0 {
+			t.Fatalf("page %d returned %s, attributes=%s", page, reply, attributes)
+		}
+	}
+}

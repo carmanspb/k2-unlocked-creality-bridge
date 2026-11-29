@@ -29,12 +29,19 @@ type timelapseFile struct {
 func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]json.RawMessage) []byte {
 	root := d.cfg.Printer.TimelapseRoot
 	page, err := strconv.ParseUint(string(params["pageNo"]), 10, 16)
-	if root == "" || err != nil || len(params) != 2 || page == 0 || string(params["getElapseInfor"]) != "1" {
+	if err != nil || len(params) != 2 || page == 0 || string(params["getElapseInfor"]) != "1" {
 		return controlReply(false)
 	}
-	files, valid := d.timelapseFiles(ctx)
-	if !valid {
-		return controlReply(false)
+	var files []timelapseFile
+	if d.cfg.Printer.Controls.PeripheralProfile != "stock-k2" || d.cfg.Printer.MediaBaseURL != "" {
+		var valid bool
+		if root == "" {
+			return controlReply(false)
+		}
+		files, valid = d.timelapseFiles(ctx)
+		if !valid {
+			return controlReply(false)
+		}
 	}
 	slices.SortFunc(files, func(a, b timelapseFile) int {
 		if a.Modified > b.Modified {
