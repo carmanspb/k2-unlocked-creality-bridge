@@ -18,6 +18,7 @@ type timelapseFile struct {
 	gcodeFile
 	Gcode      string `json:"gcode_file"`
 	GcodeName  string `json:"gcode_name"`
+	MediaPath  string `json:"media_path"`
 	Start, End string
 	Duration   *float64
 	cover      string
@@ -103,6 +104,9 @@ func mediaRecordID(root string, clip gcodeFile) string {
 }
 
 func (d *rpcDispatcher) clipURL(root string, clip timelapseFile) (string, error) {
+	if clip.MediaPath == clip.Path && relativeFile(clip.MediaPath) {
+		return url.JoinPath(d.cfg.Printer.MediaBaseURL, (&url.URL{Path: clip.MediaPath}).EscapedPath())
+	}
 	return url.JoinPath(d.cfg.Printer.MediaBaseURL, root, (&url.URL{Path: clip.Path}).EscapedPath())
 }
 

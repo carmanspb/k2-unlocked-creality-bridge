@@ -85,7 +85,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				len(catalog.Files) != 3 || len(attrs) != 2 {
 				t.Fatalf("unexpected file catalog: %s", reply)
 			}
-			legacyURL := endpoint.Media + "/downloads/thumbnail/humbnail%2F.thumbs%2Ffixture_cube-128x128.png"
+			legacyURL := endpoint.Media + "/downloads/thumbnail/humbnail%2F%2Fmnt%2FUDISK%2Fcreality%2Flocal_gcode%2Foriginal%2Ffixture_cube.png"
 			legacyResponse, legacyErr := backend.client.Get(legacyURL)
 			if legacyErr != nil {
 				t.Fatal(legacyErr)
@@ -144,6 +144,9 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				t.Fatalf("timelapse job metadata did not match the reference: %s", reply)
 			}
 			clip := job.Elapsefiles[0]
+			if clip.File != endpoint.Media+"/fixture_timelapse.mp4" {
+				t.Fatalf("unexpected app timelapse URL: %s", clip.File)
+			}
 			for _, item := range []struct {
 				url, mediaType, byteRange string
 				status                    int

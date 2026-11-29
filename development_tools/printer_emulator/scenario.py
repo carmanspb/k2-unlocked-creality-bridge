@@ -227,7 +227,11 @@ class PrinterScenario(PCSimulatorTransport):
             if hasattr(self,'media_assets'):
                 from .support.catalog_paths import stock_thumbnail_path
                 reference=stock_thumbnail_path(name)
-                routes = ['downloads/thumbnail/' + reference, 'downloads/humbnail/' + reference]
+                routes = [
+                    'downloads/' + prefix + '/' + alias
+                    for prefix in ('thumbnail', 'humbnail')
+                    for alias in (reference, 'humbnail/' + reference)
+                ]
                 parent = PurePosixPath(name).parent
                 legacy = str(PurePosixPath('humbnail') / parent / thumbnail)
                 routes.extend('downloads/' + prefix + '/' + legacy for prefix in ('thumbnail', 'humbnail'))
@@ -248,7 +252,7 @@ class PrinterScenario(PCSimulatorTransport):
             if not clip or self.timelapse_removed:
                 return {'result': []}
             return {'result': [{
-                'path': 'fixture_timelapse.mp4', 'size': len(clip[1]),
+                'path': 'fixture_timelapse.mp4', 'media_path': 'fixture_timelapse.mp4', 'size': len(clip[1]),
                 'modified': 1785508800, 'permissions': 'rw',
                 'gcode_file': 'fixture_cube.gcode', 'gcode_name': 'Fixture cube', 'duration': 3,
                 'start': '2026-11-28_12-00-00', 'end': '2026-11-28_12-02-00',

@@ -425,7 +425,9 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 			row["create_time"], row["custom_types"] = timestamp, 1
 		}
 		if app || stock {
-			if reference, image := d.preview(ctx, file.Path); image != "" {
+			if _, image := d.preview(ctx, file.Path); image != "" {
+				stockPath := "/mnt/UDISK/creality/local_gcode/original/" + strings.TrimSuffix(file.Path, path.Ext(file.Path)) + ".png"
+				reference := "humbnail/" + stockPath
 				if app && legacyPath && !strings.ContainsAny(reference, ":;") {
 					fmt.Fprintf(&appRecords, "/local:%s:%d::%d::%s;", file.Path, file.Size, timestamp, reference)
 				}
@@ -436,7 +438,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 					}
 				}
 				row["cxy_thumbnail"] = image
-				row["thumbnail"] = "/mnt/UDISK/creality/local_gcode/original/" + strings.TrimSuffix(file.Path, path.Ext(file.Path)) + ".png"
+				row["thumbnail"] = stockPath
 				row["preview"] = row["thumbnail"]
 				native = append(native, map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
 					"file_size": file.Size, "file_create_time": timestamp, "thumbnail": reference, "preview": row["preview"], "cxy_thumbnail": image,
