@@ -46,6 +46,7 @@ func TestCloudDownload(t *testing.T) {
 		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, false, false, false, zipped.Bytes()},
 		{"TK mapped print", "fixture.gcode", true, false, false, true, false, false, []byte(gcode)},
 		{"stock invalid gzip", "fixture.gcode.gz", false, false, false, false, false, true, corrupt},
+		{"stock lengthless print", "fixture.gcode.gz", true, false, true, false, true, false, zipped.Bytes()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			received := make(chan string, 4)

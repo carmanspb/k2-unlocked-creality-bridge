@@ -202,14 +202,19 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength == 0 || resp.ContentLength > maxPrintBytes || (job.print && resp.ContentLength < 0) ||
+	if resp.StatusCode != http.StatusOK || resp.ContentLength == 0 || resp.ContentLength > maxPrintBytes ||
 		(resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
 		return errors.New("unexpected or oversized Cloud file response")
 	}
+	stockAttachment := !job.print || resp.ContentLength < 0
 	name := path.Base(job.url.Path)
 	urlName := strings.TrimSuffix(strings.ToLower(name), ".gz")
-	if !job.print || path.Ext(urlName) != ".gcode" {
-		disposition, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+	if stockAttachment || path.Ext(urlName) != ".gcode" {
+		dispositions := resp.Header.Values("Content-Disposition")
+		if len(dispositions) != 1 {
+			return errors.New("missing or ambiguous Cloud attachment filename")
+		}
+		disposition, params, err := mime.ParseMediaType(dispositions[0])
 		if err != nil || disposition != "attachment" || params["filename"] == "" {
 			return errors.New("missing Cloud attachment filename")
 		}
@@ -227,7 +232,7 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 	}
 	checksums := resp.Header.Values("x-oss-hash-crc64ecma")
 	var expected uint64
-	if len(checksums) > 1 || (len(checksums) == 0 && !job.print) {
+	if len(checksums) > 1 || (len(checksums) == 0 && stockAttachment) {
 		return errors.New("missing or ambiguous Cloud checksum")
 	}
 	if len(checksums) == 1 {
