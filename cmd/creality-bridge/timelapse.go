@@ -142,6 +142,7 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 	}
 	if thumbnail != "" {
 		item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
+		item["cxy_thumbnail"] = thumbnail
 	}
 	return item
 }

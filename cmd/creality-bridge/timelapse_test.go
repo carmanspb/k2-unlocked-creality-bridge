@@ -52,8 +52,9 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		Cmd     string
 		Total   int `json:"totalPrint"`
 		Content []struct {
-			PrintID     string
-			Elapsefiles []clip
+			PrintID      string
+			CxyThumbnail string `json:"cxy_thumbnail"`
+			Elapsefiles  []clip
 		}
 	}
 	history := []byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`)
@@ -64,7 +65,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 	item := page.Content[0]
 	media := item.Elapsefiles[0]
 	if media.File != "http://media.example.invalid/timelapse/day/part%20+%20lid.mp4" ||
-		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.png" || media.Duration != 3 {
+		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.png" || media.Duration != 3 || item.CxyThumbnail != media.Thumbnail {
 		t.Fatalf("unexpected media: %+v", media)
 	}
 	bridge.cfg.StateDir = t.TempDir()
