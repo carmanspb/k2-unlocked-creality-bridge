@@ -189,8 +189,9 @@ func TestPCCFSInventoryReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
-		Backend json.RawMessage
-		Steps   []struct {
+		Backend            json.RawMessage
+		PeriodicAttributes map[string]any `json:"periodic_attributes"`
+		Steps              []struct {
 			Topic string
 			Body  json.RawMessage
 		}
@@ -201,13 +202,41 @@ func TestPCCFSInventoryReplay(t *testing.T) {
 	if len(fixture.Steps) != 2 {
 		t.Fatalf("expected request and reply, found %d steps", len(fixture.Steps))
 	}
+	var native struct {
+		Result struct {
+			Status map[string]any
+		}
+	}
+	if err := json.Unmarshal(fixture.Backend, &native); err != nil {
+		t.Fatal(err)
+	}
+	native.Result.Status["webhooks"] = map[string]any{"state": "ready"}
+	native.Result.Status["print_stats"] = map[string]any{"state": "standby", "filename": "", "print_duration": 0}
+	native.Result.Status["virtual_sdcard"] = map[string]any{"progress": 0}
+	native.Result.Status["extruder"] = map[string]any{"target": 0, "temperature": 24}
+	native.Result.Status["heater_bed"] = map[string]any{"target": 0, "temperature": 25}
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/printer/objects/query" || r.URL.Query().Get("box") != nativeCFSFields {
-			t.Error("unexpected inventory query")
+		if r.URL.Path == "/printer/print/preparation_options" {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write(fixture.Backend)
+		if r.URL.Path != "/printer/objects/query" {
+			t.Error("unexpected inventory endpoint")
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Query().Get("box") {
+		case nativeCFSFields:
+			w.Write(fixture.Backend)
+		case nativeCFSFields + ",operation":
+			json.NewEncoder(w).Encode(native)
+		case "cloud_cfs_settings":
+			fmt.Fprint(w, `{"result":{"status":{"box":{}}}}`)
+		default:
+			t.Error("unexpected inventory query")
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 	backend, err := newMoonraker(server.URL)
@@ -223,5 +252,14 @@ func TestPCCFSInventoryReplay(t *testing.T) {
 	if topic != response.Topic || len(attributes) != 0 || json.Unmarshal(reply, &actual) != nil ||
 		json.Unmarshal(response.Body, &expected) != nil || !reflect.DeepEqual(actual, expected) {
 		t.Fatalf("CFS replay returned %s %s, want %s %s", topic, reply, response.Topic, response.Body)
+	}
+	periodic, _, err := snapshot(context.Background(), backend, "", d.cfg.Printer.Controls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes, err := json.Marshal(periodic["boxsInfo"])
+	if err != nil || json.Unmarshal(boxes, &actual) != nil || fixture.PeriodicAttributes["boxsInfo"] == nil ||
+		!reflect.DeepEqual(actual, fixture.PeriodicAttributes["boxsInfo"]) {
+		t.Fatalf("periodic boxsInfo returned %s, want %v", boxes, fixture.PeriodicAttributes["boxsInfo"])
 	}
 }

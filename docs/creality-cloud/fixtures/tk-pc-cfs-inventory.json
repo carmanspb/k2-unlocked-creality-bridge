@@ -379,5 +379,60 @@
       },
       "match": "exact"
     }
-  ]
+  ],
+  "periodic_attributes": {
+    "boxsInfo": {
+      "materialBoxs": [
+        {
+          "id": 1,
+          "state": 1,
+          "type": 0,
+          "humidity": 45,
+          "temp": 29.0,
+          "materials": [
+            {
+              "id": 0,
+              "type": "PLA",
+              "color": "#0FF0000",
+              "percent": 100,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            },
+            {
+              "id": 1,
+              "type": "PETG",
+              "color": "#000FF00",
+              "percent": 80,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            },
+            {
+              "id": 2,
+              "type": "ABS",
+              "color": "#00000FF",
+              "percent": 60,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            },
+            {
+              "id": 3,
+              "type": "PLA",
+              "color": "#0FF0000",
+              "percent": 40,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            }
+          ]
+        }
+      ]
+    }
+  }
 }
