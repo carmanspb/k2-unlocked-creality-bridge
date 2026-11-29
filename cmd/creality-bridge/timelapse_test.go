@@ -192,3 +192,28 @@ func TestTimelapseRemovalSelectsClipByURLForSharedCloudPrintID(t *testing.T) {
 		t.Fatal("second clip could not be selected by its URL")
 	}
 }
+
+func TestTimelapseRetainsHistoryCoverWithoutSourceGcode(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, cfg: registration.Config{
+		Printer: registration.PrinterConfig{MediaBaseURL: "http://media.example.invalid"},
+	}}
+	ctx := context.Background()
+	item := d.timelapseItem(ctx, ctx, "timelapse", timelapseFile{
+		gcodeFile:        gcodeFile{Path: "fixture_timelapse.mp4"},
+		Gcode:            "fixture_cube.gcode",
+		MediaPath:        "fixture_timelapse.mp4",
+		HistoryThumbnail: "gcodes/.thumbs/fixture_cube-128x128.png",
+	})
+	const cover = "http://media.example.invalid/gcodes/.thumbs/fixture_cube-128x128.png"
+	clip := item["elapsefiles"].([]map[string]any)[0]
+	if item["thumbnail"] != cover || item["cxy_thumbnail"] != cover || clip["thumbnail"] != nil ||
+		clip["file"] != "http://media.example.invalid/fixture_timelapse.mp4" {
+		t.Fatalf("unexpected history after source deletion: %v", item)
+	}
+}

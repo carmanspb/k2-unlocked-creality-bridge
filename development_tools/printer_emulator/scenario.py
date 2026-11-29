@@ -263,6 +263,7 @@ class PrinterScenario(PCSimulatorTransport):
                 'path': 'fixture_timelapse.mp4', 'media_path': 'fixture_timelapse.mp4', 'size': len(clip[1]),
                 'modified': 1785508800, 'permissions': 'rw',
                 'print_id': '0123456789abcdef01234567',
+                'history_thumbnail': 'gcodes/.thumbs/fixture_cube-128x128.png',
                 'gcode_file': 'fixture_cube.gcode', 'gcode_name': 'Fixture cube', 'duration': 3,
                 'start': '2026-11-28_12-00-00', 'end': '2026-11-28_12-02-00',
             }]}

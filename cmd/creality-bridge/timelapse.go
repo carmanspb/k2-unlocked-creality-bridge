@@ -16,13 +16,14 @@ import (
 
 type timelapseFile struct {
 	gcodeFile
-	PrintID    string `json:"print_id"`
-	Gcode      string `json:"gcode_file"`
-	GcodeName  string `json:"gcode_name"`
-	MediaPath  string `json:"media_path"`
-	Start, End string
-	Duration   *float64
-	cover      string
+	PrintID          string `json:"print_id"`
+	Gcode            string `json:"gcode_file"`
+	GcodeName        string `json:"gcode_name"`
+	MediaPath        string `json:"media_path"`
+	HistoryThumbnail string `json:"history_thumbnail"`
+	Start, End       string
+	Duration         *float64
+	cover            string
 }
 
 func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]json.RawMessage) []byte {
@@ -175,6 +176,11 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 			for _, field := range []string{"thumbnail", "preview"} {
 				item[field], media[field] = localPreview, localPreview
 			}
+		}
+	}
+	if thumbnail == "" && relativeFile(clip.HistoryThumbnail) {
+		if image, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, (&url.URL{Path: clip.HistoryThumbnail}).EscapedPath()); err == nil {
+			item["thumbnail"], item["cxy_thumbnail"] = image, image
 		}
 	}
 	return item
