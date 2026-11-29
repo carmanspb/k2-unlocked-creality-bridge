@@ -79,6 +79,40 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	if rack["selected"] != true {
 		t.Fatal("mapped print did not select the external holder")
 	}
+	controls := &dispatcher.cfg.Printer.Controls
+	controls.MaxSpeedPercent, controls.MaxFlowPercent = 200, 150
+	for index, body := range []string{
+		`{"method":"set","params":{"setFeedratePct":110}}`,
+		`{"method":"set","params":{"setFlowratePct":105}}`,
+		`{"method":"set","params":{"nozzleTemp2":215}}`,
+	} {
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 50+index), false, []byte(body))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("setting %s returned %s", body, reply)
+		}
+	}
+	attrs, telemetry, err := snapshot(ctx, backend, "", *controls)
+	if err != nil || attrs["nozzleTemp2"] != 215 || telemetry["curFeedratePct"] != 110 || telemetry["curFlowratePct"] != 105 {
+		t.Fatalf("unexpected readback without a fan profile: attributes=%v telemetry=%v error=%v", attrs, telemetry, err)
+	}
+	controls.PeripheralProfile = "stock-k2"
+	for index, body := range []string{
+		`{"method":"set","params":{"modelFanPct":50}}`,
+		`{"method":"set","params":{"caseFanPct":70}}`,
+		`{"method":"set","params":{"auxiliaryFanPct":30}}`,
+		`{"method":"set","params":{"led":0}}`,
+	} {
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 60+index), false, []byte(body))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("setting %s returned %s", body, reply)
+		}
+	}
+	attrs, _, err = snapshot(ctx, backend, "", *controls)
+	if err != nil || attrs["modelFanPct"] != 50 || attrs["caseFanPct"] != 70 ||
+		attrs["auxiliaryFanPct"] != 30 || attrs["led_state"] != 0 {
+		t.Fatalf("unexpected fan and LED readback: attributes=%v error=%v", attrs, err)
+	}
+
 	for index, step := range []struct {
 		request string
 		state   int

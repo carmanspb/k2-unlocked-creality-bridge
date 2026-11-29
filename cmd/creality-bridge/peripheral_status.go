@@ -22,7 +22,6 @@ func peripheralQuery(objects url.Values, profile string) peripheralObjects {
 	default:
 		return pins
 	}
-	objects.Set("gcode_move", "speed_factor,gcode_position,extrude_factor")
 	for _, fan := range pins.fans {
 		objects.Set(fan, pins.fanField)
 	}
@@ -31,15 +30,15 @@ func peripheralQuery(objects url.Values, profile string) peripheralObjects {
 }
 
 func reportPeripherals(status map[string]json.RawMessage, pins peripheralObjects, attrs map[string]any, telemetry map[string]int) {
-	if pins.fanField == "" {
-		return
-	}
 	move := numbers(status["gcode_move"])
 	if value, ok := move["speed_factor"]; ok && value >= 0 && value <= 100 {
 		telemetry["curFeedratePct"] = int(value*100 + 1e-9)
 	}
 	if value, ok := move["extrude_factor"]; ok && value > 0 && value <= 100 {
 		telemetry["curFlowratePct"] = int(value*100 + .5)
+	}
+	if pins.fanField == "" {
+		return
 	}
 	minimums := numbers(status["gcode_macro PRINTER_PARAM"])
 	for i, field := range [3]string{"modelFanPct", "caseFanPct", "auxiliaryFanPct"} {

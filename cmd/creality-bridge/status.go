@@ -70,6 +70,10 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 		objects.Set(chamber, "temperature,target")
 	}
 	pins := peripheralQuery(objects, controls.PeripheralProfile)
+	readMovement := controls.PeripheralProfile != "" || controls.MaxSpeedPercent > 0 || controls.MaxFlowPercent > 0
+	if readMovement {
+		objects.Set("gcode_move", "speed_factor,gcode_position,extrude_factor")
+	}
 	if controls.NativeCFS {
 		objects.Set("box", nativeCFSFields+",operation")
 	}
@@ -126,7 +130,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 		return nil, nil, err
 	}
 	var extras map[string]json.RawMessage
-	if (chamber != "" || controls.PeripheralProfile != "" || controls.NativeCFS) && json.Unmarshal(raw, &extras) != nil {
+	if (chamber != "" || readMovement || controls.NativeCFS) && json.Unmarshal(raw, &extras) != nil {
 		return nil, nil, errors.New("invalid Moonraker peripheral status")
 	}
 	if chamber != "" {
