@@ -27,7 +27,7 @@ func TestCloudVideoRoute(t *testing.T) {
 
 func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 	candidates := make(chan string, 2)
-	closed := make(chan struct{}, 2)
+	closed := make(chan struct{}, 3)
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/capabilities" {
 			fmt.Fprint(w, `{"version":1,"signaling":"/api/ws","answerer":true,"session_lifetime":"websocket"}`)
@@ -76,9 +76,10 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 			t.Error("incorrect Cloud join")
 			return
 		}
-		for _, id := range []string{"peer-one", "peer-two"} {
+		for index, id := range []string{"peer-one", "peer-two", "peer-one"} {
+			offer := fmt.Sprintf("offer-%s-%d", id, index)
 			if socket.WriteJSON(map[string]any{"action": "ice_msg", "from": id, "sdpMessage": map[string]any{
-				"type": "offer", "data": map[string]string{"type": "offer", "sdp": "offer-" + id},
+				"type": "offer", "data": map[string]string{"type": "offer", "sdp": offer},
 			}}) != nil {
 				return
 			}
@@ -89,7 +90,7 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 					Data struct{ SDP string }
 				} `json:"sdpmessage"`
 			}
-			if socket.ReadJSON(&answer) != nil || answer.To != id || answer.SDP.Type != "answer" || answer.SDP.Data.SDP != "answer-for-offer-"+id {
+			if socket.ReadJSON(&answer) != nil || answer.To != id || answer.SDP.Type != "answer" || answer.SDP.Data.SDP != "answer-for-"+offer {
 				t.Errorf("answer not routed to %s", id)
 				return
 			}
@@ -106,6 +107,13 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Error("camera did not receive candidate")
 				return
+			}
+			if index == 2 {
+				select {
+				case <-closed:
+				case <-time.After(2 * time.Second):
+					t.Error("replacement offer did not close the previous camera session")
+				}
 			}
 		}
 	}))

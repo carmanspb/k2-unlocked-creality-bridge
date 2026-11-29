@@ -231,13 +231,15 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	v.online.Store(true)
 	defer v.online.Store(false)
 	var peerMu sync.Mutex
+	var peerReaders sync.WaitGroup
 	peers := make(map[string]*websocket.Conn)
 	defer func() {
 		peerMu.Lock()
-		defer peerMu.Unlock()
 		for _, peer := range peers {
 			peer.Close()
 		}
+		peerMu.Unlock()
+		peerReaders.Wait()
 	}()
 	for ctx.Err() == nil {
 		var frame videoSignal
@@ -279,7 +281,9 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		peerMu.Lock()
 		peers[frame.From] = peer
 		peerMu.Unlock()
+		peerReaders.Add(1)
 		go func(id string, session *websocket.Conn) {
+			defer peerReaders.Done()
 			for {
 				if _, _, err := session.ReadMessage(); err != nil {
 					break
