@@ -13,6 +13,8 @@ import (
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
+var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
+
 type moonraker struct {
 	baseURL string
 	client  *http.Client
@@ -41,9 +43,12 @@ func (m *moonraker) query(ctx context.Context, objects url.Values, status any) e
 	}
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return errors.New("could not reach configured Moonraker endpoint")
+		return errMoonrakerUnavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return errMoonrakerUnavailable
+	}
 	if resp.StatusCode != http.StatusOK {
 		return errors.New("Moonraker rejected the object query")
 	}

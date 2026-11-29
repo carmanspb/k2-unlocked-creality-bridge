@@ -216,7 +216,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var previewUntil time.Time
 	for {
 		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls)
-		if err != nil {
+		if errors.Is(err, errMoonrakerUnavailable) {
 			attrs = map[string]any{"connect": 0}
 		}
 		if err == nil && !backendReady {
@@ -231,8 +231,10 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		}
-		backendReady = err == nil
-		if cfg.Printer.MediaBaseURL != "" {
+		if attrs != nil {
+			backendReady = err == nil
+		}
+		if err == nil && cfg.Printer.MediaBaseURL != "" {
 			filename, _ := attrs["print"].(string)
 			if filename == "" {
 				previewFile, printImage = "", ""
@@ -249,11 +251,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			telemetry["dProgress"] = progress
 		}
-		for key, value := range device {
-			attrs[key] = value
-		}
-		if dispatcher.video != nil && dispatcher.video.online.Load() {
-			attrs["video"], attrs["livestream"] = 1, 1
+		if attrs != nil {
+			maps.Copy(attrs, device)
+			if dispatcher.video != nil && dispatcher.video.online.Load() {
+				attrs["video"], attrs["livestream"] = 1, 1
+			}
 		}
 		var delta map[string]int
 		for key, value := range telemetry {
@@ -291,7 +293,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			maps.Copy(lastAttributes, changed)
 		}
-		if first {
+		if first && len(changed) != 0 {
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
 		select {

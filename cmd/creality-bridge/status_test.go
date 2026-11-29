@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -88,5 +89,38 @@ func TestBackendReadinessRejectsUnavailableCloudStatus(t *testing.T) {
 	}
 	if err := checkMoonraker(context.Background(), cfg); err == nil || err.Error() != "Moonraker rejected the object query" {
 		t.Fatalf("readiness check did not identify the rejected Cloud status query: %v", err)
+	}
+}
+
+func TestSnapshotDistinguishesUnavailableFromInvalid(t *testing.T) {
+	for _, fixture := range []struct {
+		name, body  string
+		httpStatus  int
+		unavailable bool
+	}{
+		{"service unavailable", "", 503, true},
+		{"Klipper startup", `{"result":{"status":{"webhooks":{"state":"startup"}}}}`, 200, true},
+		{"Klipper shutdown", `{"result":{"status":{"webhooks":{"state":"shutdown"}}}}`, 200, true},
+		{"Klipper error", `{"result":{"status":{"webhooks":{"state":"error"}}}}`, 200, true},
+		{"unknown state", `{"result":{"status":{"webhooks":{"state":"unknown"}}}}`, 200, false},
+		{"missing status", `{"result":{}}`, 200, false},
+		{"malformed JSON", `{`, 200, false},
+		{"query rejected", "", 400, false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(fixture.httpStatus)
+				fmt.Fprint(w, fixture.body)
+			}))
+			defer server.Close()
+			backend, err := newMoonraker(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attrs, telemetry, err := snapshot(context.Background(), backend, "", registration.ControlConfig{})
+			if attrs != nil || telemetry != nil || err == nil || errors.Is(err, errMoonrakerUnavailable) != fixture.unavailable {
+				t.Fatalf("snapshot = %v, %v, %v, want an error with unavailable=%t", attrs, telemetry, err, fixture.unavailable)
+			}
+		})
 	}
 }

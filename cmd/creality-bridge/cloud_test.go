@@ -28,14 +28,20 @@ func TestCloudSessionRejectsMissingRPCSubscription(t *testing.T) {
 func testCloudSession(t *testing.T, rejectRPC bool) {
 	t.Helper()
 	var pauses atomic.Int32
-	var ready atomic.Bool
+	var ready, invalidateNextSnapshot atomic.Bool
+	var offlineSnapshots atomic.Int32
 	var nozzleTemperature, nozzleTarget atomic.Int32
 	nozzleTemperature.Store(24)
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/printer/objects/query":
 			if !ready.Load() {
-				http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
+				offlineSnapshots.Add(1)
+				if invalidateNextSnapshot.Swap(false) {
+					fmt.Fprint(w, `{"result":{}}`)
+				} else {
+					http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
+				}
 			} else if r.URL.Query().Has("configfile") {
 				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
 					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120}}}}}}`)
@@ -70,7 +76,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	}
 	defer listener.Close()
 	listener.SetDeadline(time.Now().Add(10 * time.Second))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000001", MediaBaseURL: "http://media.example.invalid"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
@@ -89,7 +95,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	conn.SetDeadline(time.Now().Add(14 * time.Second))
 	read := func() packets.ControlPacket {
 		t.Helper()
 		packet, err := packets.ReadPacket(conn)
@@ -227,6 +233,14 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	packet = readPublication()
 	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"nozzleTemp2":200}` {
 		t.Fatalf("expected updated nozzle target attribute, got %s %s", packet.TopicName, packet.Payload)
+	}
+
+	before := offlineSnapshots.Load()
+	invalidateNextSnapshot.Store(true)
+	ready.Store(false)
+	packet = readPublication()
+	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"connect":0}` || offlineSnapshots.Load() != before+2 {
+		t.Fatalf("expected only the disconnect delta, got %s %s", packet.TopicName, packet.Payload)
 	}
 
 	conn.Close()

@@ -98,8 +98,12 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	if err := json.Unmarshal(raw, &status); err != nil {
 		return nil, nil, errors.New("invalid Moonraker status")
 	}
-	if status.Webhooks.State != "ready" {
-		return nil, nil, errors.New("Moonraker is not ready")
+	switch status.Webhooks.State {
+	case "ready":
+	case "startup", "shutdown", "error":
+		return nil, nil, errMoonrakerUnavailable
+	default:
+		return nil, nil, errors.New("invalid Moonraker availability state")
 	}
 	job := status.PrintStats
 	state, valid := jobStates[job.State]
