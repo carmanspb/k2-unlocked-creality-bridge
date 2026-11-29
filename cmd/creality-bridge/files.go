@@ -102,6 +102,10 @@ func (m *moonraker) gcodeMetadata(ctx context.Context, name string) (gcodeMetada
 }
 
 func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[string]json.RawMessage) ([]byte, [][]byte, bool) {
+	if method == "set" && (params["print"] != nil || params["sendFile"] != nil) {
+		reply, attributes := d.downloadRPC(ctx, params)
+		return reply, attributes, true
+	}
 	if len(params) != 1 {
 		return nil, nil, false
 	}

@@ -39,12 +39,15 @@ type ControlConfig struct {
 }
 
 type CloudConfig struct {
-	Region        string `json:"region"`
-	TKFile        string `json:"tk_file"`
-	MQTTTransport string `json:"mqtt_transport"`
+	Region        string   `json:"region"`
+	TKFile        string   `json:"tk_file"`
+	MQTTTransport string   `json:"mqtt_transport"`
+	DownloadHosts []string `json:"download_hosts"`
 }
 
 const maxInputSize = 64 * 1024
+
+var downloadHostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$`)
 
 var macPattern = regexp.MustCompile(`^[0-9A-Fa-f]{12}$`)
 
@@ -100,6 +103,14 @@ func (cfg Config) validate() error {
 	}
 	if cfg.ChamberHeater != "" && !regexp.MustCompile(`^heater_generic [A-Za-z0-9_-]+$`).MatchString(cfg.ChamberHeater) {
 		return errors.New("chamber_heater must name a Moonraker heater_generic object")
+	}
+	if len(cfg.Cloud.DownloadHosts) > 32 {
+		return errors.New("cloud.download_hosts accepts at most 32 exact hostnames")
+	}
+	for _, host := range cfg.Cloud.DownloadHosts {
+		if len(host) > 253 || !downloadHostname.MatchString(host) {
+			return errors.New("cloud.download_hosts must contain lowercase dotted DNS names without ports or wildcards")
+		}
 	}
 	controls := cfg.Printer.Controls
 	if controls.CFSModel != "" && !validText(controls.CFSModel, 64) {

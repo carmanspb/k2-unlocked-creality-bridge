@@ -55,7 +55,9 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	}
 	defer release()
 
-	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, completed: make(map[string]rpcReply)}
+	transfers := newCloudTransfers(cfg.Cloud.DownloadHosts, backend, logger)
+	defer transfers.close()
+	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, transfers: transfers, completed: make(map[string]rpcReply)}
 	for ctx.Err() == nil {
 		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger)
 		if ctx.Err() != nil {
@@ -153,6 +155,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls)
 		if err != nil {
 			attrs = map[string]any{"connect": 0}
+		}
+		if progress, available := dispatcher.transfers.downloadProgress(); available {
+			if telemetry == nil {
+				telemetry = make(map[string]int)
+			}
+			telemetry["dProgress"] = progress
 		}
 		for key, value := range device {
 			attrs[key] = value

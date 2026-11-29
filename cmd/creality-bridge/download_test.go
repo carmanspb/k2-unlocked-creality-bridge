@@ -1,0 +1,154 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"fmt"
+	"hash/crc64"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+type downloadTransport func(*http.Request) (*http.Response, error)
+
+func (fn downloadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestCloudDownload(t *testing.T) {
+	const gcode = "G28\nG1 X10\n"
+	var zipped bytes.Buffer
+	gz := gzip.NewWriter(&zipped)
+	fmt.Fprint(gz, gcode)
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, filename     string
+		print, badChecksum bool
+		bytes              []byte
+	}{
+		{"TK print", "fixture.gcode", true, false, []byte(gcode)},
+		{"stock gzip upload", "fixture.gcode.gz", false, false, zipped.Bytes()},
+		{"stock checksum mismatch", "fixture.gcode.gz", false, true, zipped.Bytes()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			received := make(chan string, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/server/files/list":
+					fmt.Fprint(w, `{"result":[]}`)
+				case "/server/files/upload":
+					if err := r.ParseMultipartForm(4096); err != nil {
+						t.Errorf("multipart: %v", err)
+						http.Error(w, "bad multipart", 400)
+						return
+					}
+					defer r.MultipartForm.RemoveAll()
+					data, header, err := r.FormFile("file")
+					if err != nil {
+						t.Errorf("file: %v", err)
+						http.Error(w, "missing file", 400)
+						return
+					}
+					defer data.Close()
+					body, _ := io.ReadAll(data)
+					if header.Filename != "fixture.gcode" || string(body) != gcode || r.FormValue("root") != "gcodes" {
+						t.Error("unexpected uploaded G-code")
+					}
+					received <- "upload"
+					w.WriteHeader(http.StatusCreated)
+					fmt.Fprint(w, `{"item":{"path":"fixture.gcode","root":"gcodes"}}`)
+				case "/printer/print/start":
+					received <- "start"
+					fmt.Fprint(w, `{"result":"ok"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			backend, err := newMoonraker(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			transfers := newCloudTransfers([]string{"files.example.test"}, backend, nil)
+			defer transfers.close()
+			transfers.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {
+				headers := make(http.Header)
+				if !test.print {
+					headers.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", test.filename))
+					sum := crc64.Checksum(test.bytes, crc64.MakeTable(crc64.ECMA))
+					if test.badChecksum {
+						sum++
+					}
+					headers.Set("x-oss-hash-crc64ecma", fmt.Sprint(sum))
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: headers,
+					Body: io.NopCloser(bytes.NewReader(test.bytes)), ContentLength: int64(len(test.bytes))}, nil
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if transfers.admit(ctx, "https://blocked.example.test/fixture.gcode", test.print) ||
+				transfers.admit(ctx, "http://files.example.test/fixture.gcode", test.print) ||
+				transfers.admit(ctx, "https://files.example.test:8443/fixture.gcode", test.print) {
+				t.Fatal("accepted URL outside configured HTTPS origin")
+			}
+			if !transfers.admit(ctx, "https://files.example.test/"+test.filename, test.print) {
+				t.Fatal("valid transfer not admitted")
+			}
+			select {
+			case <-transfers.job.done:
+			case <-ctx.Done():
+				t.Fatal("transfer did not finish")
+			}
+			close(received)
+			var actions []string
+			for action := range received {
+				actions = append(actions, action)
+			}
+			progress, _ := transfers.downloadProgress()
+			if test.badChecksum {
+				if len(actions) != 0 || progress == 100 {
+					t.Fatalf("bad checksum uploaded: %v progress=%d", actions, progress)
+				}
+			} else if len(actions) == 0 || actions[0] != "upload" || progress != 100 ||
+				(test.print && (len(actions) != 2 || actions[1] != "start")) || (!test.print && len(actions) != 1) {
+				t.Fatalf("actions=%v progress=%d", actions, progress)
+			}
+		})
+	}
+}
+
+func TestStopCancelsActivePrintDownload(t *testing.T) {
+	started := make(chan struct{})
+	transfers := newCloudTransfers([]string{"files.example.test"}, nil, nil)
+	defer transfers.close()
+	transfers.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if !transfers.admit(ctx, "https://files.example.test/fixture.gcode", true) {
+		t.Fatal("transfer not admitted")
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("transfer did not start")
+	}
+	if transfers.admit(ctx, "https://files.example.test/second.gcode", true) {
+		t.Fatal("second transfer admitted")
+	}
+	transfers.stop()
+	select {
+	case <-transfers.job.done:
+	default:
+		t.Fatal("stop returned before the transfer ended")
+	}
+}

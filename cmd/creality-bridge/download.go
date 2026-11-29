@@ -1,0 +1,331 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"hash/crc64"
+	"io"
+	"log/slog"
+	"mime"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+const maxPrintBytes int64 = 128 * 1024 * 1024
+
+type cloudTransfers struct {
+	mu      sync.Mutex
+	hosts   []string
+	client  *http.Client
+	backend *moonraker
+	logger  *slog.Logger
+	job     *cloudDownload
+}
+
+type cloudDownload struct {
+	url      *url.URL
+	print    bool
+	progress int
+	done     chan struct{}
+	cancel   context.CancelFunc
+}
+
+func newCloudTransfers(hosts []string, backend *moonraker, logger *slog.Logger) *cloudTransfers {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DisableCompression = true
+	transport.DialContext = dialPublicDownload
+	return &cloudTransfers{hosts: hosts, backend: backend, logger: logger, client: &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+func dialPublicDownload(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	for _, address := range addresses {
+		ip := address.Unmap()
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+			netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+			continue
+		}
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+	}
+	return nil, errors.New("download host has no reachable public address")
+}
+
+func (t *cloudTransfers) admit(ctx context.Context, source string, print bool) bool {
+	u, err := url.Parse(source)
+	if len(source) > 8192 || err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" ||
+		(u.Port() != "" && u.Port() != "443") || !slices.Contains(t.hosts, u.Hostname()) {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job != nil {
+		select {
+		case <-t.job.done:
+		default:
+			return false
+		}
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	job := &cloudDownload{url: u, print: print, done: make(chan struct{}), cancel: cancel}
+	t.job = job
+	go func() {
+		defer close(job.done)
+		defer cancel()
+		if err := t.transfer(ctx, job); err != nil && ctx.Err() == nil && t.logger != nil {
+			t.logger.Warn("Creality Cloud file transfer failed")
+		}
+	}()
+	return true
+}
+
+func (t *cloudTransfers) stop() {
+	t.mu.Lock()
+	job := t.job
+	t.mu.Unlock()
+	if job != nil && job.print {
+		job.cancel()
+		<-job.done
+	}
+}
+
+func (t *cloudTransfers) close() {
+	t.mu.Lock()
+	job := t.job
+	t.mu.Unlock()
+	if job != nil {
+		job.cancel()
+		<-job.done
+	}
+	t.client.CloseIdleConnections()
+}
+
+func (t *cloudTransfers) downloadProgress() (int, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job == nil {
+		return 0, false
+	}
+	return t.job.progress, true
+}
+
+type measuredDownload struct {
+	source          io.Reader
+	received, total int64
+	last            int
+	notify          func(int)
+}
+
+func (d *measuredDownload) Read(buffer []byte) (int, error) {
+	count, err := d.source.Read(buffer)
+	d.received += int64(count)
+	// Reserve 100 for a verified transfer that has reached Moonraker.
+	if progress := min(99, int(d.received*100/d.total)); progress != d.last {
+		d.last = progress
+		d.notify(progress)
+	}
+	return count, err
+}
+
+func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, job.url.String(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.ContentLength <= 0 || resp.ContentLength > maxPrintBytes ||
+		(resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
+		return errors.New("unexpected or oversized Cloud file response")
+	}
+	name := path.Base(job.url.Path)
+	if !job.print {
+		disposition, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+		if err != nil || disposition != "attachment" || params["filename"] == "" {
+			return errors.New("missing stock Cloud attachment filename")
+		}
+		name = params["filename"]
+	}
+	if !relativeFile(name) || path.Base(name) != name || len(name) > 255 {
+		return errors.New("invalid Cloud file name")
+	}
+	compressed := strings.EqualFold(path.Ext(name), ".gz")
+	if compressed {
+		name = name[:len(name)-3]
+	}
+	if !strings.EqualFold(path.Ext(name), ".gcode") {
+		return errors.New("only G-code print files are supported")
+	}
+	if !job.print && resp.Header.Get("x-oss-hash-crc64ecma") == "" {
+		return errors.New("missing stock Cloud checksum")
+	}
+	stage, err := os.CreateTemp("", "k2-cloud-payload-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(stage.Name())
+	defer stage.Close()
+	progress := &measuredDownload{source: io.LimitReader(resp.Body, resp.ContentLength+1), total: resp.ContentLength, notify: func(value int) {
+		t.mu.Lock()
+		job.progress = value
+		t.mu.Unlock()
+	}}
+	var destination io.Writer = stage
+	hash := crc64.New(crc64.MakeTable(crc64.ECMA))
+	checksum := resp.Header.Get("x-oss-hash-crc64ecma")
+	if checksum != "" {
+		destination = io.MultiWriter(stage, hash)
+	}
+	written, err := io.Copy(destination, progress)
+	if err != nil || written != resp.ContentLength || (checksum != "" && strconv.FormatUint(hash.Sum64(), 10) != checksum) {
+		return errors.New("Cloud file length or checksum differs")
+	}
+	if _, err := stage.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if compressed {
+		decoded, err := os.CreateTemp("", "k2-cloud-gcode-")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(decoded.Name())
+		defer decoded.Close()
+		reader, err := gzip.NewReader(stage)
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
+		written, err = io.Copy(decoded, io.LimitReader(reader, maxPrintBytes+1))
+		if err != nil || written == 0 || written > maxPrintBytes {
+			return errors.New("invalid or oversized gzip file")
+		}
+		if _, err = decoded.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		stage = decoded
+	}
+	// Reject known name collisions before handing off to Moonraker.
+	catalog, err := t.backend.gcodeCatalog(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(catalog, func(file gcodeFile) bool { return file.Path == name }) {
+		return errors.New("Cloud filename already exists")
+	}
+	if err := t.backend.uploadGcode(ctx, name, stage, written); err != nil {
+		return err
+	}
+	if job.print {
+		payload, _ := json.Marshal(map[string]string{"filename": name})
+		if err := t.backend.post(ctx, "/printer/print/start", string(payload)); err != nil {
+			return err
+		}
+	}
+	t.mu.Lock()
+	job.progress = 100
+	t.mu.Unlock()
+	return nil
+}
+
+func (m *moonraker) uploadGcode(ctx context.Context, name string, data io.Reader, size int64) error {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("root", "gcodes"); err != nil {
+		return err
+	}
+	if _, err := writer.CreateFormFile("file", name); err != nil {
+		return err
+	}
+	header := bytes.Clone(body.Bytes())
+	body.Reset()
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	footer := body.Bytes()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.baseURL+"/server/files/upload",
+		io.MultiReader(bytes.NewReader(header), data, bytes.NewReader(footer)))
+	if err != nil {
+		return err
+	}
+	req.ContentLength = int64(len(header)+len(footer)) + size
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	client := *m.client
+	client.Timeout = 0 // The transfer context sets the overall deadline.
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	const limit = 64 * 1024
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var response struct{ Item struct{ Path, Root string } }
+	if err != nil || len(reply) > limit || resp.StatusCode < 200 || resp.StatusCode >= 300 ||
+		json.Unmarshal(reply, &response) != nil || response.Item.Path != name || response.Item.Root != "gcodes" {
+		return errors.New("Moonraker did not acknowledge the uploaded G-code")
+	}
+	return nil
+}
+
+func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.RawMessage) ([]byte, [][]byte) {
+	if d.transfers == nil {
+		return controlReply(false), nil
+	}
+	key := "print"
+	if params[key] == nil {
+		key = "sendFile"
+	}
+	print := key == "print"
+	var source, printID string
+	if len(params) > 2 || json.Unmarshal(params[key], &source) != nil {
+		return controlReply(false), nil
+	}
+	if len(params) == 2 {
+		if !print || json.Unmarshal(params["printId"], &printID) != nil || printID == "" ||
+			len(printID) > 255 || strings.IndexFunc(printID, unicode.IsControl) >= 0 {
+			return controlReply(false), nil
+		}
+	}
+	if !d.transfers.admit(ctx, source, print) {
+		return controlReply(false), nil
+	}
+	if !print {
+		return controlReply(true), nil
+	}
+	// Signed source URLs stay out of status publications and logs.
+	attrs, _ := json.Marshal(map[string]string{"printId": printID})
+	return controlReply(true), [][]byte{attrs}
+}
