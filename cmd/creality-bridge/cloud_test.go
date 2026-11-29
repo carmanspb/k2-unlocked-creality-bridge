@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -80,14 +81,16 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	defer cancel()
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000001", MediaBaseURL: "http://media.example.invalid"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
-	// An earlier clean session may have used the same numeric request ID.
-	dispatcher.remember("42", rpcReply{body: controlReply(false)})
+	// Seed a completed request from the previous transport.
+	pauseRequest := []byte(`{"method":"set","params":{"pause":1}}`)
+	dispatcher.remember("43", rpcReply{fingerprint: sha256.Sum256(pauseRequest), body: controlReply(true)})
 	dispatcher.transfers = newCloudTransfers(nil, backend, nil)
 	defer dispatcher.transfers.close()
 	done := make(chan error, 1)
 	go func() {
+		var readyAt time.Time
 		done <- cloudSession(ctx, cfg, backend, "tcp://"+listener.Addr().String(),
-			"fixture-token", dispatcher, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			"fixture-token", dispatcher, slog.New(slog.NewTextHandler(io.Discard, nil)), &readyAt)
 	}()
 
 	conn, err := listener.AcceptTCP()
@@ -208,11 +211,11 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 			sawCatalog = true
 		}
 	}
-	for id := uint16(2); id <= 3; id++ {
-		sendRequest(id, "42", `{"method":"set","params":{"pause":1}}`)
+	for index, requestID := range []string{"43", "42", "42"} {
+		sendRequest(uint16(index+2), requestID, string(pauseRequest))
 		for {
 			packet := readPublication()
-			if packet.TopicName == responsePrefix+"42" {
+			if packet.TopicName == responsePrefix+requestID {
 				if string(packet.Payload) != `{"code":0}` {
 					t.Fatalf("unexpected RPC reply: %s", packet.Payload)
 				}
@@ -251,5 +254,25 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 		}
 	case <-ctx.Done():
 		t.Fatal("session did not exit after broker disconnect")
+	}
+}
+
+func TestCloudReconnectDelay(t *testing.T) {
+	now := time.Unix(120, 0)
+	delay := 5 * time.Second
+	for _, expected := range []time.Duration{5, 10, 20, 30, 30} {
+		wait, next := cloudReconnectDelay(delay, time.Time{}, now)
+		if wait != expected*time.Second {
+			t.Fatalf("reconnect delay = %s, want %s", wait, expected*time.Second)
+		}
+		delay = next
+	}
+	wait, _ := cloudReconnectDelay(delay, now.Add(-59*time.Second), now)
+	if wait != 30*time.Second {
+		t.Fatalf("short connection reset delay to %s", wait)
+	}
+	wait, next := cloudReconnectDelay(delay, now.Add(-time.Minute), now)
+	if wait != 5*time.Second || next != 10*time.Second {
+		t.Fatalf("stable connection reset delays to %s and %s", wait, next)
 	}
 }

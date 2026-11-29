@@ -68,24 +68,35 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 		defer dispatcher.uploader.close()
 	}
 
+	delay := 5 * time.Second
 	for ctx.Err() == nil {
-		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger)
+		var readyAt time.Time
+		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, &readyAt)
 		if ctx.Err() != nil {
 			break
 		}
 		if errors.Is(err, packets.ErrorRefusedBadUsernameOrPassword) || errors.Is(err, packets.ErrorRefusedNotAuthorised) {
 			return errors.New("Creality Cloud rejected the saved MQTT credentials")
 		}
-		logger.Warn("Cloud session interrupted; retrying", "retry_seconds", 5)
+		wait, next := cloudReconnectDelay(delay, readyAt, time.Now())
+		delay = next
+		logger.Warn("Cloud session interrupted; retrying", "retry_seconds", int(wait/time.Second))
 		select {
 		case <-ctx.Done():
-		case <-time.After(5 * time.Second):
+		case <-time.After(wait):
 		}
 	}
 	return nil
 }
 
-func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, dispatcher *rpcDispatcher, logger *slog.Logger) error {
+func cloudReconnectDelay(delay time.Duration, readyAt, now time.Time) (wait, next time.Duration) {
+	if !readyAt.IsZero() && now.Sub(readyAt) >= time.Minute {
+		delay = 5 * time.Second
+	}
+	return delay, min(2*delay, 30*time.Second)
+}
+
+func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, dispatcher *rpcDispatcher, logger *slog.Logger, readyAt *time.Time) error {
 	ctx, cancel := context.WithCancel(ctx)
 	options := mqtt.NewClientOptions().AddBroker(broker).
 		SetClientID("K2Unlocked-" + cfg.Printer.MAC).
@@ -108,9 +119,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 	dispatcher.mu.Lock()
 	dispatcher.tkCatalog = nil
-	clear(dispatcher.completed)
-	clear(dispatcher.order[:])
-	dispatcher.next = 0
 	dispatcher.mu.Unlock()
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		done := make(chan struct{})
@@ -201,6 +209,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			return errors.New("Creality Cloud rejected a required MQTT subscription")
 		}
 	}
+	*readyAt = time.Now()
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
 
 	device := declaration(cfg)
