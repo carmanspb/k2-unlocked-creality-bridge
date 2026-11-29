@@ -46,7 +46,8 @@ def valid_status_query(params):
             continue
         if name == 'box':
             if fields not in (CFS_FIELDS, STOCK_FIELDS, AUTO_FIELDS, CFS_SETTINGS_QUERY, CFS_PRINT_FIELDS,
-                              CFS_FIELDS+',runout_swap_enabled', AUTO_FIELDS+',runout_swap_enabled'):
+                              CFS_FIELDS+',runout_swap_enabled', AUTO_FIELDS+',runout_swap_enabled',
+                              CFS_FIELDS+',runout_swap_enabled,print_mapping_version,print_info'):
                 return False
             continue
         if name in JOB_QUERY:

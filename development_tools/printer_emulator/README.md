@@ -64,3 +64,9 @@ Set `media_base_url` in the JSON file passed to `--config` to serve generated PN
 ```json
 {"media_base_url":"http://127.0.0.1:17126"}
 ```
+
+With the native CFS profile, `fixture_multicolor.gcode` reports two tools through
+`BOX_PRINT_INFO`. Send both assignments in a Creality Cloud start request, for
+example source `T1A` to slot `T1B` and source `T1B` to `R1A`. The emulator
+validates the full map before starting the simulated print and shows the first
+tool's destination as the loaded slot. Run this check while the emulator is idle.

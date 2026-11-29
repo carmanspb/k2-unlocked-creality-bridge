@@ -71,6 +71,30 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
             })
         self.assertEqual(printer.options, {})
 
+    async def test_native_mapped_print_requires_all_inspected_tools(self):
+        printer = PrinterScenario()
+        filename = 'fixture_multicolor.gcode'
+        script = '/printer/gcode/script'
+        await printer.post(script, {'script': f'BOX_PRINT_INFO FILENAME="{filename}"'})
+        query = CFS_FIELDS + ',runout_swap_enabled,print_mapping_version,print_info'
+        response = await printer.get('/printer/objects/query', {'box': query})
+        box = response['result']['status']['box']
+        self.assertEqual(box['print_mapping_version'], 1)
+        self.assertEqual(box['print_info']['filename'], filename)
+        self.assertEqual([tool['tool'] for tool in box['print_info']['tools']], [0, 1])
+
+        start = f'BOX_PRINT_START FILENAME="{filename}" MAP='
+        for mapping in ('0:4', '0:4,0:1', '0:4,1:5'):
+            with self.subTest(mapping=mapping), self.assertRaises(BackendError):
+                await printer.post(script, {'script': start + mapping})
+        self.assertFalse(printer.manual_print_active)
+
+        await printer.post(script, {'script': start + '0:4,1:1'})
+        self.assertTrue(printer.manual_print_active)
+        self.assertEqual(printer.summary()['job']['filename'], filename)
+        self.assertEqual(printer.summary()['job']['state'], 'printing')
+        self.assertEqual(printer.loaded_override, 'R1A')
+
     async def test_moved_file_thumbnail_is_served_at_metadata_path(self):
         printer = PrinterScenario()
         image = preview_png()

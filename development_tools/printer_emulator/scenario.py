@@ -43,6 +43,14 @@ class PrinterScenario(PCSimulatorTransport):
         self.files={name:dict(path=name,size=size,modified=1700000000+index,permissions='rw')
                     for index,(name,size) in enumerate((('fixture_cube.gcode',12000),
                         ('fixture_multicolor.gcode',24000),('fixture_benchy.gcode',36000)))}
+        self.file_tools = {
+            name: [
+                {'tool': tool, 'color': '#' + MATERIALS[tool][1], 'material': MATERIALS[tool][0]}
+                for tool in range(2 if name == 'fixture_multicolor.gcode' else 1)
+            ] for name in self.files
+        }
+        if cfs_schema == 'native-v1':
+            self._status['box'].update(print_mapping_version=1, print_info=None)
         self.preview_names={name:name.removesuffix('.gcode')+'.png' for name in self.files}
         self.thumbnail_exports={}
         self.rfid_deadlines={}
@@ -250,6 +258,8 @@ class PrinterScenario(PCSimulatorTransport):
             if job['state'] in ('printing','paused') and job['filename']==source:raise BackendError('Virtual file is printing')
             self.preview_names[dest]=self.preview_names.pop(source)
             self.files[dest]=dict(self.files.pop(source),path=dest)
+            if source in self.file_tools:
+                self.file_tools[dest] = self.file_tools.pop(source)
             return {'result':{'action':'move_file','source_item':{'root':'gcodes','path':source},
                               'item':{'root':'gcodes','path':dest}}}
         if path in ('/printer/print/pause','/printer/print/resume','/printer/print/cancel') and not payload:
@@ -280,6 +290,33 @@ class PrinterScenario(PCSimulatorTransport):
             return {'result':'ok'}
         if path=='/printer/gcode/script' and set(payload)=={'script'} and isinstance(payload['script'],str):
             script=payload['script']
+            mapped = re.fullmatch(
+                r'BOX_PRINT_(INFO|START) FILENAME="([A-Za-z0-9][A-Za-z0-9_./ -]*\.gcode)"(?: MAP=([0-9:,]+))?',
+                script,
+            )
+            if mapped and self.schema == 'native-v1':
+                operation, name, pairs = mapped.groups()
+                if name not in self.files or job['state'] in ('printing', 'paused'):
+                    raise BackendError('Missing file or simulated printer busy')
+                tools = self.file_tools.get(name, [])
+                if operation == 'INFO' and pairs is None:
+                    self._status['box']['print_info'] = {'filename': name, 'tools': deepcopy(tools)}
+                    return {'result': 'ok'}
+                if operation != 'START' or not pairs or not tools:
+                    raise BackendError('Invalid simulated print mapping')
+                entries = pairs.split(',')
+                if len(entries) != len(tools) or any(not re.fullmatch(r'(?:[0-9]|1[0-5]):[0-4]', entry) for entry in entries):
+                    raise BackendError('Invalid simulated print mapping')
+                assignments = dict(tuple(map(int, entry.split(':'))) for entry in entries)
+                if assignments.keys() != {tool['tool'] for tool in tools}:
+                    raise BackendError('Missing or repeated tool')
+                if any(slot < 4 and not self._status['box']['slots'][slot]['present'] for slot in assignments.values()):
+                    raise BackendError('Simulated slot is empty')
+                result = await self.post('/printer/print/start', {'filename': name})
+                first = assignments[min(assignments)]
+                self.loaded_override = 'R1A' if first == 4 else 'T1' + 'ABCD'[first]
+                self.advance(self.elapsed)
+                return result
             nozzle=re.fullmatch(r'M104 S(0|[1-9][0-9]{0,2})',script)
             if nozzle:
                 if int(nozzle[1])>self.printer_settings['extruder']['max_temp']:raise BackendError('Simulated nozzle limit exceeded')
@@ -326,6 +363,7 @@ class PrinterScenario(PCSimulatorTransport):
         if job['state'] in ('printing','paused') and job['filename']==filename:
             raise BackendError('Virtual file is printing')
         del self.files[filename]
+        self.file_tools.pop(filename, None)
         return {'result':{'action':'delete_file','item':{'root':'gcodes','path':filename}}}
 
     def application_action(self,payload):
