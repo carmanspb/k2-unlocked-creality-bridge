@@ -54,7 +54,9 @@ func TestSettingsRPC(t *testing.T) {
 		{`"boxTemp2":66`, ""},
 		{`"setFlowratePct":201`, ""},
 		{`"modelFanPct":true`, ""},
-		{`"led":2`, ""},
+		{`"led":2`, "SET_PIN PIN=LED VALUE=0.02"},
+		{`"led":100`, "SET_PIN PIN=LED VALUE=1.00"},
+		{`"led":101`, ""},
 	} {
 		t.Run(test.param, func(t *testing.T) {
 			body := fmt.Sprintf(`{"method":"set","params":{%s}}`, test.param)

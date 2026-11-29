@@ -47,7 +47,7 @@ Send the listed key and value under `params` in a `set` RPC. For example, settin
 | Model or part cooling fan | `modelFanPct: 75` | `modelFanPct` |
 | Back or chamber exhaust fan | `caseFanPct: 40` | `caseFanPct` |
 | Side or auxiliary fan | `auxiliaryFanPct: 50` | `auxiliaryFanPct` |
-| Chamber light | `led: 1` for on, `led: 0` for off | `led_state` |
+| Chamber light | `led: 1` or `100` for on, `0` for off, and `2`–`99` for brightness | `led_state` |
 
 Temperatures are integer degrees Celsius. Fan settings are integer percentages from 0 to 100. `fan` is also a model-fan percentage key exercised in PC app tests. Exact fan labels and availability depend on the model. Intermediate LED brightness and preset speed-mode behavior need separate validation.
 

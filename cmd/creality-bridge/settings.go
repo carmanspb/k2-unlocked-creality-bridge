@@ -65,14 +65,15 @@ func peripheralCommand(profile, key string, value int) string {
 		return ""
 	}
 	if key == "led" {
-		if value > 1 {
-			return ""
+		brightness := float64(value) / 100
+		if value == 1 {
+			brightness = 1 // The binary switch also sends 1 for full brightness.
 		}
 		pin := "LED"
 		if profile == "native-k2" {
 			pin = "chamber_led"
 		}
-		return fmt.Sprintf("SET_PIN PIN=%s VALUE=%.2f", pin, float64(value))
+		return fmt.Sprintf("SET_PIN PIN=%s VALUE=%.2f", pin, brightness)
 	}
 	if key == "fan" {
 		key = "modelFanPct"
