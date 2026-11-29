@@ -60,7 +60,7 @@ func TestRegisterAndReuse(t *testing.T) {
 			t.Error("concurrent registration acquired the state lock")
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
-			`{"code":0,"result":{"tbToken":"issued-test-token"}}`))}, nil
+			`{"code":0,"result":{"tbToken":"issued-test-token","macAddress":"02:00:00:00:00:99","model":"F008"}}`))}, nil
 	})}
 
 	result, err := register(context.Background(), cfg, client)
@@ -68,6 +68,13 @@ func TestRegisterAndReuse(t *testing.T) {
 		t.Fatalf("first registration: %s, %v", result, err)
 	}
 	path := filepath.Join(cfg.StateDir, credentialsFile)
+	raw, err := os.ReadFile(path)
+	var saved credentials
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.MACMatches == nil || *saved.MACMatches ||
+		saved.ModelMatches == nil || !*saved.ModelMatches || strings.Contains(string(raw), "02:00:00:00:00:99") {
+		t.Fatal("registration did not preserve sanitized identity comparisons")
+	}
+
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)

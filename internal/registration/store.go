@@ -12,11 +12,13 @@ import (
 const credentialsFile = "cloud-credentials.json"
 
 type credentials struct {
-	Version int    `json:"version"`
-	Token   string `json:"tb_token"`
-	MAC     string `json:"mac"`
-	Model   string `json:"model"`
-	Region  string `json:"region"`
+	Version      int    `json:"version"`
+	Token        string `json:"tb_token"`
+	MAC          string `json:"mac"`
+	Model        string `json:"model"`
+	Region       string `json:"region"`
+	MACMatches   *bool  `json:"cloud_mac_matches,omitempty"`
+	ModelMatches *bool  `json:"cloud_model_matches,omitempty"`
 }
 
 func openFile(path string, flags int, mode os.FileMode) (*os.File, error) {
@@ -66,13 +68,15 @@ func loadCredentials(cfg Config) (string, error) {
 	return saved.Token, nil
 }
 
-func saveCredentials(cfg Config, token string) error {
+func saveCredentials(cfg Config, result modelRegistration) error {
 	data, err := json.Marshal(credentials{
-		Version: 1,
-		Token:   token,
-		MAC:     cfg.Printer.MAC,
-		Model:   modelCode(cfg.Printer.Model),
-		Region:  cfg.Cloud.Region,
+		Version:      1,
+		Token:        result.Token,
+		MACMatches:   result.MACMatches,
+		ModelMatches: result.ModelMatches,
+		MAC:          cfg.Printer.MAC,
+		Model:        modelCode(cfg.Printer.Model),
+		Region:       cfg.Cloud.Region,
 	})
 	if err != nil {
 		return err

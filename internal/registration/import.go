@@ -66,11 +66,11 @@ func register(ctx context.Context, cfg Config, client *http.Client) (Result, err
 	if err != nil {
 		return "", err
 	}
-	token, err := importModel(ctx, cfg, key, client)
+	result, err := importModel(ctx, cfg, key, client)
 	if err != nil {
 		return "", err
 	}
-	if err := saveCredentials(cfg, token); err != nil {
+	if err := saveCredentials(cfg, result); err != nil {
 		return "", errors.New("Cloud accepted registration but credentials could not be saved reliably; verify device and local state before retrying")
 	}
 	return Registered, nil
@@ -104,23 +104,40 @@ func readTK(data []byte) (string, error) {
 	return key, nil
 }
 
-func importModel(ctx context.Context, cfg Config, key string, client *http.Client) (string, error) {
+type modelRegistration struct {
+	Token                    string
+	MACMatches, ModelMatches *bool
+}
+
+func identityMatches(primary, fallback json.RawMessage, matches func(string) bool) *bool {
+	if primary == nil {
+		primary = fallback
+	}
+	var value *string
+	if json.Unmarshal(primary, &value) != nil || value == nil {
+		return nil
+	}
+	result := matches(*value)
+	return &result
+}
+
+func importModel(ctx context.Context, cfg Config, key string, client *http.Client) (modelRegistration, error) {
 	body, err := json.Marshal(struct {
 		MAC        string `json:"mac"`
 		IoTType    int    `json:"iotType"`
 		DeviceName string `json:"deviceName"`
 	}{MAC: cfg.Printer.MAC, IoTType: 1, DeviceName: modelCode(cfg.Printer.Model)})
 	if err != nil {
-		return "", err
+		return modelRegistration{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"https://"+apiHost(cfg.Cloud.Region)+importPath, bytes.NewReader(body))
 	if err != nil {
-		return "", errors.New("could not prepare Cloud registration request")
+		return modelRegistration{}, errors.New("could not prepare Cloud registration request")
 	}
 	var requestID [16]byte
 	if _, err := rand.Read(requestID[:]); err != nil {
-		return "", errors.New("could not generate registration request ID")
+		return modelRegistration{}, errors.New("could not generate registration request ID")
 	}
 	// These compatibility headers are specific to the model-selecting import.
 	req.Header.Set("Accept", "application/json, text/plain, */*")
@@ -136,30 +153,39 @@ func importModel(ctx context.Context, cfg Config, key string, client *http.Clien
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("Cloud registration request failed; verify device state before retrying")
+		return modelRegistration{}, errors.New("Cloud registration request failed; verify device state before retrying")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Cloud registration returned HTTP %d", resp.StatusCode)
+		return modelRegistration{}, fmt.Errorf("Cloud registration returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxInputSize+1))
 	if err != nil || len(data) > maxInputSize {
-		return "", errors.New("could not read Cloud registration response")
+		return modelRegistration{}, errors.New("could not read Cloud registration response")
 	}
 	var reply struct {
 		Code   *int `json:"code"`
 		Result struct {
-			Token string `json:"tbToken"`
+			Token                                string `json:"tbToken"`
+			MAC, MACAddress, Model, PrinterModel json.RawMessage
 		} `json:"result"`
 	}
 	if json.Unmarshal(data, &reply) != nil || reply.Code == nil {
-		return "", errors.New("Cloud registration returned an invalid response")
+		return modelRegistration{}, errors.New("Cloud registration returned an invalid response")
 	}
 	if *reply.Code != 0 {
-		return "", fmt.Errorf("Cloud rejected registration with code %d", *reply.Code)
+		return modelRegistration{}, fmt.Errorf("Cloud rejected registration with code %d", *reply.Code)
 	}
 	if !validText(reply.Result.Token, 4096) {
-		return "", errors.New("Cloud registration did not provide usable credentials")
+		return modelRegistration{}, errors.New("Cloud registration did not provide usable credentials")
 	}
-	return reply.Result.Token, nil
+	return modelRegistration{
+		Token: reply.Result.Token,
+		MACMatches: identityMatches(reply.Result.MACAddress, reply.Result.MAC, func(value string) bool {
+			return strings.EqualFold(strings.NewReplacer(":", "", "-", "").Replace(value), cfg.Printer.MAC)
+		}),
+		ModelMatches: identityMatches(reply.Result.Model, reply.Result.PrinterModel, func(value string) bool {
+			return value == cfg.ModelCode()
+		}),
+	}, nil
 }

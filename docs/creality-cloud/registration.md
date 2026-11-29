@@ -32,3 +32,5 @@ For a K2 Plus, the request body looks like this. The MAC is synthetic.
 The reply must contain `code: 0` and a nonempty `result.tbToken`. The issued `tbToken` is the credential used for later MQTT sessions. The local file path does not appear in the request.
 
 A separate key-import format posts `{"machineCode":"<TK key>"}` to `/api/cxy/v2/device/importDevice` and expects `result.tbToken`, `result.deviceName`, `result.iotType`, and `result.regionId`. This variant was checked with local fixtures. Live acceptance was confirmed for the model-selecting exchange above.
+
+When a fresh import response includes a MAC address or model, the bridge saves a match flag alongside the existing credentials. A missing or non-string identity field leaves its flag absent. These flags describe the import response only. The configured identity remains the identity used in the MQTT declaration.
