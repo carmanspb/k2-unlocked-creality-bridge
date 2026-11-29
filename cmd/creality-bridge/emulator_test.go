@@ -73,10 +73,11 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		t.Run("timelapse media", func(t *testing.T) {
 			dispatcher.cfg.Printer.MediaBaseURL = endpoint.Media
 			dispatcher.cfg.Printer.TimelapseRoot = "timelapse"
-			_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"38", false,
-				[]byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`))
+			request := []byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`)
+			_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"38", false, request)
 			var history struct {
 				Content []struct {
+					PrintID     string
 					Elapsefiles []struct{ File, Thumbnail string }
 				}
 			}
@@ -109,6 +110,28 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 					count < 16 || (item.byteRange != "" && count != 16) {
 					t.Fatalf("unexpected %s response: status=%d bytes=%d error=%v", item.mediaType, resp.StatusCode, count, err)
 				}
+			}
+			remove := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"remove","printId":%q,"file":%q}}}`,
+				history.Content[0].PrintID, clip.File)
+			_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"39", false, []byte(remove))
+			if string(reply) != `{"code":0}` {
+				t.Fatalf("timelapse removal returned %s", reply)
+			}
+			_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"40", false, request)
+			if json.Unmarshal(reply, &history) != nil || history.Content == nil || len(history.Content) != 0 {
+				t.Fatalf("unexpected history after removal: %s", reply)
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, clip.File, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := backend.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("removed clip still served: HTTP %d", resp.StatusCode)
 			}
 		})
 	}
