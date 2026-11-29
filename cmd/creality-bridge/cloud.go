@@ -194,9 +194,8 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	const maxQueuedBytes = 256 * 1024
 	const maxTopicBytes = 1024
 	incoming := make(chan mqtt.Message, 64)
-	if cfg.Printer.BackendProfile == "k2-openklipper" {
-		dispatcher.statusRefresh = make(chan struct{}, 1)
-	}
+	dispatcher.statusRefresh = make(chan struct{}, 1)
+	var statusUntil atomic.Pointer[time.Time]
 	var queuedBytes atomic.Int64
 	rpcDone := make(chan struct{})
 	subscriptionsReady := make(chan struct{})
@@ -230,6 +229,18 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 					continue
 				}
 				if method, params, ok := decodeRPC(message.Payload()); ok {
+					// The printer view repeats cfsList while open. Other interactive
+					// reads also wake status, including clients without CFS.
+					if (method == "get" && (!bytes.Equal(reply, controlReply(false)) ||
+						string(params["cfsList"]) == "1" || params["ReqPrinterPara"] != nil)) ||
+						(method == "set" && bytes.Equal(reply, controlReply(true)) &&
+							params["token"] == nil && params["jwtToken"] == nil) {
+						now := time.Now()
+						until := now.Add(cloudStatusActivityWindow)
+						if previous := statusUntil.Swap(&until); previous == nil || !now.Before(*previous) {
+							dispatcher.requestStatusRefresh()
+						}
+					}
 					for _, key := range []string{
 						"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
 						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
@@ -308,6 +319,19 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	dispatcher.mu.Unlock()
 	*readyAt = time.Now()
 	close(subscriptionsReady)
+	if dispatcher.transfers != nil {
+		progressDone := make(chan struct{})
+		go func() {
+			defer close(progressDone)
+			if publishDownloadProgress(ctx, client, dispatcher.transfers) != nil {
+				cancel()
+			}
+		}()
+		defer func() {
+			cancel()
+			<-progressDone
+		}()
+	}
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
 
 	device := declaration(cfg)
@@ -396,12 +420,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			attrs["printFileImg"] = printImage
 		}
-		if progress, available := dispatcher.transfers.downloadProgress(); available {
-			if telemetry == nil {
-				telemetry = make(map[string]int)
-			}
-			telemetry["dProgress"] = progress
-		}
 		if attrs != nil {
 			maps.Copy(attrs, device)
 			if dispatcher.video != nil && dispatcher.video.online.Load() {
@@ -453,8 +471,56 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if first && len(changed) != 0 {
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
-		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, statusPollInterval(statusInterval, controls.BackendProfile, attrs)); err != nil {
+		if err := waitCloudStatus(ctx, dispatcher.statusRefresh, &statusUntil, pollStarted, statusPollInterval(statusInterval, controls.BackendProfile, attrs)); err != nil {
 			return err
+		}
+	}
+}
+
+func publishDownloadProgress(ctx context.Context, client mqtt.Client, transfers *cloudTransfers) error {
+	last := -1
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-transfers.progressChanged:
+		}
+		if err := waitStatusPoll(ctx, nil, time.Time{}, time.Second); err != nil {
+			return err
+		}
+		value, available := transfers.downloadProgress()
+		if !available || value == last {
+			continue
+		}
+		body := []byte(fmt.Sprintf(`[{"dProgress":%d}]`, value))
+		if err := waitMQTT(ctx, client.Publish(telemetryTopic, 1, false, body)); err != nil {
+			return err
+		}
+		last = value
+	}
+}
+
+// The app has no observed departure event. Expire polling after four missed
+// three-second printer-view requests.
+const cloudStatusActivityWindow = 12 * time.Second
+
+func waitCloudStatus(ctx context.Context, refresh <-chan struct{}, until *atomic.Pointer[time.Time], started time.Time, interval time.Duration) error {
+	for {
+		if deadline := until.Load(); deadline != nil && time.Now().Before(*deadline) {
+			if err := waitStatusPoll(ctx, refresh, started, interval); err != nil {
+				return err
+			}
+			if time.Now().Before(*until.Load()) {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-refresh:
+			if deadline := until.Load(); deadline != nil && time.Now().Before(*deadline) {
+				return nil
+			}
 		}
 	}
 }
