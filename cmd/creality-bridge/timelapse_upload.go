@@ -43,6 +43,7 @@ type timelapseUploads struct {
 	previewDone   chan struct{}
 	previewCancel context.CancelFunc
 	done          chan struct{}
+	activeClip    string
 	cancel        context.CancelFunc
 }
 
@@ -109,7 +110,7 @@ func (u *timelapseUploads) submit(ctx context.Context, id, source, name string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	done := make(chan struct{})
-	u.done, u.cancel = done, cancel
+	u.done, u.cancel, u.activeClip = done, cancel, id
 	go func() {
 		defer close(done)
 		defer cancel()
@@ -134,6 +135,31 @@ func (u *timelapseUploads) submit(ctx context.Context, id, source, name string, 
 		}
 	}()
 	return true
+}
+
+func (u *timelapseUploads) uploading(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.done == nil || u.activeClip != id {
+		return false
+	}
+	select {
+	case <-u.done:
+		return false
+	default:
+		return true
+	}
+}
+
+func (u *timelapseUploads) forget(id string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if _, exists := u.records[id]; exists {
+		delete(u.records, id)
+		if err := u.saveState("timelapse-uploads.json", u.records); err != nil && u.logger != nil {
+			u.logger.Warn("Could not persist timelapse removal")
+		}
+	}
 }
 
 func (u *timelapseUploads) close() {

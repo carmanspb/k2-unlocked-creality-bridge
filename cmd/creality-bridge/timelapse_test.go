@@ -67,6 +67,17 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		media.Thumbnail != "http://media.example.invalid/gcodes/.thumbs/part.png" || media.Duration != 3 {
 		t.Fatalf("unexpected media: %+v", media)
 	}
+	bridge.cfg.StateDir = t.TempDir()
+	bridge.uploader = newTimelapseUploads(bridge.cfg, backend.client, nil)
+	bridge.uploader.records[item.PrintID] = "fixture-upload"
+	active := make(chan struct{})
+	bridge.uploader.done, bridge.uploader.activeClip = active, item.PrintID
+	remove := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"remove","printId":%q,"file":%q}}}`, item.PrintID, media.File)
+	_, response, _ := bridge.dispatch(context.Background(), requestPrefix+"10", false, []byte(remove))
+	if string(response) != string(controlReply(false)) || deletes != 0 {
+		t.Fatalf("remove during upload: %s; deletes=%d", response, deletes)
+	}
+	close(active)
 	for i, target := range []string{"http://other.example.invalid/clip.mp4", media.File, media.File} {
 		id := 2 + i
 		if i == 2 {
@@ -79,7 +90,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		}
 	}
 	_, reply, _ = bridge.dispatch(context.Background(), requestPrefix+"4", false, history)
-	if json.Unmarshal(reply, &page) != nil || page.Total != 0 || len(page.Content) != 0 || deletes != 1 {
+	if json.Unmarshal(reply, &page) != nil || page.Total != 0 || len(page.Content) != 0 || deletes != 1 || bridge.uploader.record(item.PrintID) != "" {
 		t.Fatalf("unexpected empty history: %s; deletes=%d", reply, deletes)
 	}
 }

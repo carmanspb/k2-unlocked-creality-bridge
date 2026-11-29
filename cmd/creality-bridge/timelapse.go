@@ -158,7 +158,16 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 		if upload {
 			return d.uploader.submit(ctx, localID, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
 		}
-		return d.backend.deleteFile(ctx, root, clip.Path)
+		if d.uploader != nil && d.uploader.uploading(localID) {
+			return false
+		}
+		if !d.backend.deleteFile(ctx, root, clip.Path) {
+			return false
+		}
+		if d.uploader != nil {
+			d.uploader.forget(localID)
+		}
+		return true
 	}
 	return false
 }
