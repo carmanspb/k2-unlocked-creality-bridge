@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -286,7 +288,35 @@ func sendSignal(conn *websocket.Conn, message any) error {
 	return conn.WriteJSON(message)
 }
 
+func localCameraAddress(host string) bool {
+	address, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	address = address.Unmap()
+	if address.IsLoopback() {
+		return true
+	}
+	if !address.IsPrivate() {
+		return false
+	}
+	interfaces, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, item := range interfaces {
+		if prefix, err := netip.ParsePrefix(item.String()); err == nil && prefix.Addr().Unmap() == address {
+			return true
+		}
+	}
+	return false
+}
+
 func cameraSignalEndpoint(ctx context.Context, base string) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil || !localCameraAddress(u.Hostname()) {
+		return "", errors.New("camera address is not assigned to this host")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/capabilities", nil)
 	if err != nil {
 		return "", err
@@ -310,10 +340,6 @@ func cameraSignalEndpoint(ctx context.Context, base string) (string, error) {
 	if err != nil || len(data) > 4096 || resp.StatusCode != http.StatusOK || json.Unmarshal(data, &caps) != nil ||
 		caps.Version != 1 || !caps.Answerer || caps.Signaling != "/api/ws" || caps.SessionLifetime != "websocket" {
 		return "", errors.New("camera did not advertise a compatible answerer")
-	}
-	u, err := url.Parse(base)
-	if err != nil {
-		return "", err
 	}
 	if u.Scheme == "https" {
 		u.Scheme = "wss"

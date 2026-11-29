@@ -42,6 +42,6 @@ The session also accepts ICE server information in the signaling exchange. A suc
 
 ## Camera session relay
 
-Set `printer.camera_base_url` to the camera service's loopback HTTP origin. The bridge checks the camera's versioned capabilities and opens a camera WebSocket per viewer. It forwards each offer and the viewer's ICE candidates, then sends the camera's SDP answer back to that viewer. A replacement offer closes the old session. Turning video off, changing the token, or closing the Cloud connection closes the associated camera sessions. The bridge uses no media socket or encoding pipeline.
+Set `printer.camera_base_url` to the camera service's HTTP origin on loopback or a private IP assigned to the same host. The bridge checks the camera's versioned capabilities and opens a camera WebSocket per viewer. It forwards each offer and the viewer's ICE candidates, then sends the camera's SDP answer back to that viewer. A replacement offer closes the old session. Turning video off, changing the token, or closing the Cloud connection closes the associated camera sessions. The bridge uses no media socket or encoding pipeline.
 
 The current camera API is an answerer with a host candidate. Service-generated offers, local STUN/TURN allocation, and Cloud relay playback need additional camera capabilities or verification. A camera capability check or successful signaling join does not prove internet media connectivity. The bridge also leaves peer-state messages and Cloud-specific departure notifications open until their format and timing are verified.

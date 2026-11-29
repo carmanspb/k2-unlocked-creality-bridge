@@ -123,11 +123,11 @@ func (cfg Config) validate() error {
 		camera, err := url.Parse(cfg.Printer.CameraBaseURL)
 		if err != nil || (camera.Scheme != "http" && camera.Scheme != "https") || camera.User != nil ||
 			(camera.Path != "" && camera.Path != "/") || camera.RawQuery != "" || camera.ForceQuery || camera.Fragment != "" {
-			return errors.New("printer.camera_base_url must be a loopback HTTP or HTTPS origin")
+			return errors.New("printer.camera_base_url must be a same-host HTTP or HTTPS origin")
 		}
 		address, err := netip.ParseAddr(camera.Hostname())
-		if err != nil || address.Zone() != "" || !address.Unmap().IsLoopback() {
-			return errors.New("printer.camera_base_url must use a loopback address")
+		if err != nil || address.Zone() != "" || (!address.Unmap().IsLoopback() && !address.Unmap().IsPrivate()) {
+			return errors.New("printer.camera_base_url must use a loopback or private IP address")
 		}
 	}
 	controls := cfg.Printer.Controls
