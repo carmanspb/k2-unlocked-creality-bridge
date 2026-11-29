@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -15,13 +16,22 @@ import (
 
 func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 	const clip = "fixture mp4"
-	const id = "0123456789abcdefghijklmn"
-	cfg := registration.Config{StateDir: t.TempDir()}
+	const root = "timelapse"
+	file := gcodeFile{Path: "sample.mp4", Size: int64(len(clip)), Modified: 1, Permissions: "rw"}
+	id := mediaRecordID(root, file)
+	cfg := registration.Config{
+		StateDir: t.TempDir(), Cloud: registration.CloudConfig{TimelapseUpload: true},
+		Printer: registration.PrinterConfig{TimelapseRoot: root, MediaBaseURL: "http://media.invalid"},
+	}
 	reply := func(body string) *http.Response {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
 	}
 	local := &http.Client{Transport: downloadTransport(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodGet || req.URL.Path != "/sample.mp4" {
+		if req.Method == http.MethodGet && req.URL.Path == "/server/files/list" && req.URL.Query().Get("root") == root {
+			data, _ := json.Marshal(map[string]any{"result": []gcodeFile{file}})
+			return reply(string(data)), nil
+		}
+		if req.Method != http.MethodGet || req.URL.Path != "/timelapse/sample.mp4" {
 			t.Errorf("unexpected media request: %s %s", req.Method, req.URL.Path)
 		}
 		return reply(clip), nil
@@ -63,8 +73,20 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 			return reply(""), nil
 		}
 	})
-	if !u.submit(context.Background(), id, "http://media.invalid/sample.mp4", "sample.mp4", int64(len(clip)), "test-token", "device") {
-		t.Fatal("upload was not accepted")
+	backend := &moonraker{baseURL: "http://printer.invalid", client: local}
+	video := newCloudVideo("global", "")
+	video.update("fixture."+base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"device"}`))+".signature", nil)
+	d := &rpcDispatcher{backend: backend, cfg: cfg, video: video, uploader: u, completed: make(map[string]rpcReply)}
+	ctx := context.Background()
+	history := []byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`)
+	_, initial, _ := d.dispatch(ctx, requestPrefix+"1", false, history)
+	if !strings.Contains(string(initial), `"upload":0`) || !strings.Contains(string(initial), id) {
+		t.Fatalf("unexpected initial history: %s", initial)
+	}
+	request := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":%q,"file":"http://media.invalid/timelapse/sample.mp4","token":"test-token"}}}`, id)
+	_, response, _ := d.dispatch(ctx, requestPrefix+"2", false, []byte(request))
+	if string(response) != `{"code":0}` {
+		t.Fatalf("upload was not accepted: %s", response)
 	}
 	select {
 	case <-u.done:
@@ -75,8 +97,12 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		t.Fatalf("upload result: %v, %q", hosts, u.record(id))
 	}
 	restarted := newTimelapseUploads(cfg, local, nil)
-	if record := restarted.record(id); record != "cloud-record" {
-		t.Fatalf("persisted record = %q", record)
+	d.uploader = restarted
+	_, uploaded, _ := d.dispatch(ctx, requestPrefix+"3", false, history)
+	for _, field := range []string{`"upload":1`, `"cloudElapseVideoId":"cloud-record"`, `"cloudElapseVideold":"cloud-record"`} {
+		if !strings.Contains(string(uploaded), field) {
+			t.Fatalf("history after restart missing %s: %s", field, uploaded)
+		}
 	}
 }
 
