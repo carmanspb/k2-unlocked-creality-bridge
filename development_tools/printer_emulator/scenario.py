@@ -170,7 +170,8 @@ class PrinterScenario(PCSimulatorTransport):
             box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
-                    color=spool['color'],brand=self.material_details.get('T1'+'ABCD'[slot['index']], {}).get('brand', 'PC fixture'),name=spool['name'],rfid_percent=spool['percent'])
+                    color=spool['color'],brand=self.material_details.get('T1'+'ABCD'[slot['index']], {}).get('brand', 'PC fixture'),name=spool['name'],rfid_percent=spool['percent'],
+                    rfid_refresh_active=self.rfid_deadlines.get('T1'+'ABCD'[slot['index']], 0) > self.elapsed)
             box['slots'][4].update(material=self.external_spool['material'],color=self.external_spool['color'],
                                    name=self.external_spool['name'],brand=self.material_details.get('R1A', {}).get('brand', 'PC fixture'),loaded=external_selected)
         else:
@@ -476,6 +477,7 @@ class PrinterScenario(PCSimulatorTransport):
         elif action=='rfid':
             if not isinstance(value,str) or not re.fullmatch(r'T1[A-D]',value):raise BackendError('Invalid RFID slot')
             self.rfid_deadlines[value]=self.elapsed+2
+            self.advance(self.elapsed)
             self.manual_until=self.elapsed+60
         elif action in ('options','print_options'):
             if not isinstance(value,dict):raise BackendError('Invalid options')

@@ -161,7 +161,7 @@ The native inventory provides box humidity and optional box temperature, per-slo
 
 Slot details, RFID refresh, and load/unload use the shared native CFS API through Moonraker. Cloud acknowledges an accepted submission. Inventory reports the resulting slot selection independently. The API supplies a topology value with each new operation and a revision for each profile update, so a stale update fails instead of overwriting a changed slot.
 
-RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. The PC emulator used slot `state:1` while a simulated read was pending and returned it to `0` afterward. The Cloud client's interpretation of these states and their relationship to `rfidState` still need verification.
+RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. The PC emulator used slot `state:1` while a simulated read was pending and returned it to `0` afterward. The bridge reproduces this transition when a physical slot supplies `rfid_refresh_active`, as the PC emulator does. The app’s display and any separate meaning for `rfidState` still need verification.
 
 Native profile edits support material, name, brand, and RGB color. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
 

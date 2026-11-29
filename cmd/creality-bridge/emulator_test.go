@@ -315,12 +315,20 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			Brand string `json:"cBrandName"`
 			Color string `json:"filamentsColor"`
 		}
-		CFSList []struct{ Humidity *int }
+		CFSList []struct {
+			Humidity *int
+			PortList []struct {
+				CID   string
+				State *int
+			}
+		}
 	}
 	if err := json.Unmarshal(reply, &inventory); err != nil || inventory.AutoRefill == nil || *inventory.AutoRefill != 0 ||
 		inventory.RackFilament.CID != "R1A" || inventory.RackFilament.Name != "Blue PLA" ||
 		inventory.RackFilament.Brand != "Fixture maker" || inventory.RackFilament.Color != "#FF3366FF" ||
-		len(inventory.CFSList) != 1 || inventory.CFSList[0].Humidity == nil {
+		len(inventory.CFSList) != 1 || inventory.CFSList[0].Humidity == nil ||
+		len(inventory.CFSList[0].PortList) != 4 || inventory.CFSList[0].PortList[1].CID != "T1B" ||
+		inventory.CFSList[0].PortList[1].State == nil || *inventory.CFSList[0].PortList[1].State != 1 {
 		t.Fatalf("unexpected CFS readback: %s", reply)
 	}
 
@@ -349,7 +357,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 					if len(boxes) == 1 {
 						slots, _ := boxes[0]["portList"].([]map[string]any)
 						verified = len(slots) == 4 && slots[1]["cId"] == "T1B" && slots[1]["selected"] == step.selected &&
-							attrs["feedStateProgress"] == 100 && attrs["feedStateTemp2"] == 210
+							attrs["feedStateProgress"] == 100 && attrs["feedStateTemp2"] == 210 && slots[1]["state"] == 0
 					}
 					break
 				}

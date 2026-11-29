@@ -33,13 +33,14 @@ type nativeCFSBox struct {
 }
 
 type nativeCFSSlot struct {
-	Index       *int
-	Present     *bool
-	External    bool
-	Brand, Name string
-	Material    string
-	Color       string
-	RFIDPercent *float64 `json:"rfid_percent"`
+	Index             *int
+	Present           *bool
+	External          bool
+	Brand, Name       string
+	Material          string
+	Color             string
+	RFIDPercent       *float64 `json:"rfid_percent"`
+	RFIDRefreshActive *bool    `json:"rfid_refresh_active"`
 }
 
 func (m *moonraker) cfsInventory(ctx context.Context, model string) (map[string]any, error) {
@@ -192,6 +193,12 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 		return !strings.ContainsRune("0123456789ABCDEF", r)
 	}) == -1 {
 		port["filamentsColor"] = "#FF" + color
+	}
+	if !slot.External && slot.RFIDRefreshActive != nil {
+		port["state"] = 0
+		if *slot.RFIDRefreshActive {
+			port["state"] = 1
+		}
 	}
 	if !slot.External && slot.RFIDPercent != nil && *slot.RFIDPercent >= 0 && *slot.RFIDPercent <= 100 {
 		port["filamentProgress"] = *slot.RFIDPercent / 100
