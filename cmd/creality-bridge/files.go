@@ -329,11 +329,11 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 	}
 	tk := !app && !stock
 	files := d.tkCatalog
-	if tk && page > 0 && files == nil {
+	if !stock && page > 0 && files == nil {
 		return controlReply(false), nil
 	}
-	if !tk || page == 0 {
-		if tk {
+	if stock || page == 0 {
+		if !stock {
 			d.tkCatalog = nil
 		}
 		var err error
@@ -350,17 +350,17 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 			}
 			return strings.Compare(a.Path, b.Path)
 		})
-		if tk {
-			for _, file := range files {
-				if strings.ContainsAny(file.Path, ":;") {
-					return controlReply(false), nil
-				}
+		if !stock {
+			if tk && !legacyCatalogPaths(files) {
+				return controlReply(false), nil
 			}
 			d.tkCatalog = files
 			if d.tkCatalog == nil {
 				d.tkCatalog = []gcodeFile{}
 			}
 		}
+	} else if tk && !legacyCatalogPaths(files) {
+		return controlReply(false), nil
 	}
 	start := min(page, len(files)/pageSize+1) * pageSize
 	start = min(start, len(files))
@@ -448,6 +448,12 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		return controlReply(false), nil
 	}
 	return body, append([][]byte{first}, publications...)
+}
+
+func legacyCatalogPaths(files []gcodeFile) bool {
+	return !slices.ContainsFunc(files, func(file gcodeFile) bool {
+		return strings.ContainsAny(file.Path, ":;")
+	})
 }
 
 func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, string) {

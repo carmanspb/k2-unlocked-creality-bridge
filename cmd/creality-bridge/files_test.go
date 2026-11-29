@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -356,5 +357,34 @@ func TestMoonrakerDeleteRequiresMatchingReply(t *testing.T) {
 		if deleted {
 			t.Fatalf("accepted unrelated deletion confirmation: %s", reply)
 		}
+	}
+}
+
+func TestAppFilePageUsesSessionCatalog(t *testing.T) {
+	var queries atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if queries.Add(1) > 1 {
+			http.Error(w, "catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		files := make([]gcodeFile, 6)
+		for i := range files {
+			files[i] = gcodeFile{Path: fmt.Sprintf("fixture-%d.gcode", i), Permissions: "r"}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"result": files})
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := rpcDispatcher{backend: backend}
+	_, _ = d.filePage(context.Background(), 0, true, false)
+	reply, _ := d.filePage(context.Background(), 1, true, false)
+	var page struct {
+		Files []struct{ Name string } `json:"pFileList"`
+	}
+	if json.Unmarshal(reply, &page) != nil || len(page.Files) != 1 || page.Files[0].Name != "fixture-5.gcode" || queries.Load() != 1 {
+		t.Fatalf("second page did not reuse the TK session catalog: %s", reply)
 	}
 }
