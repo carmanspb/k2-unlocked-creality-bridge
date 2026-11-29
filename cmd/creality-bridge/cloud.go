@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
-	"strings"
+	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -133,7 +133,10 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}()
 	}
 	// Keep Moonraker work and QoS acknowledgments out of Paho's message callback.
-	incoming := make(chan mqtt.Message, 32)
+	const maxQueuedBytes = 256 * 1024
+	const maxTopicBytes = 1024
+	incoming := make(chan mqtt.Message, 64)
+	var queuedBytes atomic.Int64
 	rpcDone := make(chan struct{})
 	subscriptionsReady := make(chan struct{})
 	go func() {
@@ -148,8 +151,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			case <-ctx.Done():
 				return
 			case message := <-incoming:
+				queuedBytes.Add(-int64(len(message.Topic()) + len(message.Payload())))
 				if ctx.Err() != nil {
 					return
+				}
+				if message.Retained() {
+					continue
 				}
 				if message.Topic() == attributesTopic {
 					if dispatcher.video != nil {
@@ -194,12 +201,20 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 	}()
 	handleMessage := func(_ mqtt.Client, message mqtt.Message) {
-		if len(message.Payload()) > maxRPCBody || message.Retained() || (!strings.HasPrefix(message.Topic(), requestPrefix) && (dispatcher.video == nil || message.Topic() != attributesTopic)) {
+		if len(message.Payload()) > maxRPCBody || len(message.Topic()) > maxTopicBytes {
+			cancel()
+			return
+		}
+		size := int64(len(message.Topic()) + len(message.Payload()))
+		if queuedBytes.Add(size) > maxQueuedBytes {
+			queuedBytes.Add(-size)
+			cancel()
 			return
 		}
 		select {
 		case incoming <- message:
 		default:
+			queuedBytes.Add(-size)
 			cancel()
 		}
 	}

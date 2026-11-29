@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,18 +20,22 @@ import (
 )
 
 func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
-	testCloudSession(t, "")
+	testCloudSession(t, "", false)
 }
 
 func TestCloudSessionRejectsMissingSubscription(t *testing.T) {
 	for _, topic := range []string{attributesTopic, attributesTopic + "/response/+", requestPrefix + "+", responsePrefix + "+"} {
 		t.Run(topic, func(t *testing.T) {
-			testCloudSession(t, topic)
+			testCloudSession(t, topic, false)
 		})
 	}
 }
 
-func testCloudSession(t *testing.T, rejectedTopic string) {
+func TestCloudSessionRejectsOversizedIngress(t *testing.T) {
+	testCloudSession(t, "", true)
+}
+
+func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	t.Helper()
 	var pauses atomic.Int32
 	var ready, invalidateNextSnapshot atomic.Bool
@@ -273,7 +278,11 @@ func testCloudSession(t *testing.T, rejectedTopic string) {
 		t.Fatal("transfer did not start")
 	}
 
-	conn.Close()
+	if oversized {
+		sendRequest(5, "44", strings.Repeat("x", maxRPCBody+1))
+	} else {
+		conn.Close()
+	}
 	select {
 	case err := <-done:
 		if err == nil {
