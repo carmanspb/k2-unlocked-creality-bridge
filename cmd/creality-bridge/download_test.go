@@ -142,7 +142,11 @@ func TestCloudDownload(t *testing.T) {
 				if test.mapped {
 					mapping = `[{"filamentId":"T1A","cId":"R1A"}]`
 				}
-				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":"fixture.gcode","enableCfs":1,"enableSelfTest":0,"filamentsList":%s,"printId":"fixture-job"}}`, source, mapping)
+				name, selfTest := "fixture.gcode", 0
+				if test.opaque {
+					name, selfTest = "", -1
+				}
+				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":%q,"enableCfs":1,"enableSelfTest":%d,"filamentsList":%s,"printId":"fixture-job"}}`, source, name, selfTest, mapping)
 				_, reply, attrs := d.dispatch(ctx, requestPrefix+"2", false, []byte(body))
 				if string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != `{"printId":"fixture-job"}` {
 					t.Fatalf("Cloud print reply=%s attrs=%s", reply, attrs)

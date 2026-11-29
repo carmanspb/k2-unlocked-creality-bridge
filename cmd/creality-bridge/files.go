@@ -172,16 +172,16 @@ func printOptions(params map[string]json.RawMessage, source string, nativeCFS bo
 			if key == "token" {
 				limit = 8192
 			}
-			var value string
-			if json.Unmarshal(raw, &value) != nil || value == "" || len(value) > limit ||
-				strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			var value *string
+			if json.Unmarshal(raw, &value) != nil || value == nil || (*value == "" && source != "print") || len(*value) > limit ||
+				strings.IndexFunc(*value, unicode.IsControl) >= 0 {
 				return "", nil, false
 			}
 			if key == "printId" {
-				id = value
+				id = *value
 			}
 		case "enableSelfTest":
-			if string(raw) != "0" {
+			if string(raw) != "0" && !(source == "print" && string(raw) == "-1") {
 				return "", nil, false
 			}
 		case "enableCfs":
