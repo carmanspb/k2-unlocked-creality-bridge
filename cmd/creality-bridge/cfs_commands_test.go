@@ -32,6 +32,9 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 			if op == "load" && (body.Request["slot"] != "external" || body.Request["temperature"] != float64(210)) {
 				t.Error("incorrect external feed request")
 			}
+			if op == "unload" && (body.Request["slot"] != "external" || body.Request["temperature"] != nil) {
+				t.Error("incorrect default feed request")
+			}
 			if op == "rfid_refresh" && (body.Request["slot"] != float64(1) || body.Request["temperature"] != nil) {
 				t.Error("incorrect RFID request")
 			}
@@ -71,6 +74,9 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 		{`{"method":"set","params":{"cId":"T1B","cBrandName":"Example","name":"Blue PLA","filamentType":"PLA","filamentsColor":"#FF3366FF","nozzleTempMin":"","nozzleTempMax":"","cPressureAdvance":""}}`, 0},
 		{`{"method":"set","params":{"cId":"T1B","cBrandName":"Example","name":"Blue PLA","filamentType":"PLA","filamentsColor":"#FF3366FF","nozzleTempMin":"190","nozzleTempMax":"","cPressureAdvance":""}}`, -1},
 		{`{"method":"set","params":{"cId":"R1A","cRFIDRefresh":1}}`, -1},
+		{`{"method":"set","params":{"feed":0}}`, 0},
+		{`{"method":"set","params":{"feed":0,"feedStateTemp2":null}}`, -1},
+		{`{"method":"set","params":{"feed":0,"unknown":1}}`, -1},
 	} {
 		topic, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(step.body))
 		var value struct {
@@ -89,7 +95,7 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 	for call := range calls {
 		got = append(got, call)
 	}
-	if want := []string{"info", "rfid_refresh", "info", "load", "read", "read", "edit"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"info", "rfid_refresh", "info", "load", "read", "read", "edit", "info", "unload"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls: %v, want %v", got, want)
 	}
 }

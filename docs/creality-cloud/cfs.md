@@ -164,3 +164,5 @@ Slot details, RFID refresh, and load/unload use the shared native CFS API throug
 Native profile edits support material, name, brand, and RGB color. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
 
 The bridge includes the native material profile's `cBrandName` and `name` when available in the slot or external holder inventory. These fields come from backend readback, so an acknowledged edit still needs a later inventory update before the new values appear.
+
+In a feed request, an omitted `cId` selects the external spool holder. An omitted or zero `feedStateTemp2` leaves the target temperature to the native filament API. A supplied slot or temperature must still pass validation.

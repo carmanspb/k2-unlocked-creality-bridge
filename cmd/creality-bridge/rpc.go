@@ -143,7 +143,7 @@ func rpcObject(decoder *json.Decoder) (map[string]json.RawMessage, bool) {
 }
 
 func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawMessage) bool {
-	if len(params) != 1 {
+	if len(params) != 1 || params["feed"] != nil {
 		return d.cfsCommand(ctx, params)
 	}
 	for key, value := range params {

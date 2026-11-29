@@ -72,24 +72,48 @@ func (d *rpcDispatcher) cfsCommand(ctx context.Context, params map[string]json.R
 	if !d.cfg.Printer.Controls.NativeCFS {
 		return false
 	}
+	if raw := params["feed"]; raw != nil {
+		action := "unload"
+		switch string(raw) {
+		case "1":
+			action = "load"
+		case "0":
+		default:
+			return false
+		}
+		fields := 1
+		var slot any = "external"
+		if raw := params["cId"]; raw != nil {
+			var valid bool
+			_, slot, valid = cfsSlot(raw)
+			if !valid {
+				return false
+			}
+			fields++
+		}
+		var temperature *int
+		if raw := params["feedStateTemp2"]; raw != nil {
+			if json.Unmarshal(raw, &temperature) != nil || temperature == nil ||
+				*temperature < 0 || *temperature > 1000 {
+				return false
+			}
+			fields++
+		}
+		if len(params) != fields {
+			return false
+		}
+		target := 0
+		if temperature != nil {
+			target = *temperature
+		}
+		return d.submitFilament(ctx, action, slot, target)
+	}
 	_, slot, ok := cfsSlot(params["cId"])
 	if !ok {
 		return false
 	}
 	if len(params) == 2 && string(params["cRFIDRefresh"]) == "1" && slot != "external" {
 		return d.submitFilament(ctx, "rfid_refresh", slot, 0)
-	}
-	if len(params) == 3 && (string(params["feed"]) == "0" || string(params["feed"]) == "1") {
-		var temperature *int
-		if json.Unmarshal(params["feedStateTemp2"], &temperature) != nil || temperature == nil ||
-			*temperature < 0 || *temperature > 1000 {
-			return false
-		}
-		action := "unload"
-		if string(params["feed"]) == "1" {
-			action = "load"
-		}
-		return d.submitFilament(ctx, action, slot, *temperature)
 	}
 	if len(params) != 8 {
 		return false
