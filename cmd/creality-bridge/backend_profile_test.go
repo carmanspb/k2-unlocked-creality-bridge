@@ -30,7 +30,7 @@ func TestEmbeddedBackendProfiles(t *testing.T) {
 		status                              map[string]json.RawMessage
 	}{
 		{"stock-k2", "output_pin fan1", "M106 P1 S127 F1", stock},
-		{"k2-openklipper", "fan_generic exhaust_fan", "SET_FAN_SPEED FAN=exhaust_fan SPEED=0.50", open},
+		{"k2-openklipper", "fan_generic exhaust_fan", "M106 P1 S127", open},
 		{"k2-unlocked", "temperature_fan chamber_exhaust_fans", "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.50", unlocked},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -62,5 +62,21 @@ func TestConfiguredBackendBlocksRPCBeforeVerification(t *testing.T) {
 	_, reply, _ := d.dispatch(ctx, requestPrefix+"1", false, body)
 	if string(reply) != string(controlReply(false)) || len(d.completed) != 0 {
 		t.Fatalf("unverified backend returned %s", reply)
+	}
+}
+
+func TestFanReadbackUsesReportedValue(t *testing.T) {
+	var d rpcDispatcher
+	d.requestFanReadback("fan")
+	d.requestFanReadback("caseFanPct")
+	changed := make(map[string]any)
+	d.addFanReadback(d.fanReadbacks.Swap(0), map[string]any{"modelFanPct": 40, "auxiliaryFanPct": 55}, changed)
+	if len(changed) != 1 || changed["modelFanPct"] != 40 {
+		t.Fatalf("did not report the actual fan value: %v", changed)
+	}
+	clear(changed)
+	d.addFanReadback(d.fanReadbacks.Swap(0), map[string]any{"modelFanPct": 40, "caseFanPct": 0}, changed)
+	if len(changed) != 1 || changed["caseFanPct"] != 0 {
+		t.Fatalf("missing fan did not report once available: %v", changed)
 	}
 }

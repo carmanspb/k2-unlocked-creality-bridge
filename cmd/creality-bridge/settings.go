@@ -72,7 +72,11 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 	default:
 		script = profile.peripheralCommand(key, value)
 	}
-	return script != "" && d.backend.script(ctx, script) == nil
+	if script == "" || d.backend.script(ctx, script) != nil {
+		return false
+	}
+	d.requestFanReadback(key)
+	return true
 }
 
 func peripheralCommand(profile, key string, value int) string {

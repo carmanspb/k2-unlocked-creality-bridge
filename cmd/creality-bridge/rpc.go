@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
@@ -29,6 +30,7 @@ type rpcReply struct {
 
 type rpcDispatcher struct {
 	mu                sync.Mutex
+	fanReadbacks      atomic.Uint32
 	backendCompatible bool
 	completed         map[string]rpcReply
 	order             []string

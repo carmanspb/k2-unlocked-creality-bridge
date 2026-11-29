@@ -9,6 +9,36 @@ import (
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
+var fanStatusKeys = [...]string{"modelFanPct", "caseFanPct", "auxiliaryFanPct"}
+
+func (d *rpcDispatcher) requestFanReadback(key string) {
+	if key == "fan" {
+		key = fanStatusKeys[0]
+	}
+	for index, field := range fanStatusKeys {
+		if key == field {
+			d.fanReadbacks.Or(1 << index)
+			return
+		}
+	}
+}
+
+func (d *rpcDispatcher) addFanReadback(pending uint32, attributes, changed map[string]any) {
+	if pending == 0 {
+		return
+	}
+	for index, field := range fanStatusKeys {
+		bit := uint32(1 << index)
+		if pending&bit != 0 {
+			if value, ok := attributes[field]; ok {
+				changed[field] = value
+			} else {
+				d.fanReadbacks.Or(bit)
+			}
+		}
+	}
+}
+
 type peripheralObjects struct {
 	fans     [3]string
 	fanField string
@@ -55,7 +85,7 @@ func reportPeripherals(status map[string]json.RawMessage, pins peripheralObjects
 		return
 	}
 	minimums := numbers(status["gcode_macro PRINTER_PARAM"])
-	for i, field := range [3]string{"modelFanPct", "caseFanPct", "auxiliaryFanPct"} {
+	for i, field := range fanStatusKeys {
 		ratio, ok := numbers(status[pins.fans[i]])[pins.fanField]
 		if !ok || ratio < 0 || ratio > 1 {
 			continue

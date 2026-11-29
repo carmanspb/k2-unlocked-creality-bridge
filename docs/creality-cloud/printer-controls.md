@@ -49,6 +49,9 @@ Send the listed key and value under `params` in a `set` RPC. For example, settin
 | Side or auxiliary fan | `auxiliaryFanPct: 50` | `auxiliaryFanPct` |
 | Chamber light | `led: 1` or `100` for on, `0` for off, and `2`–`99` for brightness | `led_state` |
 
+After Moonraker accepts a fan command, the bridge includes the measured fan value in a subsequent status publication even when it matches the last reported value. For OpenKlipper, the exhaust fan command uses `M106 P1` to select manual control through the backend macro.
+
+
 Temperatures are integer degrees Celsius. Fan settings are integer percentages from 0 to 100. `fan` is also a model-fan percentage key exercised in PC app tests. Exact fan labels and availability depend on the model. Intermediate LED brightness and preset speed-mode behavior need separate validation.
 
 ## Reading a status update

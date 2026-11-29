@@ -230,6 +230,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 						"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
 						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
 						"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
+						"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
 						"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
 					} {
 						if _, exists := params[key]; exists {
@@ -317,6 +318,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var previewUntil time.Time
 	for {
 		previousControls, previousChamber, previousCompatible := controls, chamber, compatible
+		fanReadbacks := dispatcher.fanReadbacks.Swap(0)
 		probe := controls
 		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
 		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
@@ -418,6 +420,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				changed[key] = value
 			}
 		}
+		dispatcher.addFanReadback(fanReadbacks, attrs, changed)
 		if len(changed) != 0 {
 			body, err := json.Marshal(changed)
 			if err != nil {

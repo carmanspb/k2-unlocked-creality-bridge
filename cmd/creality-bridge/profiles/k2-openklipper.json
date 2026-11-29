@@ -21,7 +21,7 @@
   "fan_field": "speed",
   "fan_commands": [
     "M106 S%d",
-    "SET_FAN_SPEED FAN=exhaust_fan SPEED=%.2f",
+    "M106 P1 S%d",
     "SET_FAN_SPEED FAN=auxiliary_fan SPEED=%.2f"
   ],
   "led_object": "output_pin chamber_led",
