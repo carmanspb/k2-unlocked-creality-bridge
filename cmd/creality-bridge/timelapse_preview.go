@@ -20,7 +20,10 @@ type cloudPreview struct {
 	retry   time.Time
 }
 
-type previewJob struct{ id, source, name, token string }
+type previewJob struct {
+	ctx                     context.Context
+	id, source, name, token string
+}
 
 func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token string) cloudPreview {
 	u.mu.Lock()
@@ -31,13 +34,13 @@ func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token 
 		return cached
 	}
 	for _, job := range u.previewQueue {
-		if job.id == id {
+		if job.id == id && job.ctx.Err() == nil {
 			return cached
 		}
 	}
-	u.previewQueue = append(u.previewQueue, previewJob{id, source, name, token})
+	u.previewQueue = append(u.previewQueue, previewJob{ctx, id, source, name, token})
 	if u.previewDone == nil {
-		ctx, cancel := context.WithCancel(ctx)
+		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		u.previewDone, u.previewCancel = done, cancel
 		go u.runPreviews(ctx, done, cancel)
@@ -52,9 +55,14 @@ func (u *timelapseUploads) runPreviews(ctx context.Context, done chan struct{}, 
 	for len(u.previewQueue) > 0 && ctx.Err() == nil {
 		job := u.previewQueue[0]
 		u.mu.Unlock()
-		requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		result := u.uploadPreview(requestCtx, job.id, job.source, job.name, job.token)
-		cancel()
+		var result cloudPreview
+		if job.ctx.Err() == nil {
+			requestCtx, cancel := context.WithTimeout(job.ctx, 15*time.Second)
+			stopRequest := context.AfterFunc(ctx, cancel)
+			result = u.uploadPreview(requestCtx, job.id, job.source, job.name, job.token)
+			stopRequest()
+			cancel()
+		}
 		u.mu.Lock()
 		u.previewQueue[0] = previewJob{}
 		u.previewQueue = u.previewQueue[1:]
@@ -62,6 +70,9 @@ func (u *timelapseUploads) runPreviews(ctx context.Context, done chan struct{}, 
 			break
 		}
 		if result.URL == "" {
+			if job.ctx.Err() != nil {
+				continue
+			}
 			result.retry = time.Now().Add(time.Minute)
 		}
 		if len(u.previews) >= 128 {

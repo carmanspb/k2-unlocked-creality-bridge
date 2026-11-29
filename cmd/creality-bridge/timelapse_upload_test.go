@@ -138,6 +138,9 @@ func TestCloudTimelapsePreview(t *testing.T) {
 	})
 	u.preview(context.Background(), id, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
 	u.preview(context.Background(), id, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+	oldSession, disconnect := context.WithCancel(context.Background())
+	u.preview(oldSession, second, "http://media.invalid/discard.png", "discard.gcode", "fixture-token")
+	disconnect()
 	u.preview(context.Background(), second, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
 
 	u.mu.Lock()
