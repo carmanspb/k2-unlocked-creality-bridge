@@ -117,14 +117,20 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 				t.Errorf("answer not routed to %s", id)
 				return
 			}
-			if socket.WriteJSON(map[string]any{"action": "ice_msg", "from": id, "sdpMessage": map[string]any{
-				"type": "candidate", "data": map[string]string{"candidate": "candidate-for-" + id},
-			}}) != nil {
-				return
+			candidate := "candidate:" + id + " 1 UDP 123 192.0.2.4 5000 typ host"
+			for _, value := range []string{
+				"candidate:tcp 1 TCP 123 192.0.2.4 9 typ host tcptype active",
+				candidate,
+			} {
+				if socket.WriteJSON(map[string]any{"action": "ice_msg", "from": id, "sdpMessage": map[string]any{
+					"type": "candidate", "data": map[string]string{"candidate": value},
+				}}) != nil {
+					return
+				}
 			}
 			select {
 			case got := <-candidates:
-				if got != "candidate-for-"+id {
+				if got != candidate {
 					t.Errorf("candidate not routed to %s", id)
 				}
 			case <-time.After(2 * time.Second):

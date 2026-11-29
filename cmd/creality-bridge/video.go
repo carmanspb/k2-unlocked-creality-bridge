@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -224,10 +225,33 @@ type cameraMessage struct {
 	Value string `json:"value"`
 }
 
+func supportedCameraCandidate(candidate string) bool {
+	if candidate == "" {
+		return true
+	}
+	value, ok := strings.CutPrefix(candidate, "candidate:")
+	if !ok || len(candidate) > 1024 || strings.IndexFunc(value, func(r rune) bool { return r < 32 || r > 126 }) >= 0 {
+		return false
+	}
+	fields := strings.Fields(value)
+	if len(fields) < 8 || len(fields[0]) > 32 || fields[1] != "1" || !strings.EqualFold(fields[2], "udp") ||
+		len(fields[4]) > 255 || fields[6] != "typ" {
+		return false
+	}
+	if _, err := strconv.ParseUint(fields[3], 10, 32); err != nil {
+		return false
+	}
+	if _, err := strconv.ParseUint(fields[5], 10, 16); err != nil {
+		return false
+	}
+	return slices.Contains([]string{"host", "srflx", "prflx", "relay"}, fields[7])
+}
+
 type cameraPeer struct {
 	*websocket.Conn
-	write sync.Mutex
-	state cloudPeerState
+	write      sync.Mutex
+	state      cloudPeerState
+	candidates int
 }
 
 func (p *cameraPeer) send(message cameraMessage) error {
@@ -337,7 +361,8 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 			peer := peers[frame.From]
 			peerMu.Unlock()
 			candidate := frame.SDP.Data.Candidate
-			if peer != nil && candidate != nil && len(*candidate) <= 4096 {
+			if peer != nil && candidate != nil && peer.candidates < 128 && supportedCameraCandidate(*candidate) {
+				peer.candidates++
 				if peer.send(cameraMessage{"webrtc/candidate", *candidate}) != nil {
 					peer.Close()
 				}

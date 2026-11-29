@@ -49,3 +49,5 @@ The current camera API is an answerer with a host candidate. Service-generated o
 The bridge sends WebSocket pings every 20 seconds while connected. If the signaling socket stops answering, its read deadline expires after 60 seconds and the bridge closes the camera sessions attached to that socket.
 
 If the token declares an expiration, the bridge stops using it at that time and closes its signaling session. A reconnect can reuse a token that is still current. Creality Cloud authenticates the token during signaling and media authorization.
+
+The camera accepts UDP component-1 candidates and an empty end-of-candidates marker. The bridge skips unsupported candidates such as TCP candidates so a mixed candidate list does not close the camera session. The SDP answer contains the camera's own candidate.
