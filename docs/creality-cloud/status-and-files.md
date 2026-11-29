@@ -10,6 +10,8 @@ Telemetry carries measurements. Attributes carry properties such as heater targe
 
 The TK profile publishes an array on its telemetry topic, even for a single record. Attributes use a JSON object.
 
+The bridge polls Moonraker with a five-second interval at idle. The OpenKlipper profile uses two seconds while printing and checks the CFS slot revision on routine polls. It rereads the full slot profiles when the revision changes and on the first poll after 30 seconds. The bridge publishes changed fields to Creality Cloud. These intervals govern bridge reporting, while the app controls when users see the updates.
+
 ```json
 [
   {

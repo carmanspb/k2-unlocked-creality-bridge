@@ -332,8 +332,10 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	if calls := pauses.Load(); calls != 1 {
 		t.Fatalf("Moonraker pause calls=%d, want 1", calls)
 	}
+	changeAt := time.Now()
 	nozzleTemperature.Store(26)
 	packet = readPublication()
+	t.Logf("Moonraker fixture temperature change to MQTT broker receipt: %s", time.Since(changeAt).Round(time.Millisecond))
 	if packet.TopicName != telemetryTopic || string(packet.Payload) != `[{"nozzleTemp":26}]` {
 		t.Fatalf("expected only changed nozzle telemetry, got %s %s", packet.TopicName, packet.Payload)
 	}
@@ -413,5 +415,24 @@ func TestCloudReconnectDelay(t *testing.T) {
 	wait, next := cloudReconnectDelay(delay, now.Add(-time.Minute), now)
 	if wait != 5*time.Second || next != 10*time.Second {
 		t.Fatalf("stable connection reset delays to %s and %s", wait, next)
+	}
+}
+
+func TestStatusPollInterval(t *testing.T) {
+	for _, check := range []struct {
+		profile string
+		attrs   map[string]any
+		want    time.Duration
+	}{
+		{"k2-openklipper", map[string]any{"state": 1}, 2 * time.Second},
+		{"k2-openklipper", map[string]any{"state": 5}, 5 * time.Second},
+		{"k2-openklipper", map[string]any{"state": 0}, 5 * time.Second},
+		{"k2-openklipper", map[string]any{"connect": 0}, 5 * time.Second},
+		{"k2-unlocked", map[string]any{"state": 1}, 5 * time.Second},
+		{"stock-k2", map[string]any{"state": 1}, 5 * time.Second},
+	} {
+		if got := statusPollInterval(cloudStatusInterval, check.profile, check.attrs); got != check.want {
+			t.Errorf("%s %v: interval %v, want %v", check.profile, check.attrs, got, check.want)
+		}
 	}
 }

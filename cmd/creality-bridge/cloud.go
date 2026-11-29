@@ -24,11 +24,12 @@ import (
 )
 
 const (
-	attributesTopic     = "v1/devices/me/attributes"
-	telemetryTopic      = "v1/devices/me/telemetry"
-	requestPrefix       = "v1/devices/me/rpc/request/"
-	responsePrefix      = "v1/devices/me/rpc/response/"
-	cloudStatusInterval = 5 * time.Second
+	attributesTopic       = "v1/devices/me/attributes"
+	telemetryTopic        = "v1/devices/me/telemetry"
+	requestPrefix         = "v1/devices/me/rpc/request/"
+	responsePrefix        = "v1/devices/me/rpc/response/"
+	cloudStatusInterval   = 5 * time.Second
+	cloudPrintingInterval = 2 * time.Second
 )
 
 var errMQTTTimeout = errors.New("MQTT operation timed out")
@@ -447,9 +448,17 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(statusInterval):
+		case <-time.After(statusPollInterval(statusInterval, controls.BackendProfile, attrs)):
 		}
 	}
+}
+
+func statusPollInterval(idle time.Duration, backendProfile string, attributes map[string]any) time.Duration {
+	// The OpenKlipper hot path checks the CFS revision instead of rereading the full slot profiles.
+	if backendProfile == "k2-openklipper" && attributes["state"] == 1 {
+		return min(idle, cloudPrintingInterval)
+	}
+	return idle
 }
 
 func equalAttribute(a, b any) bool {
