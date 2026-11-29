@@ -35,6 +35,26 @@ func TestCloudVideoRoute(t *testing.T) {
 	}
 }
 
+func TestSharedMediaTokenAliases(t *testing.T) {
+	v := newCloudVideo("global", "")
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"example-device"}`))
+	token := "fixture." + payload + ".signature"
+	v.sharedToken([]byte(fmt.Sprintf(`{"jwtToken":%q,"token":"fixture\u002e%s.signature","unrelated":1}`, token, payload)))
+	if v.currentToken() != token || v.deviceName() != "example-device" {
+		t.Fatal("equivalent decoded aliases did not set the media token")
+	}
+	for _, malformed := range []string{
+		fmt.Sprintf(`{"token":"next.%s.signature","jwtToken":%q}`, payload, token),
+		fmt.Sprintf(`{"token":"next.%s.signature"} {}`, payload),
+		fmt.Sprintf(`{"token":"next.%s.signature","jwtToken":null}`, payload),
+	} {
+		v.sharedToken([]byte(malformed))
+		if v.currentToken() != token {
+			t.Fatal("malformed update replaced the media token")
+		}
+	}
+}
+
 func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 	testCloudVideoRelay(t, false)
 }

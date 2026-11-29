@@ -161,19 +161,23 @@ func (v *cloudVideo) command(params map[string]json.RawMessage) []byte {
 }
 
 func (v *cloudVideo) sharedToken(body []byte) {
-	fields, valid := rpcObject(json.NewDecoder(bytes.NewReader(body)))
-	if !valid {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	fields, valid := rpcObject(decoder)
+	if !valid || decoder.Decode(new(any)) != io.EOF {
 		return
 	}
-	if fields["jwtToken"] != nil && fields["token"] != nil &&
-		!bytes.Equal(fields["jwtToken"], fields["token"]) {
-		return
-	}
+	var selected string
 	for _, field := range []string{"jwtToken", "token"} {
 		if raw := fields[field]; raw != nil {
-			v.command(map[string]json.RawMessage{field: raw})
-			return
+			var token string
+			if json.Unmarshal(raw, &token) != nil || token == "" || (selected != "" && selected != token) {
+				return
+			}
+			selected = token
 		}
+	}
+	if _, _, valid := cloudVideoURL(v.region, selected); valid {
+		v.update(selected, nil)
 	}
 }
 
