@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -169,6 +170,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 					PrintID, GcodeName, Start, End string
 					Elapsefiles                    []struct {
 						File, Thumbnail, Preview string
+						Size                     int64
 						CxyThumbnail             string `json:"cxy_thumbnail"`
 					}
 				}
@@ -188,15 +190,17 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			if clip.File != endpoint.Media+"/fixture_timelapse.mp4" {
 				t.Fatalf("unexpected app timelapse URL: %s", clip.File)
 			}
+			var fullClip []byte
 			for _, item := range []struct {
-				url, mediaType, byteRange string
-				status                    int
+				method, url, mediaType, byteRange string
+				status                            int
 			}{
-				{clip.CxyThumbnail, "image/png", "", http.StatusOK},
-				{clip.File, "video/mp4", "", http.StatusOK},
-				{clip.File, "video/mp4", "bytes=0-15", http.StatusPartialContent},
+				{http.MethodGet, clip.CxyThumbnail, "image/png", "", http.StatusOK},
+				{http.MethodHead, clip.File, "video/mp4", "", http.StatusOK},
+				{http.MethodGet, clip.File, "video/mp4", "", http.StatusOK},
+				{http.MethodGet, clip.File, "video/mp4", "bytes=0-15", http.StatusPartialContent},
 			} {
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.url, nil)
+				req, err := http.NewRequestWithContext(ctx, item.method, item.url, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -207,11 +211,30 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				count, err := io.Copy(io.Discard, resp.Body)
+				data, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
 				resp.Body.Close()
 				if err != nil || resp.StatusCode != item.status || resp.Header.Get("Content-Type") != item.mediaType ||
-					count < 16 || (item.byteRange != "" && count != 16) {
-					t.Fatalf("unexpected %s response: status=%d bytes=%d error=%v", item.mediaType, resp.StatusCode, count, err)
+					resp.Header.Get("Accept-Ranges") != "bytes" || resp.Header.Get("Access-Control-Allow-Origin") != "*" {
+					t.Fatalf("unexpected %s %s response: HTTP %d, %v", item.method, item.mediaType, resp.StatusCode, err)
+				}
+				switch {
+				case item.method == http.MethodHead:
+					if resp.ContentLength != clip.Size || len(data) != 0 {
+						t.Fatalf("HEAD returned length=%d and %d body bytes, want length=%d", resp.ContentLength, len(data), clip.Size)
+					}
+				case item.byteRange != "":
+					if resp.ContentLength != 16 || resp.Header.Get("Content-Range") != fmt.Sprintf("bytes 0-15/%d", clip.Size) ||
+						!bytes.Equal(data, fullClip[:16]) {
+						t.Fatal("range response did not match the first 16 bytes of the advertised clip")
+					}
+				case item.mediaType == "video/mp4":
+					if len(data) < 16 || int64(len(data)) != clip.Size || resp.ContentLength != clip.Size ||
+						string(data[4:8]) != "ftyp" {
+						t.Fatal("full clip did not match its advertised MP4 type and size")
+					}
+					fullClip = data
+				case len(data) < 8 || string(data[:8]) != "\x89PNG\r\n\x1a\n":
+					t.Fatal("cover did not contain a PNG signature")
 				}
 			}
 			remove := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"remove","printId":%q,"file":%q}}}`,
