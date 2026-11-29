@@ -203,7 +203,13 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 						}
 					}
 				}
-				attributes["boxsInfo"] = box.legacyBoxes(inventory["cfsList"].([]map[string]any))
+				boxes := inventory["cfsList"].([]map[string]any)
+				present := 0
+				if len(boxes) != 0 {
+					present = 1
+				}
+				attributes["cfsConnect"], attributes["cfsInsert"], attributes["multicolor"] = present, present, 1
+				attributes["boxsInfo"] = box.legacyBoxes(boxes)
 				for key, value := range inventory {
 					attributes[key] = value
 				}

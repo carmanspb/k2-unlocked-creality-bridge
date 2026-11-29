@@ -257,6 +257,11 @@ func TestPCCFSInventoryReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, key := range []string{"cfsConnect", "cfsInsert", "multicolor"} {
+		if periodic[key] != 1 {
+			t.Errorf("periodic %s = %v, want 1", key, periodic[key])
+		}
+	}
 	boxes, err := json.Marshal(periodic["boxsInfo"])
 	if err != nil || json.Unmarshal(boxes, &actual) != nil || fixture.PeriodicAttributes["boxsInfo"] == nil ||
 		!reflect.DeepEqual(actual, fixture.PeriodicAttributes["boxsInfo"]) {
