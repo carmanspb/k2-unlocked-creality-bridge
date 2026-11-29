@@ -25,3 +25,12 @@ jobs:
           git show --format= --check HEAD
       - name: Run emulator regression tests
         run: python3 -m unittest discover -s tests
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Test and build the Go service
+        run: |
+          go test ./...
+          go vet ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "$RUNNER_TEMP/creality-bridge-armv7" ./cmd/creality-bridge

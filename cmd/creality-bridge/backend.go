@@ -1,0 +1,80 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type moonraker struct {
+	baseURL string
+	client  *http.Client
+}
+
+func newMoonraker(baseURL string) (*moonraker, error) {
+	if baseURL == "" {
+		return nil, errors.New("moonraker_url is required")
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &moonraker{baseURL: strings.TrimRight(baseURL, "/"), client: &http.Client{
+		Transport: transport,
+		Timeout:   3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}, nil
+}
+
+func (m *moonraker) query(ctx context.Context, objects url.Values, status any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		m.baseURL+"/printer/objects/query?"+objects.Encode(), nil)
+	if err != nil {
+		return errors.New("could not prepare Moonraker request")
+	}
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return errors.New("could not reach configured Moonraker endpoint")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("Moonraker rejected the object query")
+	}
+	var reply struct {
+		Result struct {
+			Status json.RawMessage
+		}
+	}
+	const limit = 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(body) > limit || json.Unmarshal(body, &reply) != nil ||
+		len(reply.Result.Status) == 0 || json.Unmarshal(reply.Result.Status, status) != nil {
+		return errors.New("invalid Moonraker object response")
+	}
+	return nil
+}
+
+type readiness struct {
+	Webhooks struct{ State string }
+}
+
+func checkMoonraker(ctx context.Context, baseURL string) error {
+	m, err := newMoonraker(baseURL)
+	if err != nil {
+		return err
+	}
+	defer m.client.CloseIdleConnections()
+	var status readiness
+	if err := m.query(ctx, url.Values{"webhooks": {"state"}}, &status); err != nil {
+		return err
+	}
+	if status.Webhooks.State != "ready" {
+		return errors.New("Moonraker did not report ready")
+	}
+	return nil
+}

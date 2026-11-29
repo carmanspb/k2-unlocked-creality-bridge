@@ -1,0 +1,16 @@
+{
+  "printer": {
+    "model": "K2 Plus",
+    "mac": "020000000001",
+    "ip": "192.0.2.10",
+    "firmware_version": "1.1.8.0"
+  },
+  "cloud": {
+    "region": "global",
+    "tk_file": "./RespberryKey.tk",
+    "mqtt_transport": "tcp"
+  },
+  "state_directory": "./local-reports/registration",
+  "moonraker_url": "http://127.0.0.1:17127",
+  "chamber_heater": "heater_generic chamber_heater"
+}

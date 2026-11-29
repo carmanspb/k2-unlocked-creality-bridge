@@ -1,0 +1,155 @@
+package registration
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Config describes the device identity and the local paths used for registration.
+type Config struct {
+	Printer       PrinterConfig `json:"printer"`
+	Cloud         CloudConfig   `json:"cloud"`
+	StateDir      string        `json:"state_directory"`
+	MoonrakerURL  string        `json:"moonraker_url"`
+	ChamberHeater string        `json:"chamber_heater"`
+}
+
+type PrinterConfig struct {
+	Model           string `json:"model"`
+	MAC             string `json:"mac"`
+	IP              string `json:"ip"`
+	FirmwareVersion string `json:"firmware_version"`
+}
+
+type CloudConfig struct {
+	Region        string `json:"region"`
+	TKFile        string `json:"tk_file"`
+	MQTTTransport string `json:"mqtt_transport"`
+}
+
+const maxInputSize = 64 * 1024
+
+var macPattern = regexp.MustCompile(`^[0-9A-Fa-f]{12}$`)
+
+func LoadConfig(path string) (Config, error) {
+	var cfg Config
+	data, err := readRegularFile(path, false)
+	if err != nil {
+		return cfg, errors.New("could not read configuration file")
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
+		return Config{}, errors.New("invalid configuration JSON or unknown setting")
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return Config{}, errors.New("configuration must contain one JSON object")
+	}
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+	base := filepath.Dir(path)
+	if !filepath.IsAbs(cfg.Cloud.TKFile) {
+		cfg.Cloud.TKFile = filepath.Join(base, cfg.Cloud.TKFile)
+	}
+	if !filepath.IsAbs(cfg.StateDir) {
+		cfg.StateDir = filepath.Join(base, cfg.StateDir)
+	}
+	return cfg, nil
+}
+
+func (cfg Config) validate() error {
+	if modelCode(cfg.Printer.Model) == "" {
+		return errors.New("printer.model must be K2 Plus, K2 Pro, K2, or the corresponding model code")
+	}
+	if !macPattern.MatchString(cfg.Printer.MAC) {
+		return errors.New("printer.mac must contain 12 hexadecimal digits without separators")
+	}
+	ip, err := netip.ParseAddr(cfg.Printer.IP)
+	if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+		return errors.New("printer.ip must be a concrete IPv4 or IPv6 address without a port")
+	}
+	if !validText(cfg.Printer.FirmwareVersion, 128) {
+		return errors.New("printer.firmware_version must be a nonempty printable value")
+	}
+	if apiHost(cfg.Cloud.Region) == "" {
+		return errors.New("cloud.region must be global or cn")
+	}
+	if strings.TrimSpace(cfg.Cloud.TKFile) == "" || strings.TrimSpace(cfg.StateDir) == "" {
+		return errors.New("cloud.tk_file and state_directory are required")
+	}
+	if cfg.Cloud.MQTTTransport != "" && cfg.Cloud.MQTTTransport != "tcp" && cfg.Cloud.MQTTTransport != "tls" {
+		return errors.New("cloud.mqtt_transport must be tcp or tls")
+	}
+	if cfg.ChamberHeater != "" && !regexp.MustCompile(`^heater_generic [A-Za-z0-9_-]+$`).MatchString(cfg.ChamberHeater) {
+		return errors.New("chamber_heater must name a Moonraker heater_generic object")
+	}
+	if cfg.MoonrakerURL != "" {
+		base, err := url.Parse(cfg.MoonrakerURL)
+		if err != nil || (base.Scheme != "http" && base.Scheme != "https") ||
+			base.Hostname() == "" || base.User != nil || base.RawQuery != "" ||
+			base.ForceQuery || base.Fragment != "" {
+			return errors.New("moonraker_url must be an HTTP or HTTPS base URL without credentials, query, or fragment")
+		}
+	}
+	return nil
+}
+
+func modelCode(model string) string {
+	switch model {
+	case "K2 Plus", "F008":
+		return "F008"
+	case "K2 Pro", "F012":
+		return "F012"
+	case "K2", "F021":
+		return "F021"
+	}
+	return ""
+}
+
+func apiHost(region string) string {
+	switch region {
+	case "global":
+		return "api.crealitycloud.com"
+	case "cn":
+		return "api.crealitycloud.cn"
+	}
+	return ""
+}
+
+func validText(value string, maxLength int) bool {
+	if len(value) == 0 || len(value) > maxLength || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, c := range value {
+		if c < 32 || c > 126 {
+			return false
+		}
+	}
+	return true
+}
+
+// readRegularFile opens without following a final symlink or blocking on a FIFO.
+func readRegularFile(path string, private bool) ([]byte, error) {
+	file, err := openFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || (private && info.Mode().Perm()&0077 != 0) {
+		return nil, errors.New("expected a regular file with appropriate permissions")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxInputSize+1))
+	if err != nil || len(data) == 0 || len(data) > maxInputSize {
+		return nil, errors.New("file is empty, unreadable, or too large")
+	}
+	return data, nil
+}

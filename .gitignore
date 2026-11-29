@@ -27,3 +27,7 @@ dist/
 /local-reports/
 *.tk
 *.[tT][kK]
+
+# Local Go service configuration and executable
+/config.local.json
+/creality-bridge

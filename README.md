@@ -10,6 +10,26 @@ This repository is in early development.
 
 [Creality Cloud messaging](docs/creality-cloud/README.md) is a protocol reference. It describes my current understanding of Creality Cloud requests, replies, status updates, and media exchanges. It identifies which device profiles the examples apply to and where behavior still needs verification.
 
+## Registration test
+
+Copy [config.example.json](config.example.json) to `config.local.json`. Replace the sample MAC and IP with the intended device settings, choose the model and Cloud region, and set `tk_file` to the exported [Creality Cloud key](docs/creality-cloud/registration.md). Relative paths are resolved from the configuration file's directory.
+
+```sh
+go build -o creality-bridge ./cmd/creality-bridge
+./creality-bridge -config config.local.json
+./creality-bridge -config config.local.json -check-backend -register
+```
+
+The first invocation validates the configuration locally. The optional `-check-backend` queries the configured Moonraker endpoint for readiness. The explicit `-register` invocation imports the key if the state directory has no credentials. After acceptance, verify the device in Creality Cloud. A second invocation with the same MAC, model, and region reuses the saved credentials, even if the TK file has been moved. Use a private state directory per device and keep exported keys and issued credentials outside Git.
+
+The registration command exits after saving or reusing credentials. Start the Cloud status service separately.
+
+```sh
+./creality-bridge -config config.local.json -run
+```
+
+The service requires an explicit `cloud.mqtt_transport` setting. Use `tcp` for the compatible plaintext broker on port 1883 or `tls` for certificate-verified MQTT on port 8883. It publishes the configured device identity and read-only Moonraker job and heater status. Set `chamber_heater` to the Moonraker object name if the printer has one. Printer controls and camera support are separate milestones.
+
 ## Development
 
 Run the [printer emulator](development_tools/printer_emulator/README.md) for a local synthetic Moonraker backend with repeatable printer states, CFS data, and profiling. Use the [replay fixtures](docs/creality-cloud/fixtures/README.md) to check selected Cloud message exchanges.
