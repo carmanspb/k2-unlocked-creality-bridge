@@ -85,7 +85,7 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 			t.Fatalf("refill reply: %s", reply)
 		}
 	}
-	if queryCount != 3 || scriptCount != 1 {
+	if queryCount != 2 || scriptCount != 1 {
 		t.Fatalf("queries=%d scripts=%d", queryCount, scriptCount)
 	}
 }

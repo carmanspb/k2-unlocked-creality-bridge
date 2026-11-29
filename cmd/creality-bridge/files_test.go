@@ -92,6 +92,10 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 	}}
 	d.video = newCloudVideo("global", "")
 	d.cfg.Cloud.FilePreviews = true
+	_, replay, publications := d.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	if !bytes.Equal(replay, reply) || !reflect.DeepEqual(publications, attrs) {
+		t.Fatal("duplicate catalog ID did not replay its original reply and publications")
+	}
 	_, reply, attrs = d.dispatch(ctx, requestPrefix+"99", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
 	if json.Unmarshal(reply, &page) != nil || len(page.PFileList) != 1 || page.PFileList[0].ThumbnailURL != bridgePreview ||
 		len(attrs) != 2 || !bytes.Contains(attrs[0], []byte(bridgePreview)) || bytes.Contains(attrs[1], []byte(bridgePreview)) {

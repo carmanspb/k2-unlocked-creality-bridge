@@ -53,3 +53,17 @@ func TestPrintControlRPC(t *testing.T) {
 		t.Fatalf("unexpected Moonraker calls: %v", paths)
 	}
 }
+
+func TestRPCHistoryEvictsLargeReadsBeforeCommands(t *testing.T) {
+	var d rpcDispatcher
+	d.remember("1", rpcReply{body: controlReply(true)})
+	for _, id := range []string{"2", "3", "4", "5"} {
+		d.remember(id, rpcReply{body: make([]byte, maxRPCBody), readOnly: true})
+	}
+	if _, ok := d.completed["1"]; !ok {
+		t.Fatal("read replies displaced the completed command")
+	}
+	if _, ok := d.completed["2"]; ok || d.cachedBytes > rpcHistoryBytes {
+		t.Fatal("oldest read was not evicted under byte pressure")
+	}
+}

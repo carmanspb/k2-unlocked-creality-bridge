@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,27 +15,29 @@ import (
 )
 
 const (
-	maxRPCBody     = 64 * 1024
-	rpcHistorySize = 1024
+	maxRPCBody      = 64 * 1024
+	rpcHistorySize  = 128
+	rpcHistoryBytes = 256 * 1024
 )
 
 type rpcReply struct {
 	fingerprint [32]byte
 	body        []byte
 	attributes  [][]byte
+	readOnly    bool
 }
 
 type rpcDispatcher struct {
-	mu        sync.Mutex
-	completed map[string]rpcReply
-	order     [rpcHistorySize]string
-	next      int
-	tkCatalog []gcodeFile
-	backend   *moonraker
-	cfg       registration.Config
-	transfers *cloudTransfers
-	video     *cloudVideo
-	uploader  *timelapseUploads
+	mu          sync.Mutex
+	completed   map[string]rpcReply
+	order       []string
+	cachedBytes int
+	tkCatalog   []gcodeFile
+	backend     *moonraker
+	cfg         registration.Config
+	transfers   *cloudTransfers
+	video       *cloudVideo
+	uploader    *timelapseUploads
 }
 
 func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained bool, body []byte) (string, []byte, [][]byte) {
@@ -60,29 +63,30 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 		if previous.fingerprint != fingerprint {
 			return response, controlReply(false), nil
 		}
+		d.touch(id)
 		return response, previous.body, previous.attributes
 	}
 
 	method, params, ok := decodeRPC(body)
+	remember := func(reply []byte, publications [][]byte) (string, []byte, [][]byte) {
+		d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: publications,
+			readOnly: method == "get" || params["reqGcodeFile"] != nil})
+		return response, reply, publications
+	}
 	if !ok {
-		return response, controlReply(false), nil
+		return remember(controlReply(false), nil)
 	}
 	if reply, publications, handled := d.fileRPC(ctx, method, params); handled {
-		if method == "get" || params["reqGcodeFile"] != nil {
-			return response, reply, publications
-		}
-		d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: publications})
-		return response, reply, publications
+		return remember(reply, publications)
 	}
 	if method == "get" && params["getElapseInfor"] != nil {
-		return response, d.timelapsePage(ctx, params), nil
+		return remember(d.timelapsePage(ctx, params), nil)
 	}
 	if method == "get" {
-		return response, d.readRPC(ctx, params), nil
+		return remember(d.readRPC(ctx, params), nil)
 	}
 	if reply, publications, handled := d.preparationOptions(ctx, params); handled {
-		d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: publications})
-		return response, reply, publications
+		return remember(reply, publications)
 	}
 
 	reply := controlReply(false)
@@ -91,15 +95,44 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	} else {
 		reply = controlReply(d.control(ctx, params))
 	}
-	d.remember(id, rpcReply{fingerprint: fingerprint, body: reply})
-	return response, reply, nil
+	return remember(reply, nil)
+}
+
+func (d *rpcDispatcher) touch(id string) {
+	index := slices.Index(d.order, id)
+	copy(d.order[index:], d.order[index+1:])
+	d.order[len(d.order)-1] = id
+}
+
+func (r rpcReply) cost(id string) int {
+	size := len(r.fingerprint) + len(responsePrefix) + len(id) + len(r.body)
+	for _, publication := range r.attributes {
+		size += len(attributesTopic) + len(publication)
+	}
+	return size
 }
 
 func (d *rpcDispatcher) remember(id string, reply rpcReply) {
-	delete(d.completed, d.order[d.next])
-	d.order[d.next] = id
-	d.next = (d.next + 1) % len(d.order)
+	if d.completed == nil {
+		d.completed = make(map[string]rpcReply)
+	}
 	d.completed[id] = reply
+	d.order = append(d.order, id)
+	d.cachedBytes += reply.cost(id)
+	if len(d.order) > rpcHistorySize {
+		d.evict(0)
+	}
+	for d.cachedBytes > rpcHistoryBytes {
+		index := slices.IndexFunc(d.order, func(id string) bool { return d.completed[id].readOnly })
+		d.evict(max(0, index))
+	}
+}
+
+func (d *rpcDispatcher) evict(index int) {
+	id := d.order[index]
+	d.cachedBytes -= d.completed[id].cost(id)
+	delete(d.completed, id)
+	d.order = slices.Delete(d.order, index, index+1)
 }
 
 func controlReply(success bool) []byte {
