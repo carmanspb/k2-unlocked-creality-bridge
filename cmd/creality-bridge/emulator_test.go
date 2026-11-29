@@ -462,46 +462,33 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	}
 
 	for i, step := range []struct {
-		params, reply, publication string
+		params, reply string
 	}{
-		{`{"enableSelfTest":1}`, `{"code":0}`, `{"enableSelfTest":1}`},
-		{`{"chatteringOpt":0,"autoLeveling":1}`, `{"code":0}`, `{"autoLeveling":1,"chatteringOpt":0}`},
-		{`{"autoLeveling":2}`, `{"code":-1}`, ""},
-		{`{"enableSelfTest":0,"led":0}`, `{"code":-1}`, ""},
+		{`{"enableSelfTest":1}`, `{"code":0}`},
+		{`{"chatteringOpt":0,"autoLeveling":1}`, `{"code":0}`},
+		{`{"autoLeveling":2}`, `{"code":-1}`},
+		{`{"enableSelfTest":0,"led":0}`, `{"code":-1}`},
 	} {
 		body := []byte(`{"method":"set","params":` + step.params + "}")
 		_, reply, attrs := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 130+i), false, body)
-		if string(reply) != step.reply || (step.publication == "" && len(attrs) != 0) ||
-			(step.publication != "" && (len(attrs) != 1 || string(attrs[0]) != step.publication)) {
+		if string(reply) != step.reply || len(attrs) != 0 {
 			t.Fatalf("unexpected preparation option result: %s, attributes=%q", reply, attrs)
 		}
+	}
+	settings, _, err := snapshot(ctx, backend, "", *controls)
+	if err != nil || settings["enableSelfTest"] != 1 || settings["autoLeveling"] != 1 || settings["chatteringOpt"] != 0 {
+		t.Fatalf("unexpected preparation settings snapshot: %v", err)
 	}
 
 	start := []byte(`{"method":"set","params":{"opGcodeFile":"printbox:/local/fixture_cube.gcode","enableSelfTest":0}}`)
 	_, preparedReply, preparedAttrs := dispatcher.dispatch(ctx, requestPrefix+"140", false, start)
-	if string(preparedReply) != `{"code":0}` || len(preparedAttrs) != 2 || string(preparedAttrs[0]) != `{"enableSelfTest":0}` ||
-		string(preparedAttrs[1]) != `{"opGcodeFile":"printbox:/local/fixture_cube.gcode"}` {
+	if string(preparedReply) != `{"code":0}` || len(preparedAttrs) != 1 ||
+		string(preparedAttrs[0]) != `{"opGcodeFile":"printbox:/local/fixture_cube.gcode"}` {
 		t.Fatalf("unexpected local start with preparation: %s, attrs=%q", preparedReply, preparedAttrs)
-	}
-	var emulatorStatus struct {
-		AppStatus map[string]json.RawMessage `json:"app_status"`
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, backend.baseURL+"/emulator/status", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := backend.client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&emulatorStatus) != nil ||
-		string(emulatorStatus.AppStatus["enableSelfTest"]) != "0" {
-		t.Fatal("print start did not clear self-test in the emulator")
 	}
 
 	running, _, err := snapshot(ctx, backend, "", *controls)
-	if err != nil || running["state"] != 1 || running["print"] != "fixture_cube.gcode" {
+	if err != nil || running["state"] != 1 || running["print"] != "fixture_cube.gcode" || running["enableSelfTest"] != 0 {
 		t.Fatalf("prepared local print did not start: state=%v, error=%v", running["state"], err)
 	}
 

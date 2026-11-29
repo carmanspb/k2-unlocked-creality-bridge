@@ -190,7 +190,7 @@ func (d *rpcDispatcher) preparationOptions(ctx context.Context, params map[strin
 	if err != nil || d.backend.post(ctx, "/printer/print/preparation_options", string(body)) != nil {
 		return controlReply(false), nil, true
 	}
-	return controlReply(true), [][]byte{body}, true
+	return controlReply(true), nil, true
 }
 
 func printOptions(params map[string]json.RawMessage, source string, nativeCFS, allowSelfTest bool) (string, []printAssignment, bool) {
@@ -266,13 +266,11 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if !d.backend.hasGcode(ctx, name) {
 			return controlReply(false), nil, true
 		}
-		var preparation [][]byte
 		if params["enableSelfTest"] != nil && d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" {
-			reply, attrs, _ := d.preparationOptions(ctx, map[string]json.RawMessage{"enableSelfTest": params["enableSelfTest"]})
+			reply, _, _ := d.preparationOptions(ctx, map[string]json.RawMessage{"enableSelfTest": params["enableSelfTest"]})
 			if string(reply) != string(controlReply(true)) {
 				return controlReply(false), nil, true
 			}
-			preparation = attrs
 		}
 		if d.backend.startPrint(ctx, name, assignments) != nil {
 			return controlReply(false), nil, true
@@ -282,7 +280,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			fields["printId"] = id
 		}
 		attrs, _ := json.Marshal(fields)
-		return controlReply(true), append(preparation, attrs), true
+		return controlReply(true), [][]byte{attrs}, true
 	}
 	if len(params) != 1 {
 		return nil, nil, false

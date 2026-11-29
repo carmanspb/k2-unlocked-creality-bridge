@@ -208,6 +208,9 @@ class PrinterScenario(PCSimulatorTransport):
                     timelapse_removed=self.timelapse_removed)
 
     async def get(self,path,params):
+        if path == '/printer/print/preparation_options' and not params:
+            return {'result': {key: self.app_status[key] for key in
+                               ('enableSelfTest', 'autoLeveling', 'chatteringOpt') if key in self.app_status}}
         if path=='/printer/objects/query' and params in ({'configfile':'settings'},{'configfile':'settings','webhooks':'state'}):
             settings = deepcopy(self.printer_settings)
             settings['cloud_manual_motion'] = {'enabled': True}
