@@ -157,3 +157,55 @@ func TestCloudLocalFileDeletion(t *testing.T) {
 		t.Fatalf("unexpected Moonraker paths: %v", deleted)
 	}
 }
+
+func TestCloudRenameLocalFile(t *testing.T) {
+	moves := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/server/files/list":
+			fmt.Fprint(w, `{"result":[{"path":"sub/old.gcode","permissions":"rw"},{"path":"existing.gcode","permissions":"r"}]}`)
+		case "/server/files/move":
+			moves++
+			var payload struct{ Source, Dest string }
+			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&payload) != nil ||
+				payload.Source != "gcodes/sub/old.gcode" || payload.Dest != "gcodes/new.gcode" {
+				t.Error("unexpected Moonraker move")
+			}
+			source := "sub/old.gcode"
+			if moves == 2 {
+				source = "other.gcode"
+			}
+			fmt.Fprintf(w, `{"result":{"action":"move_file","item":{"root":"gcodes","path":"new.gcode"},"source_item":{"root":"gcodes","path":%q}}}`, source)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	for i, tc := range []struct {
+		enabled bool
+		payload string
+		want    bool
+		moves   int
+	}{
+		{false, `{"opGcodeFile":"renamebox:/local:sub/old.gcode:new.gcode"}`, false, 0},
+		{true, `{"opGcodeFile":"renamebox:/local:sub/old.gcode:existing.gcode"}`, false, 0},
+		{true, `{"opGcodeFile":"renamebox:/local:sub/old.gcode:../new.gcode"}`, false, 0},
+		{true, `{"opGcodeFile":"renamebox:/local:sub/old.gcode:new.gcode"}`, true, 1},
+		{true, `{"reNameGcode":{"filePath":"/mnt/UDISK/printer_data/gcodes/sub/old.gcode","type":1,"reName":"new.gcode"}}`, false, 2},
+	} {
+		d.cfg.Cloud.FileRename = tc.enabled
+		for range 2 {
+			_, reply, attrs := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false,
+				[]byte(`{"method":"set","params":`+tc.payload+`}`))
+			if string(reply) != string(controlReply(tc.want)) || moves != tc.moves ||
+				(tc.want && (len(attrs) != 1 || string(attrs[0]) != tc.payload)) {
+				t.Fatalf("case %d response=%s moves=%d attrs=%s", i, reply, moves, attrs)
+			}
+		}
+	}
+}

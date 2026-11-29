@@ -41,6 +41,7 @@ type ControlConfig struct {
 }
 
 type CloudConfig struct {
+	FileRename      bool     `json:"file_rename"`
 	FilePreviews    bool     `json:"file_previews"`
 	TimelapseUpload bool     `json:"timelapse_upload"`
 	Region          string   `json:"region"`

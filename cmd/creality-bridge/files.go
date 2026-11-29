@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -201,6 +202,17 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		return reply, attributes, true
 	}
 	if raw := params["opGcodeFile"]; raw != nil && method == "set" {
+		var operation string
+		if json.Unmarshal(raw, &operation) == nil {
+			if spec, ok := strings.CutPrefix(operation, "renamebox:/local:"); ok {
+				source, dest, valid := strings.Cut(spec, ":")
+				if !valid || len(params) != 1 || !d.renameFile(ctx, source, dest) {
+					return controlReply(false), nil, true
+				}
+				attrs, _ := json.Marshal(map[string]string{"opGcodeFile": operation})
+				return controlReply(true), [][]byte{attrs}, true
+			}
+		}
 		if _, ok := localFile(raw, "deletebox:"); ok {
 			return controlReply(len(params) == 1 && d.backend.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:")), nil, true
 		}
@@ -268,6 +280,14 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			}
 		}
 		return rpcDataReply(details), nil, true
+	}
+	if raw, exists := params["reNameGcode"]; exists && method == "set" {
+		fields, ok := rpcObject(json.NewDecoder(bytes.NewReader(raw)))
+		source, valid := localFile(fields["filePath"], "")
+		var dest string
+		ok = ok && valid && len(fields) == 3 && string(fields["type"]) == "1" &&
+			json.Unmarshal(fields["reName"], &dest) == nil && d.renameFile(ctx, source, dest)
+		return controlReply(ok), nil, true
 	}
 	if raw, exists := params["deleteLocalFiles"]; exists && method == "set" {
 		var targets []json.RawMessage
