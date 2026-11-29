@@ -309,6 +309,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"73", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
 	var inventory struct {
 		AutoRefill   *int
+		SameMaterial json.RawMessage `json:"same_material"`
 		RackFilament struct {
 			CID   string
 			Name  string
@@ -324,6 +325,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		}
 	}
 	if err := json.Unmarshal(reply, &inventory); err != nil || inventory.AutoRefill == nil || *inventory.AutoRefill != 0 ||
+		string(inventory.SameMaterial) != `[["PLA","#FFFF0000",["T1A","T1D"],"PLA"]]` ||
 		inventory.RackFilament.CID != "R1A" || inventory.RackFilament.Name != "Blue PLA" ||
 		inventory.RackFilament.Brand != "Fixture maker" || inventory.RackFilament.Color != "#FF3366FF" ||
 		len(inventory.CFSList) != 1 || inventory.CFSList[0].Humidity == nil ||

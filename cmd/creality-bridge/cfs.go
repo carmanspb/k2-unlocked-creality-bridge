@@ -121,11 +121,39 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 	if *c.Refill {
 		refill = 1
 	}
-	result := map[string]any{"cfsList": boxes, "rackFilament": rack, "autoRefill": refill}
+	result := map[string]any{"cfsList": boxes, "rackFilament": rack, "autoRefill": refill, "same_material": refillGroups(boxes)}
 	if model != "" {
 		result["cfsName"] = model
 	}
 	return result, nil
+}
+
+func refillGroups(boxes []map[string]any) [][]any {
+	type materialKey struct{ material, color string }
+	slots := make(map[materialKey][]string)
+	var order []materialKey
+	for _, box := range boxes {
+		for _, port := range box["portList"].([]map[string]any) {
+			material, _ := port["filamentType"].(string)
+			color, _ := port["filamentsColor"].(string)
+			level, _ := port["filamentProgress"].(float64)
+			if port["attach"] != true || material == "" || color == "" || level <= 0 {
+				continue
+			}
+			key := materialKey{material, color}
+			if slots[key] == nil {
+				order = append(order, key)
+			}
+			slots[key] = append(slots[key], port["cId"].(string))
+		}
+	}
+	groups := make([][]any, 0, len(order))
+	for _, key := range order {
+		if len(slots[key]) > 1 {
+			groups = append(groups, []any{key.material, key.color, slots[key], key.material})
+		}
+	}
+	return groups
 }
 
 // legacyBoxes provides the material-box attributes consumed by the Cloud app.
@@ -241,6 +269,7 @@ func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawM
 	if string(params["cfsInfo"]) == "1" {
 		delete(inventory, "cfsList")
 		delete(inventory, "rackFilament")
+		delete(inventory, "same_material")
 		for key, value := range d.backend.cfsPreloadSettings(ctx) {
 			inventory[key] = value
 		}
