@@ -1,11 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
+	"reflect"
 	"strings"
 	"time"
 
@@ -192,7 +193,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	var lastAttributes []byte
+	var lastAttributes map[string]any
 	backendReady := false
 	var lastTelemetry map[string]int
 	for {
@@ -225,20 +226,24 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if dispatcher.video != nil && dispatcher.video.online.Load() {
 			attrs["video"], attrs["livestream"] = 1, 1
 		}
-		body, err := json.Marshal(attrs)
-		if err != nil {
-			return err
-		}
 		first := lastAttributes == nil
-		if !bytes.Equal(body, lastAttributes) {
+		// Each snapshot owns its maps and slices, including the CFS inventory.
+		if !maps.EqualFunc(attrs, lastAttributes, equalAttribute) {
+			body, err := json.Marshal(attrs)
+			if err != nil {
+				return err
+			}
 			if err := waitMQTT(ctx, client.Publish(attributesTopic, 1, false, body)); err != nil {
 				return err
 			}
-			lastAttributes = body
+			lastAttributes = attrs
 		}
-		delta := make(map[string]int)
+		var delta map[string]int
 		for key, value := range telemetry {
 			if old, exists := lastTelemetry[key]; !exists || old != value {
+				if delta == nil {
+					delta = make(map[string]int)
+				}
 				delta[key] = value
 			}
 		}
@@ -260,6 +265,19 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			return ctx.Err()
 		case <-ticker.C:
 		}
+	}
+}
+
+func equalAttribute(a, b any) bool {
+	switch value := a.(type) {
+	case int:
+		other, ok := b.(int)
+		return ok && value == other
+	case string:
+		other, ok := b.(string)
+		return ok && value == other
+	default:
+		return reflect.DeepEqual(a, b)
 	}
 }
 
