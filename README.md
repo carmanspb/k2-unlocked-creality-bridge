@@ -2,13 +2,13 @@
 
 The Creality Bridge is a component of [K2 Unlocked](https://github.com/carmanspb/k2-unlocked). It was created so people who switch their K2 printer to K2 Unlocked can keep using Creality Print over their local network and Creality Cloud for remote access.
 
-The bridge uses Moonraker to submit print jobs, monitor and control prints, and read CFS status. It uses the K2 Unlocked camera service to stream live video to Creality Print and Creality Cloud.
+The bridge uses Moonraker to submit print jobs, monitor and control prints, and read CFS status. The K2 Unlocked camera service owns live video. The bridge relays Creality Cloud signaling to that service. Creality Print LAN integration is planned.
 
 This repository is in early development.
 
 ## Documentation
 
-[Creality Cloud messaging](docs/creality-cloud/README.md) is a protocol reference. It describes my current understanding of Creality Cloud requests, replies, status updates, and media exchanges. It identifies which device profiles the examples apply to and where behavior still needs verification.
+[Creality Cloud messaging](docs/creality-cloud/README.md) is a protocol reference. It describes Creality Cloud requests, replies, status updates, and media exchanges. It identifies which device profiles the examples apply to and where behavior still needs verification.
 
 ## Registration test
 
@@ -28,7 +28,25 @@ The registration command exits after saving or reusing credentials. Start the Cl
 ./creality-bridge -config config.local.json -run
 ```
 
-The service requires an explicit `cloud.mqtt_transport` setting. Use `tcp` for the compatible plaintext broker on port 1883 or `tls` for certificate-verified MQTT on port 8883. It publishes the configured device identity and read-only Moonraker job and heater status. Set `chamber_heater` to the Moonraker object name if the printer has one. Pause, resume, stop, and heater targets go through Moonraker. Heater targets use the limits reported by the backend. Set a matching `printer.controls.peripheral_profile` for fans and the LED, and set explicit speed and flow limits to enable those overrides. A zero limit leaves the corresponding override disabled. Set `printer.controls.native_cfs` to enable the native Moonraker CFS inventory and automatic-refill setting. Set `printer.controls.cfs_model` when the accessory model is known. Set `printer.camera_base_url` to the camera service origin on the same host to enable Cloud offer and ICE forwarding. Cloud media still depends on the camera service’s connectivity capabilities.
+The service requires an explicit `cloud.mqtt_transport` setting. Use `tcp` for the compatible plaintext broker on port 1883 or `tls` for certificate-verified MQTT on port 8883. It publishes the configured device identity and reads printer status from Moonraker. Print actions and supported controls also go through Moonraker.
+
+## Service configuration
+
+Keep the configuration and state directory stable across service restarts. Changes to the JSON take effect when the process restarts. Run the same `-config … -run` command from your service manager.
+
+| Setting | When to set it |
+| --- | --- |
+| `chamber_heater` | Use the Moonraker object name for a configured chamber heater. |
+| `printer.controls.peripheral_profile` | Select the profile matching the backend's fans and LED. |
+| `printer.controls.max_speed_percent` and `max_flow_percent` | Set explicit override limits. Zero disables the corresponding control. |
+| `printer.controls.native_cfs` and `cfs_model` | Enable the native CFS API and provide the accessory model when known. |
+| `printer.media_base_url` | Set a read-only media origin reachable by the client for local thumbnails and clips. |
+| `printer.timelapse_root` | Set the name of the registered Moonraker timelapse root served by the media origin. |
+| `cloud.download_hosts` | List the exact HTTPS hosts the bridge can use to download Cloud print files. |
+| `cloud.file_previews`, `cloud.timelapse_upload`, and `cloud.file_rename` | Enable these operations individually when needed. See the [file](docs/creality-cloud/print-files.md) and [timelapse](docs/creality-cloud/timelapses.md) configuration notes. |
+| `printer.camera_base_url` | Set the same-host camera service origin to enable Cloud offer and ICE forwarding. See the [camera signaling limits](docs/creality-cloud/video-signaling.md). |
+
+Use the [verification handoff](docs/creality-cloud/verification.md) for client checks and current protocol gaps.
 
 ## Development
 
