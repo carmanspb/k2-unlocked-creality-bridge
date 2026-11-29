@@ -93,9 +93,13 @@ func (d *rpcDispatcher) timelapseFiles(ctx context.Context) ([]timelapseFile, bo
 		switch strings.ToLower(ext) {
 		case ".mp4":
 			files = append(files, entry)
-		case ".png":
+		case ".png", ".jpg", ".jpeg":
 			stem := strings.TrimSuffix(entry.Path, ext)
-			if previous := covers[stem]; previous == "" || entry.Path < previous {
+			previous := covers[stem]
+			// Keep PNG preference for clips that already have a PNG cover.
+			previousPNG := strings.EqualFold(path.Ext(previous), ".png")
+			currentPNG := strings.EqualFold(ext, ".png")
+			if previous == "" || currentPNG && !previousPNG || currentPNG == previousPNG && entry.Path < previous {
 				covers[stem] = entry.Path
 			}
 		}
