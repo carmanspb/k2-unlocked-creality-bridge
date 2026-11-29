@@ -81,10 +81,16 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 	} {
 		_, reply, _ = d.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 10+i), false, []byte(message))
 		var result struct {
-			Code  *int
-			State int
+			Code            *int
+			State, Progress int
+			URL             string
 		}
-		if json.Unmarshal(reply, &result) != nil || result.Code == nil || *result.Code != 0 || (i == 1 && result.State != 2) {
+		reference := "/local/sub/bracket + lid.gcode"
+		if i == 0 {
+			reference = "printbox:" + reference
+		}
+		if json.Unmarshal(reply, &result) != nil || result.Code == nil || *result.Code != 0 ||
+			result.State != 2 || result.Progress != 100 || result.URL != reference {
 			t.Fatalf("metadata reply: %s", reply)
 		}
 	}

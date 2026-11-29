@@ -280,10 +280,9 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if _, err := d.backend.gcodeMetadata(ctx, name); err != nil {
 			return controlReply(false), nil, true
 		}
-		if method == "set" {
-			return controlReply(true), nil, true
-		}
-		details := map[string]any{"state": 2, "url": "/local/" + name, "progress": 100}
+		var reference string
+		_ = json.Unmarshal(raw, &reference) // localFile already validated the string.
+		details := map[string]any{"state": 2, "url": reference, "progress": 100}
 		if d.cfg.Printer.Controls.NativeCFS {
 			if box, err := d.backend.inspectPrint(ctx, name); err == nil && len(box.Info.Tools) > 0 {
 				tools := make([]map[string]string, 0, len(box.Info.Tools))
