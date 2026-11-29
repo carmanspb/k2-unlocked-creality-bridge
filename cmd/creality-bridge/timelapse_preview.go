@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -46,6 +47,26 @@ func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token 
 		go u.runPreviews(ctx, done, cancel)
 	}
 	return cached
+}
+
+// previewForReply gives the hosted image a bounded chance to reach the first reply.
+func (u *timelapseUploads) previewForReply(ctx, waitCtx context.Context, id, source, name, token string) cloudPreview {
+	preview := u.preview(ctx, id, source, name, token)
+	if preview.URL != "" || !safeUploadText(token, 8192) {
+		return preview
+	}
+	u.mu.Lock()
+	done := u.previewDone
+	u.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-waitCtx.Done():
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.previews[id]
 }
 
 func (u *timelapseUploads) runPreviews(ctx context.Context, done chan struct{}, stop context.CancelFunc) {
@@ -123,9 +144,10 @@ func (u *timelapseUploads) uploadPreview(ctx context.Context, id, source, name, 
 	model := u.cfg.ModelCode()
 	modelName := map[string]string{"F008": "K2 Plus", "F012": "K2 Pro", "F021": "K2"}[model]
 	sum := md5.Sum(data)
+	pathID := sha256.Sum256([]byte(name))
 	body, err := json.Marshal(map[string]any{
 		"printer":      map[string]any{"internalName": model, "name": modelName, "type": 1},
-		"localPrintId": id, "fileName": name, "thumbnailMd5": hex.EncodeToString(sum[:]), "type": 1,
+		"localPrintId": hex.EncodeToString(pathID[:12]), "fileName": name, "thumbnailMd5": hex.EncodeToString(sum[:]), "type": 1,
 	})
 	if err != nil {
 		return cloudPreview{}

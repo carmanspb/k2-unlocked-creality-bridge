@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -403,6 +404,8 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 	start := min(page, len(files)/pageSize+1) * pageSize
 	start = min(start, len(files))
 	end := min(start+pageSize, len(files))
+	previewWait, cancelPreviewWait := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelPreviewWait()
 	var oldRecords, appRecords strings.Builder
 	rows := make([]map[string]any, 0, end-start)
 	native := make([]map[string]any, 0, end-start)
@@ -428,7 +431,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 				}
 				if d.cfg.Cloud.FilePreviews && d.uploader != nil && d.video != nil {
 					id := mediaRecordID("gcodes", file)
-					if preview := d.uploader.preview(ctx, id, image, file.Path, d.video.currentToken()); preview.URL != "" {
+					if preview := d.uploader.previewForReply(ctx, previewWait, id, image, file.Path, d.video.currentToken()); preview.URL != "" {
 						image = preview.URL
 					}
 				}

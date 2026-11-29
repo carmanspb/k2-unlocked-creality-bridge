@@ -168,7 +168,7 @@ func TestCloudTimelapsePreview(t *testing.T) {
 				Printer                              struct{ InternalName, Name string }
 			}
 			if req.Method != http.MethodPost || req.URL.Path != "/api/cxy/v2/device/user/localPrint" ||
-				json.NewDecoder(req.Body).Decode(&body) != nil || (body.LocalPrintID != id && body.LocalPrintID != second) || body.FileName != "part.gcode" ||
+				json.NewDecoder(req.Body).Decode(&body) != nil || body.LocalPrintID != "f341cdd50c3ac2187f067e12" || body.FileName != "part.gcode" ||
 				body.ThumbnailMd5 == "" || body.Printer.InternalName != "F008" || body.Printer.Name != "K2 Plus" {
 				t.Error("invalid Cloud preview authorization request")
 			}

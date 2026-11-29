@@ -46,8 +46,10 @@ func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]jso
 	start := min(int(page-1)*size, len(files))
 	end := min(start+size, len(files))
 	items := make([]map[string]any, 0, end-start)
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	for _, clip := range files[start:end] {
-		item := d.timelapseItem(ctx, root, clip)
+		item := d.timelapseItem(ctx, wait, root, clip)
 		if item == nil {
 			return controlReply(false)
 		}
@@ -104,7 +106,7 @@ func (d *rpcDispatcher) clipURL(root string, clip timelapseFile) (string, error)
 	return url.JoinPath(d.cfg.Printer.MediaBaseURL, root, (&url.URL{Path: clip.Path}).EscapedPath())
 }
 
-func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip timelapseFile) map[string]any {
+func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, clip timelapseFile) map[string]any {
 	target, err := d.clipURL(root, clip)
 	if err != nil {
 		return nil
@@ -134,7 +136,8 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 			_, thumbnail = d.preview(ctx, clip.Gcode)
 		}
 		if thumbnail != "" && d.cfg.Cloud.TimelapseUpload && d.uploader != nil && d.video != nil {
-			if preview := d.uploader.preview(ctx, id, thumbnail, clip.Gcode, d.video.currentToken()); preview.URL != "" {
+			preview := d.uploader.previewForReply(ctx, wait, id, thumbnail, clip.Gcode, d.video.currentToken())
+			if preview.URL != "" {
 				item["printId"] = preview.ID
 				thumbnail = preview.URL
 				for _, field := range []string{"preview", "cxy_thumbnail"} {
