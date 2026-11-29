@@ -47,3 +47,17 @@ Use the experimental Python PC workflow at revision `861bb71` as the reference. 
 | Files and thumbnails | Compare the first and later pages, structured and legacy records, file detail, thumbnail URLs, rename and deletion. Check attribute publication before the correlated reply. |
 | Cloud transfer | Compare transfer-only and print-start requests, progress, checksum failure, cancellation, and when the file becomes available in Moonraker. |
 | Timelapses | Compare history paging, job metadata, cover aliases, MP4 URLs and ranges, deletion, upload acknowledgment, and all Cloud video ID fields. Verify playback and save with the web and mobile clients. |
+
+### Reference dispatch inventory
+
+The reference PC session combines the TK decoder in `creality_bridge/protocol.py` with the app decoder in `creality_bridge/app_protocol.py`. Its dispatchers are `creality_bridge/bridge.py` and `tools/developer/pc_app.py`. Check both paths when a property can reach more than one adapter.
+
+| Area | Requests and transitions to replay |
+| --- | --- |
+| Registration and session | TK import, saved-credential reuse, initial declaration, subscription rejection, backend recovery, reconnect, and duplicate command IDs. Verify that token delivery reaches the Cloud media handlers. |
+| Status and controls | `nozzleTemp2`, `bedTemp2`, `boxTemp2`, `setFeedratePct`, `setFlowratePct`, `modelFanPct`, `caseFanPct`, `auxiliaryFanPct`, `fan`, `led`, `autohome`, `gcodeCmd`, `pause`, and `stop`. Compare acknowledgment, backend effect, and subsequent state, including rejected moves and unsupported values. |
+| Preparation | `parseLocalGCodeFile`, `queryParseGCode`, `enableSelfTest`, `autoLeveling`, `chatteringOpt`, and `opGcodeFile` with and without a CFS assignment. Compare preparation metadata and backend option handling separately from actual print start. |
+| CFS | `cfsList`, `cfsInfo`, `cId` detail and edit, `cRFIDRefresh`, `feed`, `autoRefill`, `cAutoFeed`, and `cSelfTest`. Compare inventory updates, external holder fields, same-material groups, and slot activity. |
+| Files and media | `pFileList`, `reqGcodeFile`, `deleteLocalFiles`, `opGcodeFile` deletion and rename, `reNameGcode`, `print`, `sendFile`, `getElapseInfor`, and `ctrlVideoFiles`. Compare the reply and ordered attributes, then fetch the advertised PNG and MP4 paths, including byte ranges. Track app save and download separately from a successful upload. |
+
+The Python dispatcher also has an owner-profile refresh branch. Check whether the PC session enables it before treating it as a PC acceptance requirement.

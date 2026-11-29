@@ -160,6 +160,8 @@ func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawM
 		}
 		raw := string(bytes.TrimSpace(value))
 		switch key + ":" + raw {
+		case "autohome:0":
+			return d.manualMotion(ctx, json.RawMessage(`"G28"`))
 		case "pause:0":
 			return d.backend.printAction(ctx, "resume") == nil
 		case "pause:1":

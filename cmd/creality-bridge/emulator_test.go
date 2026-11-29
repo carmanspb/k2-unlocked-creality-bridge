@@ -421,6 +421,18 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		}
 	}
 
+	for i, input := range []struct{ value, reply string }{{"1", `{"code":-1}`}, {"0", `{"code":0}`}} {
+		request := []byte(`{"method":"set","params":{"autohome":` + input.value + `}}`)
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 125+i), false, request)
+		if string(reply) != input.reply {
+			t.Fatalf("autohome %s returned %s", input.value, reply)
+		}
+	}
+	homed, _, err := snapshot(ctx, backend, "", *controls)
+	if err != nil || homed["curPosition"] != "X:0.00 Y:0.00 Z:0.00" {
+		t.Fatalf("autohome did not reset all axes: %v, %v", homed["curPosition"], err)
+	}
+
 	for i, step := range []struct {
 		params, reply, publication string
 	}{
