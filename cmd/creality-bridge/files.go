@@ -467,7 +467,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 	attributes := map[string]any{"retGcodeFileInfo": record}
 	reply := map[string]any{"code": 0, "retGcodeFileInfo": record}
 	publications := make([][]byte, 0, 2)
-	if app {
+	if app && record != nil {
 		attributes["retGcodeFileInfo2"] = native
 		catalog := map[string]any{"pFileList": rows, "page_size": len(rows), "total_page": (len(files) + pageSize - 1) / pageSize}
 		for key, value := range catalog {

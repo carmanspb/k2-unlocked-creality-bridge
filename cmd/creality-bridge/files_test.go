@@ -409,4 +409,9 @@ func TestAppFilePageUsesSessionCatalog(t *testing.T) {
 	if json.Unmarshal(reply, &page) != nil || len(page.Files) != 1 || page.Files[0].Name != "fixture-5.gcode" || queries.Load() != 1 {
 		t.Fatalf("second page did not reuse the TK session catalog: %s", reply)
 	}
+	reply, publications := d.filePage(context.Background(), 2, true, false)
+	if string(reply) != `{"code":0,"retGcodeFileInfo":null}` || len(publications) != 1 ||
+		string(publications[0]) != `{"retGcodeFileInfo":null}` || queries.Load() != 1 {
+		t.Fatalf("unexpected end-of-catalog reply: %s; attributes=%q", reply, publications)
+	}
 }
