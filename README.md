@@ -10,6 +10,6 @@ The K2 Unlocked camera service owns capture, encoding, snapshots, and WebRTC med
 
 ## Development
 
-The [research repository](https://github.com/carmanspb/k2-unlocked-creality-bridge-research/tree/research/stock-creality-protocol) contains the Python bridge, protocol evidence, PC printer emulator, and profiling tools. The initial Go prototype will use the emulator to verify LAN and Cloud sessions, including concurrent viewing. Performance comparisons cover combined camera and bridge CPU, memory, and bandwidth under the same workload.
+The [research repository](https://github.com/carmanspb/k2-unlocked-creality-bridge-research) contains the Python bridge, protocol evidence, PC printer emulator, and profiling tools. The initial Go prototype will use the emulator to verify LAN and Cloud sessions, including concurrent viewing. Performance comparisons cover combined camera and bridge CPU, memory, and bandwidth under the same workload.
 
 See [Contributing](CONTRIBUTING.md) for test evidence and pull requests. The project uses [GNU GPL v3 only](LICENSE).
