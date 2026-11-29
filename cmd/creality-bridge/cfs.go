@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -145,11 +146,26 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 	if *c.Refill {
 		refill = 1
 	}
-	result := map[string]any{"cfsList": boxes, "rackFilament": rack, "autoRefill": refill, "same_material": refillGroups(boxes)}
+	// Determine refill eligibility from the measured levels before formatting them.
+	groups := refillGroups(boxes)
+	for _, box := range boxes {
+		for _, port := range box["portList"].([]map[string]any) {
+			formatFilamentProgress(port)
+		}
+	}
+	formatFilamentProgress(rack)
+	result := map[string]any{"cfsList": boxes, "rackFilament": rack, "autoRefill": refill, "same_material": groups}
 	if model != "" {
 		result["cfsName"] = model
 	}
 	return result, nil
+}
+
+func formatFilamentProgress(port map[string]any) {
+	if level, ok := port["filamentProgress"].(float64); ok {
+		rounded, _ := strconv.ParseFloat(strconv.FormatFloat(level, 'f', 2, 64), 64)
+		port["filamentProgress"] = rounded
+	}
 }
 
 func refillGroups(boxes []map[string]any) [][]any {

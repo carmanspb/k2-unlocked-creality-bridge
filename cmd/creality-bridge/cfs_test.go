@@ -16,7 +16,7 @@ const nativeInventoryFixture = `{"result":{"status":{"box":{
 	"loaded_slot":4,"runout_swap_enabled":true,
 	"boxes":[{"address":1,"online":true,"slots":[0,1,2,3],"humidity_pct":45.5,"temp_c":null}],
 	"slots":[{"index":1,"present":false},{"index":0,"present":true,"material":"PLA","color":"3366ff","rfid_percent":62,"brand":"Fixture maker","name":"Blue PLA"},
-	         {"index":2,"present":true},{"index":3,"present":false},{"index":4,"external":true,"present":true,"brand":"Fixture maker","name":"Rack PLA"}]
+	         {"index":2,"present":true,"material":"PLA","color":"3366ff","rfid_percent":0.25},{"index":3,"present":false},{"index":4,"external":true,"present":true,"brand":"Fixture maker","name":"Rack PLA"}]
 }}}}`
 
 func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
@@ -54,9 +54,10 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 		topic, body, _ := dispatcher.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
 
 		var data struct {
-			Code       *int
-			AutoRefill int
-			Result     struct {
+			Code         *int
+			AutoRefill   int
+			SameMaterial json.RawMessage `json:"same_material"`
+			Result       struct {
 				CFSList []struct {
 					Humidity int
 					PortList []map[string]any
@@ -65,12 +66,13 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 			}
 		}
 		if topic != responsePrefix+"1" || json.Unmarshal(body, &data) != nil ||
-			data.Code == nil || *data.Code != 0 || data.AutoRefill != 1 || len(data.Result.CFSList) != 1 {
+			data.Code == nil || *data.Code != 0 || data.AutoRefill != 1 || len(data.Result.CFSList) != 1 ||
+			string(data.SameMaterial) != `[["PLA","#FF3366FF",["T1A","T1C"],"PLA"]]` {
 			t.Fatalf("unexpected RPC reply: %s", body)
 		}
 		box, rack := data.Result.CFSList[0], data.Result.RackFilament
 		if box.Humidity != 45 || len(box.PortList) != 4 ||
-			box.PortList[0]["cId"] != "T1A" || box.PortList[0]["filamentProgress"] != .62 ||
+			box.PortList[0]["cId"] != "T1A" || box.PortList[0]["filamentProgress"] != .62 || box.PortList[2]["filamentProgress"] != float64(0) ||
 			box.PortList[0]["filamentsColor"] != "#FF3366FF" || box.PortList[0]["selected"] != false ||
 			box.PortList[0]["cBrandName"] != "Fixture maker" || box.PortList[0]["name"] != "Blue PLA" ||
 			rack["cBrandName"] != "Fixture maker" || rack["name"] != "Rack PLA" || rack["cId"] != "R1A" || rack["selected"] != true || rack["filamentProgress"] != nil {
@@ -129,7 +131,7 @@ func TestNativeCFSInventoryOrdersBoxesByAddress(t *testing.T) {
 }
 
 func TestExternalSpoolPreservesExplicitAttachment(t *testing.T) {
-	index, attached, progress := 4, false, 0.8
+	index, attached, progress := 4, false, 0.805
 	var slot nativeCFSSlot
 	if err := json.Unmarshal([]byte(`{"external":true,"material":"PLA","color":"3366FF","cloud_compatibility":{"rfidState":1,"editStatus":1}}`), &slot); err != nil {
 		t.Fatal(err)
@@ -145,7 +147,7 @@ func TestExternalSpoolPreservesExplicitAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire, err := json.Marshal(inventory["rackFilament"])
-	const expected = `{"attach":false,"cId":"R1A","editStatus":1,"filamentProgress":0.8,"filamentType":"PLA","filamentsColor":"#FF3366FF","rfid":"","rfidState":1,"selected":true,"state":0}`
+	const expected = `{"attach":false,"cId":"R1A","editStatus":1,"filamentProgress":0.81,"filamentType":"PLA","filamentsColor":"#FF3366FF","rfid":"","rfidState":1,"selected":true,"state":0}`
 	if err != nil || string(wire) != expected {
 		t.Fatalf("external spool = %s, error = %v", wire, err)
 	}
