@@ -91,6 +91,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaBaseURL: "http://media.example.invalid"}}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, completed: make(map[string]rpcReply)}
 	// Seed a completed request from the previous transport.
+	// The TK catalog belongs to the bridge session across broker reconnects.
+	dispatcher.tkCatalog = make([]gcodeFile, 6)
+	dispatcher.tkCatalog[5] = gcodeFile{Path: "fixture.gcode", Permissions: "r"}
 	pauseRequest := []byte(`{"method":"set","params":{"pause":1}}`)
 	dispatcher.remember("43", rpcReply{fingerprint: sha256.Sum256(pauseRequest), body: controlReply(true)})
 	dispatcher.transfers = newCloudTransfers([]string{"files.example.test"}, backend, nil)
@@ -201,6 +204,14 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 ||
 		status.PrintFileImg != "http://media.example.invalid/gcodes/.thumbs/fixture.png" {
 		t.Fatalf("expected recovered attributes, got %s %s", packet.TopicName, packet.Payload)
+	}
+
+	sendRequest(10, "40", `{"method":"get","params":{"reqGcodeFile":1}}`)
+	for _, topic := range []string{attributesTopic, attributesTopic, responsePrefix + "40"} {
+		page := readPublication()
+		if page.TopicName != topic || !strings.Contains(string(page.Payload), "fixture.gcode") {
+			t.Fatalf("reconnected session lost its next file page: %s %s", page.TopicName, page.Payload)
+		}
 	}
 
 	sendRequest(1, "41", `{"method":"get","params":{"pFileList":1}}`)
