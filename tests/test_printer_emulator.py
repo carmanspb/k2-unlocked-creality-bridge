@@ -1,5 +1,10 @@
+import asyncio
+import tempfile
 import unittest
+from pathlib import Path, PurePosixPath
 
+from development_tools.printer_emulator.media import FixtureMediaServer, preview_png
+from development_tools.printer_emulator.recording import Recorder
 from development_tools.printer_emulator.scenario import PrinterScenario
 from development_tools.printer_emulator.support.errors import BackendError
 from development_tools.printer_emulator.support.status_query import CFS_FIELDS
@@ -65,3 +70,35 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                 'value': {'filamentsList': [{'cId': None}]},
             })
         self.assertEqual(printer.options, {})
+
+    async def test_moved_file_thumbnail_is_served_at_metadata_path(self):
+        printer = PrinterScenario()
+        image = preview_png()
+        printer.media_assets = {'fixture_cube.png': ('image/png', image)}
+        filename = 'sub/cube.gcode'
+        await printer.post('/server/files/move', {
+            'source': 'gcodes/fixture_cube.gcode', 'dest': f'gcodes/{filename}',
+        })
+        metadata = await printer.get('/server/files/metadata', {'filename': filename})
+        thumbnail = metadata['result']['thumbnails'][0]['relative_path']
+        route = PurePosixPath('gcodes') / PurePosixPath(filename).parent / thumbnail
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = Recorder(Path(directory))
+            media = FixtureMediaServer('http://127.0.0.1:17126', printer.media_assets, recorder)
+            media.port = 0
+            try:
+                await media.start()
+                port = media.server.sockets[0].getsockname()[1]
+                reader, writer = await asyncio.open_connection('127.0.0.1', port)
+                try:
+                    writer.write(f'GET /{route} HTTP/1.1\r\nHost: localhost\r\n\r\n'.encode())
+                    await writer.drain()
+                    headers, body = (await reader.read()).split(b'\r\n\r\n', 1)
+                    self.assertIn(b'200 OK', headers)
+                    self.assertEqual(body, image)
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            finally:
+                await media.close()
+                recorder.close()

@@ -2,6 +2,7 @@
 import math
 import re
 from copy import deepcopy
+from pathlib import PurePosixPath
 
 from .support.errors import BackendError
 from .support.pc_simulator import PCSimulatorTransport
@@ -191,13 +192,18 @@ class PrinterScenario(PCSimulatorTransport):
             if hasattr(self,'media_assets'):
                 from .support.catalog_paths import stock_thumbnail_path
                 reference=stock_thumbnail_path(name)
-                self.media_assets['downloads/thumbnail/'+reference]=('image/png',image)
-                self.media_assets['downloads/humbnail/'+reference]=('image/png',image)
-                self.thumbnail_exports[reference]=None
-                while len(self.thumbnail_exports)>128:
-                    expired=next(iter(self.thumbnail_exports));del self.thumbnail_exports[expired]
-                    for route in ('downloads/thumbnail/','downloads/humbnail/'):
-                        self.media_assets.pop(route+expired,None)
+                routes = ['downloads/thumbnail/' + reference, 'downloads/humbnail/' + reference]
+                parent = PurePosixPath(name).parent
+                if parent.parts:
+                    routes.append(str(PurePosixPath('gcodes') / parent / thumbnail))
+                for route in routes:
+                    self.media_assets[route] = ('image/png', image)
+                    self.thumbnail_exports.pop(route, None)
+                    self.thumbnail_exports[route] = None
+                while len(self.thumbnail_exports) > 384:
+                    expired = next(iter(self.thumbnail_exports))
+                    self.thumbnail_exports.pop(expired)
+                    self.media_assets.pop(expired, None)
             return {'result':dict(self.files[name],filename=name,thumbnails=[
                 {'relative_path':thumbnail,'width':128,'height':128,'size':len(image)}])}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
