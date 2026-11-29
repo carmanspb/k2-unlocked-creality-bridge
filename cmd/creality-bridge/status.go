@@ -140,6 +140,7 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 			Duration *float64 `json:"print_duration"`
 			Info     struct {
 				Layer *int `json:"current_layer"`
+				Total *int `json:"total_layer"`
 			}
 		} `json:"print_stats"`
 		VirtualSD struct{ Progress *float64 } `json:"virtual_sdcard"`
@@ -185,6 +186,9 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	telemetry := map[string]int{"printProgress": progress, "printJobTime": int(*job.Duration)}
 	if job.Info.Layer != nil {
 		attributes["layer"] = *job.Info.Layer
+	}
+	if controls.BackendProfile == "k2-openklipper" && job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total < 1<<31 {
+		attributes["TotalLayer"] = *job.Info.Total
 	}
 	var extras map[string]json.RawMessage
 	if (chamber != "" || readMovement || controls.NativeCFS || controls.BackendProfile != "") && json.Unmarshal(raw, &extras) != nil {

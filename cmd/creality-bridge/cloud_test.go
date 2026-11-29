@@ -463,3 +463,36 @@ func TestStatusPollCanWakeForAnAcceptedControl(t *testing.T) {
 		t.Fatalf("burst request bypassed the minimum interval: %v", err)
 	}
 }
+
+func TestOpenKlipperJobTimingUsesMatchingHistoryOnce(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/server/history/list" || r.URL.Query().Get("limit") != "1" {
+			t.Errorf("unexpected history request")
+		}
+		io.WriteString(w, `{"result":{"jobs":[{"status":"in_progress","filename":"job.gcode","start_time":100.75}]}}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var timing openKlipperJobTiming
+	now := time.Unix(200, 0)
+	attrs := map[string]any{"print": "job.gcode", "state": 1}
+	timing.add(context.Background(), backend, attrs, 3, now)
+	attrs["state"] = 5
+	timing.add(context.Background(), backend, attrs, 4, now.Add(time.Second))
+	if attrs["printStartTime"] != int64(100) || requests.Load() != 1 {
+		t.Fatalf("unexpected cached timing: %v (requests: %d)", attrs, requests.Load())
+	}
+	attrs["state"] = 0
+	timing.add(context.Background(), backend, attrs, 0, now)
+	attrs["print"], attrs["state"] = "different.gcode", 1
+	timing.add(context.Background(), backend, attrs, 0, now)
+	timing.add(context.Background(), backend, attrs, 1, now.Add(time.Second))
+	if attrs["printStartTime"] != int64(0) || requests.Load() != 2 {
+		t.Fatalf("unexpected timing from another job: %v (requests: %d)", attrs, requests.Load())
+	}
+}

@@ -322,6 +322,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	lastTelemetry := make(map[string]int)
 	var previewFile, printImage string
 	var previewUntil time.Time
+	var jobTiming openKlipperJobTiming
 	for {
 		select {
 		case <-dispatcher.statusRefresh:
@@ -377,6 +378,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			dispatcher.cfg.ChamberHeater = chamber
 			dispatcher.backendCompatible = compatible
 			dispatcher.mu.Unlock()
+		}
+		if err == nil && controls.BackendProfile == "k2-openklipper" {
+			jobTiming.add(ctx, backend, attrs, telemetry["printJobTime"], pollStarted)
 		}
 		if relative, ok := attrs["printFileImg"].(string); ok {
 			delete(attrs, "printFileImg")
@@ -457,6 +461,46 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			return err
 		}
 	}
+}
+
+// Resolve the actual start time once per OpenKlipper job. Older Moonraker
+// installations may lack history, so retry without adding a hot-path request.
+type openKlipperJobTiming struct {
+	file    string
+	elapsed int
+	start   int64
+	retryAt time.Time
+}
+
+func (j *openKlipperJobTiming) add(ctx context.Context, backend *moonraker, attrs map[string]any, elapsed int, now time.Time) {
+	file, _ := attrs["print"].(string)
+	state, _ := attrs["state"].(int)
+	if state != 1 && state != 5 {
+		*j = openKlipperJobTiming{}
+		attrs["printStartTime"] = int64(0)
+		return
+	}
+	if file != j.file || elapsed < j.elapsed {
+		*j = openKlipperJobTiming{file: file}
+	}
+	j.elapsed = elapsed
+	if j.start == 0 && !now.Before(j.retryAt) {
+		j.retryAt = now.Add(30 * time.Second)
+		var history struct {
+			Jobs []struct {
+				Filename, Status string
+				Start            float64 `json:"start_time"`
+			}
+		}
+		if backend.fileQuery(ctx, "/server/history/list", url.Values{"limit": {"1"}, "order": {"desc"}}, &history) == nil &&
+			len(history.Jobs) == 1 {
+			job := history.Jobs[0]
+			if job.Filename == file && job.Status == "in_progress" && job.Start >= 1 && job.Start <= float64(now.Unix()+1) {
+				j.start = int64(job.Start)
+			}
+		}
+	}
+	attrs["printStartTime"] = j.start
 }
 
 func waitStatusPoll(ctx context.Context, refresh <-chan struct{}, started time.Time, interval time.Duration) error {
