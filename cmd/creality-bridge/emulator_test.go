@@ -28,13 +28,11 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	dir := t.TempDir()
 	args := []string{"-m", "development_tools.printer_emulator", "--port", "0", "--tick-seconds", "0.1",
 		"--log-directory", filepath.Join(dir, "emulator")}
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		cfg := filepath.Join(dir, "config.json")
-		if err := os.WriteFile(cfg, []byte(`{"media_base_url":"http://127.0.0.1:0"}`), 0600); err != nil {
-			t.Fatal(err)
-		}
-		args = append(args, "--config", cfg)
+	cfg := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"media_base_url":"http://127.0.0.1:0"}`), 0600); err != nil {
+		t.Fatal(err)
 	}
+	args = append(args, "--config", cfg)
 	command := exec.CommandContext(ctx, python, args...)
 	command.Dir = "../.."
 	output, err := command.StdoutPipe()

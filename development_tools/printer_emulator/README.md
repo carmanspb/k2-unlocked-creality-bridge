@@ -59,7 +59,7 @@ python -m development_tools.printer_emulator --port 0 --stage-seconds 2 --durati
 
 ## Optional media fixtures
 
-Set `media_base_url` in the JSON file passed to `--config` to serve generated PNG thumbnails and an MP4 timelapse. The media fixture needs `ffmpeg` on the system. The synthetic Moonraker control endpoint stays on loopback.
+Set `media_base_url` in the JSON file passed to `--config` to serve generated PNG thumbnails and the bundled synthetic [MP4 timelapse](fixtures/fixture_timelapse.mp4). The synthetic Moonraker control endpoint stays on loopback.
 
 ```json
 {"media_base_url":"http://127.0.0.1:17126"}

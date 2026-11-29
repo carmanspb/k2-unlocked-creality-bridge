@@ -145,12 +145,11 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                 recorder.close()
 
     async def test_timelapse_media_download_and_ranges(self):
-        clip = b'fixture mp4 bytes'
+        clip = (Path(__file__).resolve().parents[1] / 'development_tools' / 'printer_emulator'
+                / 'fixtures' / 'fixture_timelapse.mp4').read_bytes()
         with tempfile.TemporaryDirectory() as directory:
             recorder = Recorder(Path(directory))
             fixtures = Path(directory) / 'fixtures'
-            fixtures.mkdir()
-            (fixtures / 'fixture_timelapse.mp4').write_bytes(clip)
             assets = prepare_assets(fixtures)
             media = FixtureMediaServer('http://127.0.0.1:0', assets, recorder)
             try:
@@ -160,10 +159,11 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                 for method, byte_range, status, expected, content_range in (
                     ('GET', '', b'200 OK', clip, None),
                     ('HEAD', '', b'200 OK', b'', None),
-                    ('GET', 'bytes=0-3', b'206 Partial Content', clip[:4], b'bytes 0-3/17'),
-                    ('GET', 'bytes=-4', b'206 Partial Content', clip[-4:], b'bytes 13-16/17'),
-                    ('GET', 'bytes=12-', b'206 Partial Content', clip[12:], b'bytes 12-16/17'),
-                    ('GET', 'bytes=99-', b'416 Range Not Satisfiable', b'', b'bytes */17'),
+                    ('GET', 'bytes=0-3', b'206 Partial Content', clip[:4], f'bytes 0-3/{len(clip)}'.encode()),
+                    ('GET', 'bytes=-4', b'206 Partial Content', clip[-4:], f'bytes {len(clip)-4}-{len(clip)-1}/{len(clip)}'.encode()),
+                    ('GET', f'bytes={len(clip)-5}-', b'206 Partial Content', clip[-5:],
+                     f'bytes {len(clip)-5}-{len(clip)-1}/{len(clip)}'.encode()),
+                    ('GET', f'bytes={len(clip)}-', b'416 Range Not Satisfiable', b'', f'bytes */{len(clip)}'.encode()),
                 ):
                     with self.subTest(method=method, byte_range=byte_range):
                         reader, writer = await asyncio.open_connection('127.0.0.1', port)
@@ -176,7 +176,7 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                             self.assertIn(status, headers.split(b'\r\n', 1)[0])
                             self.assertEqual(body, expected)
                             if method == 'HEAD':
-                                self.assertIn(b'Content-Length: 17', headers)
+                                self.assertIn(f'Content-Length: {len(clip)}'.encode(), headers)
                             if content_range:
                                 self.assertIn(b'Content-Range: ' + content_range, headers)
                             if expected:

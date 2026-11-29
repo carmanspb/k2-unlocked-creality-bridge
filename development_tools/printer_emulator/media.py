@@ -4,7 +4,7 @@ import base64
 import ipaddress
 import re
 import struct
-import subprocess
+from pathlib import Path
 import zlib
 import hashlib
 from urllib.parse import urlsplit,urlunsplit,unquote
@@ -36,12 +36,7 @@ def prepare_assets(directory):
         encoded=base64.b64encode(png).decode()
         text='; thumbnail begin 128x128 '+str(len(encoded))+'\n'+''.join('; '+encoded[i:i+78]+'\n' for i in range(0,len(encoded),78))+'; thumbnail end\nG28\n'
         (directory/(name+'.gcode')).write_text(text)
-    clip=directory/'fixture_timelapse.mp4'
-    if not clip.exists():
-        subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-f','lavfi',
-            '-i','testsrc2=size=320x240:rate=5','-t','3','-c:v','libx264','-threads','1',
-            '-pix_fmt','yuv420p','-movflags','+faststart','-y',str(clip)],
-            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=20)
+    clip = Path(__file__).with_name('fixtures') / 'fixture_timelapse.mp4'
     assets['fixture_timelapse.mp4']=('video/mp4',clip.read_bytes())
     assets['timelapse/fixture_timelapse.mp4'] = assets['fixture_timelapse.mp4']
     assets['downloads/video/fixture_timelapse.mp4'] = assets['fixture_timelapse.mp4']
