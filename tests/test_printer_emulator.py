@@ -211,10 +211,12 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_gcode_upload_is_visible_and_can_start(self):
         printer = PrinterScenario()
+        gcode = (b'G28\n; filament used [mm] = 100, 0, 12.5\n'
+                 b'; filament_colour = #FF0000;#00FF00;#0000FF\n; filament_type = PLA;PETG;ABS\n')
         payload = (
             b'--fixture\r\nContent-Disposition: form-data; name="root"\r\n\r\ngcodes\r\n'
             b'--fixture\r\nContent-Disposition: form-data; name="file"; filename="cloud-part.gcode"\r\n'
-            b'Content-Type: application/octet-stream\r\n\r\nG28\n\r\n--fixture--\r\n'
+            b'Content-Type: application/octet-stream\r\n\r\n' + gcode + b'\r\n--fixture--\r\n'
         )
         with tempfile.TemporaryDirectory() as directory:
             recorder = Recorder(Path(directory))
@@ -237,9 +239,20 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                         writer.close()
                         await writer.wait_closed()
                 metadata = await printer.get('/server/files/metadata', {'filename': 'cloud-part.gcode'})
-                self.assertEqual(metadata['result']['size'], 4)
+                self.assertEqual(metadata['result']['size'], len(gcode))
                 self.assertEqual(metadata['result']['thumbnails'], [])
-                await printer.post('/printer/print/start', {'filename': 'cloud-part.gcode'})
+                await printer.post('/printer/gcode/script', {'script': 'BOX_PRINT_INFO FILENAME="cloud-part.gcode"'})
+                status = await printer.get('/printer/objects/query', {
+                    'box': CFS_FIELDS + ',runout_swap_enabled,print_mapping_version,print_info',
+                })
+                tools = status['result']['status']['box']['print_info']['tools']
+                self.assertEqual(tools, [
+                    {'tool': 0, 'color': '#FF0000', 'material': 'PLA'},
+                    {'tool': 2, 'color': '#0000FF', 'material': 'ABS'},
+                ])
+                await printer.post('/printer/gcode/script', {
+                    'script': 'BOX_PRINT_START FILENAME="cloud-part.gcode" MAP=0:4,2:1',
+                })
                 self.assertEqual(printer.summary()['job']['filename'], 'cloud-part.gcode')
             finally:
                 await server.close()

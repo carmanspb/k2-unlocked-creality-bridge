@@ -75,3 +75,9 @@ The emulator accepts small multipart G-code uploads through Moonraker's
 `/server/files/upload` route. The complete HTTP body must fit within 64 KiB.
 Uploaded files appear in the virtual catalog and can start a simulated print.
 The emulator records file metadata in memory and discards the uploaded bytes.
+
+For mapped starts on an uploaded file, include slicer comments for
+`filament used [mm]`, `filament_colour`, and `filament_type`. The emulator
+uses positive lengths to identify the used tools and preserves their original
+indices, including gaps. It keeps the extracted tool metadata with the
+catalog entry.

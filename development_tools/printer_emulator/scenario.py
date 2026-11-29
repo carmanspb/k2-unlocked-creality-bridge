@@ -315,7 +315,7 @@ class PrinterScenario(PCSimulatorTransport):
                 self.material_details[detail.c_id]=dict(payload)
             self.advance(self.elapsed)
             return {'result':'ok'}
-        if path == '/server/files/upload' and set(payload) == {'filename', 'size'}:
+        if path == '/server/files/upload' and set(payload) == {'filename', 'size', 'tools'}:
             name, size = payload['filename'], payload['size']
             if (not isinstance(name, str) or len(name) > 255
                     or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. +#-]*\.gcode', name, re.IGNORECASE) is None
@@ -324,6 +324,7 @@ class PrinterScenario(PCSimulatorTransport):
                 raise BackendError('Invalid or conflicting fixture upload')
             self.files[name] = {'path': name, 'size': size, 'modified': int(1700000000 + self.elapsed),
                                 'permissions': 'rw'}
+            self.file_tools[name] = payload['tools']
             return {'item': {'path': name, 'root': 'gcodes'}}
         if path=='/server/files/move' and set(payload)=={'source','dest'}:
             from .support.catalog_paths import relative_path

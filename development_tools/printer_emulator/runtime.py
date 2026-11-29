@@ -5,6 +5,7 @@ from email.parser import BytesParser
 import ipaddress
 import json
 import resource
+import re
 import os
 from pathlib import Path
 import time
@@ -32,7 +33,30 @@ def parse_gcode_upload(content_type, body):
         parts[name] = part
     if set(parts) != {'root', 'file'} or parts['root'].get_payload(decode=True) != b'gcodes':
         raise ValueError('Invalid upload root')
-    return {'filename': parts['file'].get_filename(), 'size': len(parts['file'].get_payload(decode=True))}
+    data = parts['file'].get_payload(decode=True)
+    fields = {}
+    for match in re.finditer(
+        rb'^;[ \t]*(filament used \[mm\]|filament_colour|filament_type)[ \t]*=[ \t]*([^\r\n]*)',
+        data, re.MULTILINE,
+    ):
+        fields[match[1]] = match[2].strip()
+    lengths = fields.get(b'filament used [mm]', b'').split(b',', 16)
+    colors = fields.get(b'filament_colour', b'').split(b';', 16)
+    materials = fields.get(b'filament_type', b'').split(b';', 16)
+    tools = []
+    if len(lengths) <= 16:
+        for tool, length in enumerate(lengths):
+            length = length.strip()
+            if re.fullmatch(rb'[0-9]{1,12}(?:\.[0-9]{1,8})?', length) is None or float(length) == 0:
+                continue
+            color = colors[tool].strip(b' "').decode('ascii', 'ignore') if tool < len(colors) else ''
+            material = materials[tool].strip(b' "').decode('ascii', 'ignore') if tool < len(materials) else ''
+            tools.append({
+                'tool': tool,
+                'color': color if re.fullmatch(r'#[0-9A-Fa-f]{6}', color) else '',
+                'material': material if re.fullmatch(r'[A-Za-z0-9 _+./:-]{1,64}', material) else '',
+            })
+    return {'filename': parts['file'].get_filename(), 'size': len(data), 'tools': tools}
 
 
 class EmulatorServer:
