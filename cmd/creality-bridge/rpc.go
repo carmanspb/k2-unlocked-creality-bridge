@@ -71,6 +71,9 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 		d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: publications})
 		return response, reply, publications
 	}
+	if method == "get" && params["getElapseInfor"] != nil {
+		return response, d.timelapsePage(ctx, params), nil
+	}
 	if method == "get" {
 		return response, d.readRPC(ctx, params), nil
 	}
@@ -136,6 +139,9 @@ func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawM
 		return d.cfsCommand(ctx, params)
 	}
 	for key, value := range params {
+		if key == "ctrlVideoFiles" {
+			return d.removeTimelapse(ctx, value)
+		}
 		raw := string(bytes.TrimSpace(value))
 		switch key + ":" + raw {
 		case "pause:0":

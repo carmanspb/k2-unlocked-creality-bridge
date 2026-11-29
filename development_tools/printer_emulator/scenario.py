@@ -206,6 +206,15 @@ class PrinterScenario(PCSimulatorTransport):
                     self.media_assets.pop(expired, None)
             return {'result':dict(self.files[name],filename=name,thumbnails=[
                 {'relative_path':thumbnail,'width':128,'height':128,'size':len(image)}])}
+        if path == '/server/files/list' and params == {'root': 'timelapse'}:
+            clip = getattr(self, 'media_assets', {}).get('fixture_timelapse.mp4')
+            if not clip or self.timelapse_removed:
+                return {'result': []}
+            return {'result': [{
+                'path': 'fixture_timelapse.mp4', 'size': len(clip[1]),
+                'modified': 1785508800, 'permissions': 'rw',
+                'gcode_file': 'fixture_cube.gcode', 'duration': 3,
+            }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
         return await super().get(path,params)
@@ -297,6 +306,16 @@ class PrinterScenario(PCSimulatorTransport):
     async def delete(self,path,params):
         from urllib.parse import unquote
         from .support.catalog_paths import relative_path
+        if path == '/server/files/timelapse/fixture_timelapse.mp4' and not params:
+            assets = getattr(self, 'media_assets', {})
+            if self.timelapse_removed or 'timelapse/fixture_timelapse.mp4' not in assets:
+                raise BackendError('Unknown fixture timelapse')
+            self.timelapse_removed = True
+            assets.pop('timelapse/fixture_timelapse.mp4')
+            assets.pop('fixture_timelapse.mp4', None)
+            return {'result': {'action': 'delete_file', 'item': {
+                'root': 'timelapse', 'path': 'fixture_timelapse.mp4',
+            }}}
         prefix='/server/files/gcodes/'
         if not path.startswith(prefix) or params:
             raise BackendError('Unsupported virtual deletion')

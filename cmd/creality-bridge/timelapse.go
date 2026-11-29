@@ -1,0 +1,150 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type timelapseFile struct {
+	gcodeFile
+	Gcode    string `json:"gcode_file"`
+	Duration *float64
+}
+
+func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]json.RawMessage) []byte {
+	root := d.cfg.Printer.TimelapseRoot
+	page, err := strconv.ParseUint(string(params["pageNo"]), 10, 16)
+	if root == "" || err != nil || len(params) != 2 || page == 0 || string(params["getElapseInfor"]) != "1" {
+		return controlReply(false)
+	}
+	files, valid := d.timelapseFiles(ctx)
+	if !valid {
+		return controlReply(false)
+	}
+	slices.SortFunc(files, func(a, b timelapseFile) int {
+		if a.Modified > b.Modified {
+			return -1
+		}
+		if a.Modified < b.Modified {
+			return 1
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	const size = 5
+	start := min(int(page-1)*size, len(files))
+	end := min(start+size, len(files))
+	items := make([]map[string]any, 0, end-start)
+	for _, clip := range files[start:end] {
+		item := d.timelapseItem(ctx, root, clip)
+		if item == nil {
+			return controlReply(false)
+		}
+		items = append(items, item)
+	}
+	body, err := json.Marshal(map[string]any{
+		"cmd": "getElapseInfor", "sn": "K2U-" + strings.ToUpper(d.cfg.Printer.MAC),
+		"pageNo": page, "total_pages": (len(files) + size - 1) / size, "totalPrint": len(files),
+		"content": items,
+	})
+	if err != nil || len(body) > maxRPCBody {
+		return controlReply(false)
+	}
+	return body
+}
+
+func (d *rpcDispatcher) timelapseFiles(ctx context.Context) ([]timelapseFile, bool) {
+	root := d.cfg.Printer.TimelapseRoot
+	var listed []timelapseFile
+	if err := d.backend.fileQuery(ctx, "/server/files/list", url.Values{"root": {root}}, &listed); err != nil {
+		return nil, false
+	}
+	files := listed[:0]
+	for _, clip := range listed {
+		if relativeFile(clip.Path) && strings.EqualFold(path.Ext(clip.Path), ".mp4") &&
+			clip.Size > 0 && clip.Modified >= 0 && clip.Modified < 1<<53 && strings.Contains(clip.Permissions, "r") {
+			files = append(files, clip)
+		}
+	}
+	return files, true
+}
+
+func timelapseID(root string, clip timelapseFile) string {
+	sum := sha256.Sum256([]byte(root + "\x00" + clip.Path + "\x00" +
+		strconv.FormatFloat(clip.Modified, 'f', -1, 64) + "\x00" + strconv.FormatInt(clip.Size, 10)))
+	return hex.EncodeToString(sum[:12])
+}
+
+func (d *rpcDispatcher) clipURL(root string, clip timelapseFile) (string, error) {
+	return url.JoinPath(d.cfg.Printer.MediaBaseURL, root, (&url.URL{Path: clip.Path}).EscapedPath())
+}
+
+func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip timelapseFile) map[string]any {
+	target, err := d.clipURL(root, clip)
+	if err != nil {
+		return nil
+	}
+	name := path.Base(clip.Path)
+	media := map[string]any{"file": target, "name": name, "size": clip.Size, "upload": 0}
+	if clip.Duration != nil && *clip.Duration >= 0 && *clip.Duration <= 1<<31-1 {
+		media["duration"] = int(*clip.Duration)
+	}
+	item := map[string]any{"printId": timelapseID(root, clip), "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
+		"elapsefiles": []map[string]any{media}}
+	if relativeFile(clip.Gcode) && strings.EqualFold(path.Ext(clip.Gcode), ".gcode") {
+		item["gcodeFile"] = clip.Gcode
+		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
+		if _, thumbnail := d.preview(ctx, clip.Gcode); thumbnail != "" {
+			item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
+		}
+	}
+	return item
+}
+
+func (d *rpcDispatcher) removeTimelapse(ctx context.Context, raw json.RawMessage) bool {
+	root := d.cfg.Printer.TimelapseRoot
+	fields, valid := rpcObject(json.NewDecoder(bytes.NewReader(raw)))
+	if root == "" || !valid || len(fields) != 3 || string(fields["cmd"]) != `"remove"` {
+		return false
+	}
+	var id, target string
+	if json.Unmarshal(fields["printId"], &id) != nil || json.Unmarshal(fields["file"], &target) != nil {
+		return false
+	}
+	files, valid := d.timelapseFiles(ctx)
+	if !valid {
+		return false
+	}
+	for _, clip := range files {
+		if !strings.Contains(clip.Permissions, "w") || timelapseID(root, clip) != id {
+			continue
+		}
+		clipURL, err := d.clipURL(root, clip)
+		if err != nil || target != clipURL {
+			return false
+		}
+		endpoint, err := url.JoinPath(d.backend.baseURL, "server/files", root, (&url.URL{Path: clip.Path}).EscapedPath())
+		if err != nil {
+			return false
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+		if err != nil {
+			return false
+		}
+		response, err := d.backend.client.Do(request)
+		if err != nil {
+			return false
+		}
+		defer response.Body.Close()
+		return response.StatusCode >= 200 && response.StatusCode < 300
+	}
+	return false
+}

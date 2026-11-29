@@ -1,0 +1,85 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+)
+
+func TestTimelapseHistoryAndRemoval(t *testing.T) {
+	deletes := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/server/files/list":
+			if r.URL.Query().Get("root") != "timelapse" {
+				t.Error("unexpected catalog root")
+			}
+			if deletes == 0 {
+				fmt.Fprint(w, `{"result":[{"path":"day/part + lid.mp4","size":300,"modified":1785508800,"permissions":"rw","gcode_file":"part.gcode","duration":3},{"path":"../escape.mp4","size":5,"permissions":"rw"}]}`)
+			} else {
+				fmt.Fprint(w, `{"result":[]}`)
+			}
+		case "/server/files/metadata":
+			fmt.Fprint(w, `{"result":{"filename":"part.gcode","thumbnails":[{"relative_path":".thumbs/part.png","width":128,"height":128}]}}`)
+		case "/server/files/timelapse/day/part + lid.mp4":
+			if r.Method != "DELETE" {
+				t.Error("expected Moonraker delete")
+			}
+			deletes++
+			fmt.Fprint(w, `{"result":{"action":"delete_file"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
+		Printer: registration.PrinterConfig{MAC: "020000000001", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid"},
+	}}
+	type clip struct {
+		File, Thumbnail string
+		Duration        int
+	}
+	var page struct {
+		Cmd     string
+		Total   int `json:"totalPrint"`
+		Content []struct {
+			PrintID     string
+			Elapsefiles []clip
+		}
+	}
+	history := []byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`)
+	_, reply, _ := bridge.dispatch(context.Background(), requestPrefix+"1", false, history)
+	if json.Unmarshal(reply, &page) != nil || page.Cmd != "getElapseInfor" || page.Total != 1 || len(page.Content) != 1 || len(page.Content[0].Elapsefiles) != 1 {
+		t.Fatalf("unexpected history: %s", reply)
+	}
+	item := page.Content[0]
+	media := item.Elapsefiles[0]
+	if media.File != "http://media.example.invalid/timelapse/day/part%20+%20lid.mp4" ||
+		media.Thumbnail != "http://media.example.invalid/gcodes/.thumbs/part.png" || media.Duration != 3 {
+		t.Fatalf("unexpected media: %+v", media)
+	}
+	for i, target := range []string{"http://other.example.invalid/clip.mp4", media.File, media.File} {
+		id := 2 + i
+		if i == 2 {
+			id = 3
+		}
+		request := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"remove","printId":%q,"file":%q}}}`, item.PrintID, target)
+		_, response, _ := bridge.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, id), false, []byte(request))
+		if string(response) != string(controlReply(i != 0)) {
+			t.Fatalf("remove %d reply: %s", i, response)
+		}
+	}
+	_, reply, _ = bridge.dispatch(context.Background(), requestPrefix+"4", false, history)
+	if json.Unmarshal(reply, &page) != nil || page.Total != 0 || len(page.Content) != 0 || deletes != 1 {
+		t.Fatalf("unexpected empty history: %s; deletes=%d", reply, deletes)
+	}
+}

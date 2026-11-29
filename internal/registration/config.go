@@ -22,6 +22,7 @@ type Config struct {
 }
 
 type PrinterConfig struct {
+	TimelapseRoot   string        `json:"timelapse_root"`
 	MediaBaseURL    string        `json:"media_base_url"`
 	Controls        ControlConfig `json:"controls"`
 	Model           string        `json:"model"`
@@ -48,6 +49,8 @@ type CloudConfig struct {
 const maxInputSize = 64 * 1024
 
 var downloadHostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$`)
+
+var mediaRootPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 var macPattern = regexp.MustCompile(`^[0-9A-Fa-f]{12}$`)
 
@@ -111,6 +114,9 @@ func (cfg Config) validate() error {
 		if len(host) > 253 || !downloadHostname.MatchString(host) {
 			return errors.New("cloud.download_hosts must contain lowercase dotted DNS names without ports or wildcards")
 		}
+	}
+	if cfg.Printer.TimelapseRoot != "" && (!mediaRootPattern.MatchString(cfg.Printer.TimelapseRoot) || cfg.Printer.MediaBaseURL == "") {
+		return errors.New("printer.timelapse_root requires a simple Moonraker root name and printer.media_base_url")
 	}
 	controls := cfg.Printer.Controls
 	if controls.CFSModel != "" && !validText(controls.CFSModel, 64) {
