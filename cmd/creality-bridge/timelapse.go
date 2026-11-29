@@ -147,7 +147,7 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 				localPreview = cloudStockThumbnailPath(clip.Gcode)
 			}
 		}
-		if thumbnail != "" && d.cfg.Cloud.TimelapseUpload && d.uploader != nil && d.video != nil {
+		if thumbnail != "" && (d.cfg.Cloud.FilePreviews || d.cfg.Cloud.TimelapseUpload) && d.uploader != nil && d.video != nil {
 			previewID := d.timelapsePreviewID(ctx, id, clip)
 			preview := d.uploader.previewForReply(ctx, wait, previewID, thumbnail, clip.Gcode, d.video.currentToken())
 			if preview.URL != "" {

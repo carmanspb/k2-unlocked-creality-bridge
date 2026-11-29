@@ -269,3 +269,34 @@ func (b *unusablePreviewBody) Close() error {
 	b.closed = true
 	return nil
 }
+
+func TestTimelapseHistoryUsesHostedCoverWithFilePreviews(t *testing.T) {
+	const root = "timelapse"
+	const coverURL = "https://fixture.oss-cn-shanghai.aliyuncs.com/sample/preview.png"
+	cfg := registration.Config{
+		StateDir: t.TempDir(),
+		Cloud:    registration.CloudConfig{FilePreviews: true},
+		Printer:  registration.PrinterConfig{MediaBaseURL: "http://media.invalid", TimelapseRoot: root},
+	}
+	clip := timelapseFile{
+		gcodeFile: gcodeFile{Path: "sample.mp4", Size: 128, Modified: 1},
+		Gcode:     "sample.gcode",
+		cover:     "sample.png",
+	}
+	id := mediaRecordID(root, clip.gcodeFile)
+	uploader := newTimelapseUploads(cfg, http.DefaultClient, nil)
+	defer uploader.close()
+	uploader.previews[id] = cloudPreview{ID: "fixture-print", URL: coverURL}
+	d := &rpcDispatcher{cfg: cfg, uploader: uploader, video: newCloudVideo("global", "")}
+	ctx := context.Background()
+	item := d.timelapseItem(ctx, ctx, root, clip)
+	media := item["elapsefiles"].([]map[string]any)[0]
+	if item["printId"] != "fixture-print" || media["upload"] != 0 {
+		t.Fatalf("unexpected print identity or upload flag: %v, %v", item["printId"], media["upload"])
+	}
+	for _, field := range []string{"thumbnail", "cxy_thumbnail", "preview"} {
+		if item[field] != coverURL || media[field] != coverURL {
+			t.Errorf("%s did not use the hosted cover in both job and clip", field)
+		}
+	}
+}
