@@ -267,7 +267,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			return controlReply(false), nil, true
 		}
 		var preparation [][]byte
-		if string(params["enableSelfTest"]) == "1" {
+		if params["enableSelfTest"] != nil && d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" {
 			reply, attrs, _ := d.preparationOptions(ctx, map[string]json.RawMessage{"enableSelfTest": params["enableSelfTest"]})
 			if string(reply) != string(controlReply(true)) {
 				return controlReply(false), nil, true
