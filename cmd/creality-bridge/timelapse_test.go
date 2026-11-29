@@ -163,8 +163,10 @@ func TestTimelapseControlRejectsMissingReferenceBeforeBackendLookup(t *testing.T
 func TestTimelapseRemovalSelectsClipByURLForSharedCloudPrintID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list" && r.URL.Query().Get("root") == "gcodes":
+			fmt.Fprint(w, `{"result":[{"path":"part.gcode","size":512,"modified":3,"permissions":"r"}]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list":
-			fmt.Fprint(w, `{"result":[{"path":"first.mp4","size":100,"modified":1,"permissions":"rw"},{"path":"second.mp4","size":100,"modified":2,"permissions":"rw"}]}`)
+			fmt.Fprint(w, `{"result":[{"path":"first.mp4","size":100,"modified":1,"permissions":"rw","gcode_file":"part.gcode"},{"path":"second.mp4","size":100,"modified":2,"permissions":"rw","gcode_file":"part.gcode"}]}`)
 		case r.Method == http.MethodDelete && r.URL.Path == "/server/files/timelapse/second.mp4":
 			fmt.Fprint(w, `{"result":{"action":"delete_file","item":{"root":"timelapse","path":"second.mp4"}}}`)
 		default:
@@ -180,11 +182,11 @@ func TestTimelapseRemovalSelectsClipByURLForSharedCloudPrintID(t *testing.T) {
 	cfg := registration.Config{StateDir: t.TempDir(), Printer: registration.PrinterConfig{
 		TimelapseRoot: "timelapse", MediaBaseURL: "https://media.example.invalid",
 	}}
+	cfg.Cloud.FilePreviews = true
 	uploader := newTimelapseUploads(cfg, backend.client, nil)
-	for i, name := range []string{"first.mp4", "second.mp4"} {
-		id := mediaRecordID("timelapse", gcodeFile{Path: name, Size: 100, Modified: float64(i + 1)})
-		uploader.previews[id] = cloudPreview{ID: "fixture-shared-job"}
-	}
+	id := mediaRecordID("gcodes", gcodeFile{Path: "part.gcode", Size: 512, Modified: 3})
+	uploader.previews[id] = cloudPreview{ID: "fixture-shared-job"}
+
 	d := rpcDispatcher{cfg: cfg, backend: backend, uploader: uploader}
 	if !d.timelapseControl(context.Background(), json.RawMessage(`{"cmd":"remove","printId":"fixture-shared-job","file":"https://media.example.invalid/timelapse/second.mp4"}`)) {
 		t.Fatal("second clip could not be selected by its URL")

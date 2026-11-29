@@ -133,7 +133,10 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			var history struct {
 				Content []struct {
 					PrintID, GcodeName, Start, End string
-					Elapsefiles                    []struct{ File, Thumbnail string }
+					Elapsefiles                    []struct {
+						File, Thumbnail, Preview string
+						CxyThumbnail             string `json:"cxy_thumbnail"`
+					}
 				}
 			}
 			if json.Unmarshal(reply, &history) != nil || len(history.Content) != 1 || len(history.Content[0].Elapsefiles) != 1 {
@@ -144,6 +147,9 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				t.Fatalf("timelapse job metadata did not match the reference: %s", reply)
 			}
 			clip := job.Elapsefiles[0]
+			if clip.Thumbnail != "/mnt/UDISK/creality/local_gcode/original/fixture_cube.png" || clip.Preview != clip.Thumbnail {
+				t.Fatalf("unexpected app timelapse preview: %+v", clip)
+			}
 			if clip.File != endpoint.Media+"/fixture_timelapse.mp4" {
 				t.Fatalf("unexpected app timelapse URL: %s", clip.File)
 			}
@@ -151,7 +157,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				url, mediaType, byteRange string
 				status                    int
 			}{
-				{clip.Thumbnail, "image/png", "", http.StatusOK},
+				{clip.CxyThumbnail, "image/png", "", http.StatusOK},
 				{clip.File, "video/mp4", "", http.StatusOK},
 				{clip.File, "video/mp4", "bytes=0-15", http.StatusPartialContent},
 			} {

@@ -129,7 +129,7 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 	}
 	item := map[string]any{"printId": id, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
 		"elapsefiles": []map[string]any{media}}
-	var thumbnail string
+	var thumbnail, localPreview string
 	if clip.cover != "" {
 		thumbnail, _ = url.JoinPath(d.cfg.Printer.MediaBaseURL, root, (&url.URL{Path: clip.cover}).EscapedPath())
 	}
@@ -138,12 +138,16 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
 		if thumbnail == "" {
 			_, thumbnail = d.preview(ctx, clip.Gcode)
+			if thumbnail != "" {
+				localPreview = cloudStockThumbnailPath(clip.Gcode)
+			}
 		}
 		if thumbnail != "" && d.cfg.Cloud.TimelapseUpload && d.uploader != nil && d.video != nil {
-			preview := d.uploader.previewForReply(ctx, wait, id, thumbnail, clip.Gcode, d.video.currentToken())
+			previewID := d.timelapsePreviewID(ctx, id, clip)
+			preview := d.uploader.previewForReply(ctx, wait, previewID, thumbnail, clip.Gcode, d.video.currentToken())
 			if preview.URL != "" {
 				item["printId"] = preview.ID
-				thumbnail = preview.URL
+				thumbnail, localPreview = preview.URL, preview.URL
 				for _, field := range []string{"preview", "cxy_thumbnail"} {
 					item[field], media[field] = preview.URL, preview.URL
 				}
@@ -162,8 +166,29 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 	if thumbnail != "" {
 		item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
 		item["cxy_thumbnail"], media["cxy_thumbnail"] = thumbnail, thumbnail
+		if localPreview != "" {
+			for _, field := range []string{"thumbnail", "preview"} {
+				item[field], media[field] = localPreview, localPreview
+			}
+		}
 	}
 	return item
+}
+
+// The reference uses the G-code's hosted print record for a timelapse that uses its cover.
+func (d *rpcDispatcher) timelapsePreviewID(ctx context.Context, clipID string, clip timelapseFile) string {
+	if !d.cfg.Cloud.FilePreviews || clip.cover != "" || !relativeFile(clip.Gcode) {
+		return clipID
+	}
+	files, err := d.backend.gcodeCatalog(ctx)
+	if err == nil {
+		for _, file := range files {
+			if file.Path == clip.Gcode {
+				return mediaRecordID("gcodes", file)
+			}
+		}
+	}
+	return clipID
 }
 
 func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessage) bool {
@@ -192,11 +217,12 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 	}
 	for _, clip := range files {
 		localID := mediaRecordID(root, clip.gcodeFile)
-		if (localID != id && (d.uploader == nil || !d.uploader.previewMatches(localID, id))) || (!upload && !strings.Contains(clip.Permissions, "w")) {
+		clipURL, err := d.clipURL(root, clip)
+		if err != nil || target != clipURL || (!upload && !strings.Contains(clip.Permissions, "w")) {
 			continue
 		}
-		clipURL, err := d.clipURL(root, clip)
-		if err != nil || target != clipURL {
+		if localID != id && (d.uploader == nil ||
+			(!d.uploader.previewMatches(localID, id) && !d.uploader.previewMatches(d.timelapsePreviewID(ctx, localID, clip), id))) {
 			continue
 		}
 		if upload {

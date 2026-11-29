@@ -426,7 +426,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		}
 		if app || stock {
 			if _, image := d.preview(ctx, file.Path); image != "" {
-				stockPath := "/mnt/UDISK/creality/local_gcode/original/" + strings.TrimSuffix(file.Path, path.Ext(file.Path)) + ".png"
+				stockPath := cloudStockThumbnailPath(file.Path)
 				reference := "humbnail/" + stockPath
 				if app && legacyPath && !strings.ContainsAny(reference, ":;") {
 					fmt.Fprintf(&appRecords, "/local:%s:%d::%d::%s;", file.Path, file.Size, timestamp, reference)
@@ -484,7 +484,16 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 			"pFileList": rows, "page_size": len(rows), "total_page": catalog["total_page"],
 			"retGcodeFileInfo2": native,
 		}
-		nativeAttrs, err := json.Marshal(catalog)
+		stockRows := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			stockRows = append(stockRows, map[string]any{
+				"name": row["name"], "path": row["path"], "file_size": row["file_size"],
+				"file_create_time": row["file_create_time"], "thumbnail": row["thumbnail"],
+			})
+		}
+		nativeAttrs, err := json.Marshal(map[string]any{
+			"pFileList": stockRows, "page_size": catalog["page_size"], "total_page": catalog["total_page"],
+		})
 		if err != nil || len(nativeAttrs) > maxRPCBody {
 			return controlReply(false), nil
 		}
@@ -505,6 +514,10 @@ func legacyCatalogPaths(files []gcodeFile) bool {
 	return !slices.ContainsFunc(files, func(file gcodeFile) bool {
 		return strings.ContainsAny(file.Path, ":;")
 	})
+}
+
+func cloudStockThumbnailPath(name string) string {
+	return "/mnt/UDISK/creality/local_gcode/original/" + strings.TrimSuffix(name, path.Ext(name)) + ".png"
 }
 
 func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, string) {

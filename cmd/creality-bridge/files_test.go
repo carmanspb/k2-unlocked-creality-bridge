@@ -93,7 +93,7 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 	d.cfg.Cloud.FilePreviews = true
 	_, reply, attrs = d.dispatch(ctx, requestPrefix+"99", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
 	if json.Unmarshal(reply, &page) != nil || len(page.PFileList) != 1 || page.PFileList[0].ThumbnailURL != bridgePreview ||
-		len(attrs) != 2 || !bytes.Contains(attrs[0], []byte(bridgePreview)) || !bytes.Contains(attrs[1], []byte(bridgePreview)) {
+		len(attrs) != 2 || !bytes.Contains(attrs[0], []byte(bridgePreview)) || bytes.Contains(attrs[1], []byte(bridgePreview)) {
 		t.Fatalf("hosted catalog reply=%s attrs=%s", reply, attrs)
 	}
 	for i, message := range []string{
