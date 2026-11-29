@@ -1,0 +1,160 @@
+{
+  "profile": "tk",
+  "setup": "Start an active simulated print with heater and speed reporting enabled.",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/1",
+      "body": {
+        "method": "set",
+        "params": {
+          "pause": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/1",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "state": 5
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/2",
+      "body": {
+        "method": "set",
+        "params": {
+          "pause": 0
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/2",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "state": 1
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/3",
+      "body": {
+        "method": "set",
+        "params": {
+          "nozzleTemp2": 210
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/3",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "nozzleTemp2": 210
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/4",
+      "body": {
+        "method": "set",
+        "params": {
+          "setFeedratePct": 110
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/4",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "curFeedratePct": 110
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/5",
+      "body": {
+        "method": "set",
+        "params": {
+          "modelFanPct": 101
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/5",
+      "body": {
+        "code": -1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/6",
+      "body": {
+        "method": "set",
+        "params": {
+          "stop": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/6",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "state": 4
+      },
+      "match": "subset"
+    }
+  ]
+}

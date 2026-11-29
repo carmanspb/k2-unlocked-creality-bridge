@@ -1,0 +1,110 @@
+{
+  "profile": "tk-app",
+  "setup": "Seed one clip and pretend the media storage fixture authorizes upload as record video-1. The harness supplies a private test token and waits for the simulated upload before querying again.",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/51",
+      "body": {
+        "method": "get",
+        "params": {
+          "getElapseInfor": 1,
+          "pageNo": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/51",
+      "body": {
+        "cmd": "getElapseInfor",
+        "pageNo": 1,
+        "total_pages": 1,
+        "totalPrint": 1,
+        "content": [
+          {
+            "printId": "job-51",
+            "thumbnail": "https://media.example.invalid/bracket.png",
+            "elapsefiles": [
+              {
+                "file": "https://media.example.invalid/bracket.mp4",
+                "name": "bracket.mp4",
+                "duration": 3,
+                "size": 20480,
+                "upload": 0,
+                "thumbnail": "https://media.example.invalid/bracket.png"
+              }
+            ]
+          }
+        ]
+      },
+      "match": "subset"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/52",
+      "body": {
+        "method": "set",
+        "params": {
+          "ctrlVideoFiles": {
+            "cmd": "upload",
+            "printId": "job-51",
+            "file": "https://media.example.invalid/bracket.mp4",
+            "token": "fixture-token"
+          }
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/52",
+      "body": {
+        "code": 0
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/53",
+      "body": {
+        "method": "get",
+        "params": {
+          "getElapseInfor": 1,
+          "pageNo": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/53",
+      "body": {
+        "cmd": "getElapseInfor",
+        "pageNo": 1,
+        "total_pages": 1,
+        "totalPrint": 1,
+        "content": [
+          {
+            "printId": "job-51",
+            "thumbnail": "https://media.example.invalid/bracket.png",
+            "elapsefiles": [
+              {
+                "file": "https://media.example.invalid/bracket.mp4",
+                "name": "bracket.mp4",
+                "duration": 3,
+                "size": 20480,
+                "upload": 1,
+                "thumbnail": "https://media.example.invalid/bracket.png",
+                "cloudElapseVideoId": "video-1",
+                "cloudElapseVideold": "video-1"
+              }
+            ]
+          }
+        ]
+      },
+      "match": "subset"
+    }
+  ]
+}

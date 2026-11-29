@@ -1,0 +1,70 @@
+# Printer status and controls
+
+Status arrives separately from command replies. The examples here use Cloud MQTT topics and the [command envelope](commands.md). JSON examples use synthetic values.
+
+## Print state
+
+The TK job profile sends job identity and state as attributes, and percentage and elapsed seconds as telemetry. This is a sample during a print.
+
+| Publication | JSON |
+| --- | --- |
+| Attributes | `{"state":1,"print":"bracket.gcode","layer":12}` |
+| Telemetry | `[{"printProgress":40,"printJobTime":620}]` |
+
+| `state` | Meaning in the TK job profile |
+| --- | --- |
+| 0 | Idle |
+| 1 | Printing |
+| 2 | Complete |
+| 3 | Failed |
+| 4 | Cancelled |
+| 5 | Paused |
+
+`connect` is a separate availability attribute. `connect:0` has been exercised for an unavailable backend. Remaining-time and full printer fault payloads need more validation.
+
+## Pause, resume, and stop
+
+Publish requests on the RPC request topic. Replies use the same ID on the RPC response topic. For a stock control success reply, the known shape is `{"code":0,"msg":"success"}`. The TK control acknowledgment uses `{"code":0}`. A state update reports the resulting transition.
+
+| Action | Request |
+| --- | --- |
+| Pause | `{"method":"set","params":{"pause":1}}` |
+| Resume | `{"method":"set","params":{"pause":0}}` |
+| Stop | `{"method":"set","params":{"stop":1}}` |
+
+See [Print files](print-files.md) for local job start and Cloud-supplied print files.
+
+## Temperature, speed, fans, and light
+
+Send the listed key and value under `params` in a `set` RPC. For example, setting the side fan to 50 percent uses `{"method":"set","params":{"auxiliaryFanPct":50}}`.
+
+| Control | Request key and example value | Reported field |
+| --- | --- | --- |
+| Nozzle target | `nozzleTemp2: 210` | Current `nozzleTemp`, target `nozzleTemp2` |
+| Bed target | `bedTemp2: 60` | Current `bedTemp`, target `bedTemp2` |
+| Chamber target | `boxTemp2: 35` | Current `boxTemp`, target `boxTemp2` |
+| Print speed override | `setFeedratePct: 110` | `curFeedratePct` |
+| Model or part cooling fan | `modelFanPct: 75` | `modelFanPct` |
+| Back or chamber exhaust fan | `caseFanPct: 40` | `caseFanPct` |
+| Side or auxiliary fan | `auxiliaryFanPct: 50` | `auxiliaryFanPct` |
+| Chamber light | `led: 1` for on, `led: 0` for off | `led_state` |
+
+Temperatures are integer degrees Celsius. Fan settings are integer percentages from 0 to 100. `fan` is also a model-fan percentage key exercised in PC app tests. Exact fan labels and availability depend on the model. Intermediate LED brightness and preset speed-mode behavior need separate validation.
+
+## Reading a status update
+
+The status topics can carry a subset of fields. This example is an attribute update after a fan, speed, or light change.
+
+```json
+{"curFeedratePct":110,"modelFanPct":75,"caseFanPct":40,"auxiliaryFanPct":50,"led_state":1}
+```
+
+Fan percentages and LED state describe reported settings. This example contains no measured fan RPM. During temperature changes, compare the target attribute to the measured value in telemetry. A successful target reply can arrive while the heater is still warming up.
+
+## Verified control and status paths
+
+PC tests exercised pause, resume, stop, temperature targets, speed, fans, and light. Job-state tests covered idle, printing, pause, resume, completion, failure, and cancellation. The tests also checked current versus target heater values and fan and LED reporting. On a configured chamber, its current reading and target follow the chamber fields in the table above.
+
+The stock and TK stop handlers both accepted `stop:1` for cancellation. The tested TK parser accepted `0` and `2` as no-ops. PC tests also covered cancellation while a Cloud print transfer was pending. A successful stop response is an acknowledgment. The eventual cancelled state is reported through job status.
+
+PC tests also exercised `setFlowratePct` as a percentage control. Speed and flow are different settings. A successful speed command produces a speed reading in `curFeedratePct`.

@@ -1,0 +1,41 @@
+# Video signaling
+
+MQTT can deliver a video token to the device in a `set` RPC under `jwtToken`. The TK compatibility profile also accepts `token` and supports token delivery as a shared attribute. An RPC gets a correlated reply. A shared-attribute update carries no RPC ID.
+
+Cloud video signaling uses a secure WebSocket. The client sends a `join` action with `clientCtx` metadata and a token under `token.jwtToken`. SDP and ICE travel in signaling messages. Preserve field casing when implementing the codec. In the documented `ice_msg` exchange, incoming messages use `sdpMessage` and outgoing answers use `sdpmessage`.
+
+The envelopes below record offer, answer, and ICE roles exercised in PC tests. Relay selection and behavior across client versions are separate verification points.
+
+## Message sequence
+
+1. The Cloud delivers the video token by RPC or, in the TK profile, as a shared attribute.
+2. The device opens a signaling connection. A known WebSocket route has the form `/api/cxy/ws/webrtc/signal/push/<device-name>`. The route parameter's exact identity rules still need validation across profiles.
+3. The signaling exchange carries a join, SDP, and ICE data. A successful MQTT reply confirms receipt of the token. SDP and ICE establish the separate peer session.
+
+This example shows the token RPC shape with a placeholder value.
+
+```json
+{"method":"set","params":{"jwtToken":"example-token"}}
+```
+
+A PC app flow also exercised `{"method":"set","params":{"livestream":1}}` and the corresponding off value `0`. Match control and signaling fields to the target client version before treating these as one universal sequence.
+
+## Signaling envelopes
+
+PC tests covered a signaling join, an H.264 WebRTC offer, ICE candidates, an answer addressed to the peer, media delivery, and cleanup. Live playback was also confirmed in Creality Cloud.
+
+| Message | Fields |
+| --- | --- |
+| Join | `action:"join"`, `to:"server"`, `token.jwtToken`, and `clientCtx` with `device_brand`, `os_version`, `platform_type`, and `app_version` |
+| Incoming offer | `action:"ice_msg"`, `from`, and `sdpMessage` with `type:"offer"` and `data.type` and `data.sdp` |
+| Incoming ICE candidate | `action:"ice_msg"`, `from`, and `sdpMessage` with `type:"candidate"` and `data.candidate`, `data.sdpMid`, and `data.sdpMLineIndex` |
+| Outgoing answer | `action:"ice_msg"`, `to`, and `sdpmessage` with `type:"answer"` and `data.type` and `data.sdp` |
+| Peer status | `action:"push_state"`, `to:"server"`, and `pushState.pcPool` entries with `clientId`, `iceState`, and `connectedTime` |
+
+The answer envelope below uses a placeholder for the SDP body.
+
+```json
+{"action":"ice_msg","to":"example-peer","sdpmessage":{"type":"answer","data":{"type":"answer","sdp":"<SDP answer>"}}}
+```
+
+The session also accepts ICE server information in the signaling exchange. A successful Cloud video test verifies playback for the tested client and network. It does not identify whether a TURN relay was selected.

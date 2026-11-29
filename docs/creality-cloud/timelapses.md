@@ -1,0 +1,84 @@
+# Timelapses
+
+Timelapse history is a paginated MQTT query. The reply carries JSON metadata and media references. The image and video bytes are fetched separately.
+
+```json
+{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}
+```
+
+The correlated reply is a top-level data object. This example shows fields exercised in the PC workflow.
+
+```json
+{
+  "cmd": "getElapseInfor",
+  "sn": "EXAMPLE-DEVICE",
+  "pageNo": 1,
+  "total_pages": 1,
+  "totalPrint": 1,
+  "content": [
+    {
+      "printId": "example-job",
+      "gcodeFile": "bracket.gcode",
+      "gcodeName": "Bracket",
+      "start": "2026-11-28_12-00-00",
+      "end": "2026-11-28_12-02-00",
+      "thumbnail": "https://media.example.invalid/bracket.png",
+      "elapsefiles": [
+        {
+          "file": "https://media.example.invalid/bracket.mp4",
+          "name": "bracket.mp4",
+          "duration": 3,
+          "size": 20480,
+          "upload": 0,
+          "thumbnail": "https://media.example.invalid/bracket.png"
+        }
+      ]
+    }
+  ]
+}
+```
+
+The PC workflow uses a PNG print preview as the cover and an MP4 clip for playback. Preview references can appear at job and clip level. A local clip uses the advertised media URL in `file`, which the viewer must be able to reach. Uploaded records can include a Cloud identifier in `cloudElapseVideoId` and the compatibility spelling `cloudElapseVideold`. The exact Cloud playback URL exchange and the app's separate save/download behavior still need validation.
+
+## Upload or remove a clip
+
+The request carries a job reference and the clip reference supplied in the list. Upload may also carry a video-operation token. The example intentionally omits credentials.
+
+```json
+{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":"example-job","file":"https://media.example.invalid/bracket.mp4"}}}
+```
+
+Use `cmd: "remove"` for the remove variant. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
+
+The tested Cloud upload flow sends JSON to `/api/cxy/v2/device/preSubmitTimelapse`. This example shows the request body. The digest and device identity are placeholders.
+
+```json
+{
+  "mac": "020000000001",
+  "printId": "",
+  "deviceName": "example-device",
+  "md5": "00000000000000000000000000000000",
+  "manually": true,
+  "name": "bracket.mp4",
+  "size": 20480
+}
+```
+
+The response provides `result.enough`, `result.vodCredential`, and `result.createUploadVideoRequest`. The subsequent video-storage authorization returns `UploadAddress`, `UploadAuth`, and `VideoId`. The file transfer is an object-storage PUT with MIME type `video/mp4`. The tested workflow associates the Cloud record returned during authorization with the timelapse listing. Token values and temporary storage credentials remain private.
+
+## Read the reply by level
+
+| Location | Fields and meaning |
+| --- | --- |
+| History reply | `pageNo`, `total_pages`, and `totalPrint` describe pagination. `content` contains the print records. |
+| Print record | `printId` identifies the job. `gcodeFile` and `gcodeName` label it. `start` and `end` use the illustrated date/time strings. Timezone interpretation is unverified. |
+| Clip record | `file` is the media reference, `name` the filename, `duration` the clip length, `size` the byte count, and `upload` the upload status. |
+| Cover reference | `thumbnail` can appear both on the print and on each clip. A Cloud preview URL can also appear as `preview` or `cxy_thumbnail`. |
+
+The clip URL and the cover URL identify different objects. The history reply carries neither object body. The exact HTTP headers required for seeking or downloading Cloud-hosted clips are still unverified.
+
+## Verified exchange and follow-up
+
+Cloud testing confirmed timelapse covers and playback. PC tests covered history and upload, plus a removal followed by a history response that no longer listed the clip.
+
+For upload, `ctrlVideoFiles` acknowledges the request before the transfer finishes. Query history again to observe an uploaded clip with `upload:1` and a Cloud video record identifier. The original local clip reference and the Cloud record identifier carry different information. Web playback or upload acceptance does not establish the mobile app's separate save/download request.
