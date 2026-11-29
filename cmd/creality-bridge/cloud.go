@@ -310,7 +310,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		probe := controls
 		probe.NativeCFS = true
 		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
-		_, controls.NativeCFS = attrs["cfsList"]
+		_, controls.NativeCFS = attrs["autoRefill"]
 		if errors.Is(err, errMoonrakerUnavailable) {
 			attrs = map[string]any{"connect": 0}
 		}
@@ -333,7 +333,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				if chamberErr == nil {
 					chamber = found
 					attrs, telemetry = report, readings
-					_, controls.NativeCFS = attrs["cfsList"]
+					_, controls.NativeCFS = attrs["autoRefill"]
 				} else {
 					backendReady = false
 				}

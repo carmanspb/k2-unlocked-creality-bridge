@@ -325,7 +325,13 @@ func validCFSPreloadSettings(raw map[string]int) map[string]int {
 }
 
 func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawMessage) []byte {
-	if !d.cfg.Printer.Controls.NativeCFS || len(params) != 1 {
+	if len(params) != 1 {
+		return controlReply(false)
+	}
+	if !d.cfg.Printer.Controls.NativeCFS {
+		if d.cfg.Printer.Controls.PeripheralProfile == "native-k2" && (params["cfsList"] != nil || params["cId"] != nil) {
+			return d.readOpenCFS(ctx, params)
+		}
 		return controlReply(false)
 	}
 	if raw, exists := params["cId"]; exists {

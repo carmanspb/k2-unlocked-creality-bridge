@@ -174,3 +174,8 @@ With native CFS status enabled, a running Moonraker load or change reports `feed
 When the backend provides an explicit operation percentage and target, the bridge also publishes `feedStateProgress` and `feedStateTemp2`. The PC emulator supplies both and reproduces the reference's 0% while active and 100% after completion. A native step's travelled distance describes that step, so the bridge leaves the overall percentage absent when the backend reports only step-level progress.
 
 The PC emulator exposes preloading settings through the Moonraker-style `box.cloud_cfs_settings` field. The bridge includes those values in `cfsInfo`. With the stock K2 peripheral profile and native CFS enabled, it forwards `cAutoFeed` and `cSelfTest` writes through the reference's bounded preloading commands when the backend advertises the corresponding fields. `cAutoUpdateFilament` is read-only through this interface. The native Klipper backend currently does not advertise these extra settings.
+
+
+## OpenKlipper inventory
+
+With the `native-k2` commands profile, the bridge can read an OpenKlipper backend that exposes `k2_cfs` and `hark_cfs_slots`. It uses the controller for online state, selection, humidity, and temperature, and the slot object for filament profiles. It reports slots A–D as T1A–T1D and slot E as the external holder. Inventory and slot-detail requests are read-only for this backend. Refill, RFID refresh, material edits, and load/unload require separate command mappings.

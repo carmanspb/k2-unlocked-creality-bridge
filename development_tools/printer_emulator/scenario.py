@@ -299,8 +299,9 @@ class PrinterScenario(PCSimulatorTransport):
             }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
-        if path == '/printer/objects/query' and valid_status_query(params) and self.inactive_peripherals.intersection(params):
-            params = {key: value for key, value in params.items() if key not in self.inactive_peripherals}
+        unavailable = self.inactive_peripherals | {'k2_cfs', 'hark_cfs_slots'}
+        if path == '/printer/objects/query' and valid_status_query(params) and unavailable.intersection(params):
+            params = {key: value for key, value in params.items() if key not in unavailable}
             if not params:
                 return {'result': {'status': {}}}
         return await super().get(path,params)

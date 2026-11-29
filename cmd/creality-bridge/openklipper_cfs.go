@@ -1,0 +1,121 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"strconv"
+)
+
+const openCFSFields = "fitted,online,humidity,temperature,active_slot"
+
+type openCFSStatus struct {
+	Fitted, Online        *bool
+	Humidity, Temperature *float64
+	ActiveSlot            string `json:"active_slot"`
+}
+
+type openCFSSlot struct {
+	Type, Name, Brand, Color string
+	Loaded                   *bool
+	MinTemp                  *int     `json:"min_temp"`
+	MaxTemp                  *int     `json:"max_temp"`
+	PressureAdvance          *float64 `json:"pressure_advance"`
+}
+
+type openCFS struct {
+	Box     openCFSStatus `json:"k2_cfs"`
+	Profile struct {
+		Slots map[string]openCFSSlot
+	} `json:"hark_cfs_slots"`
+}
+
+func (s openCFS) inventory() (map[string]any, map[string]any) {
+	if s.Box.Fitted == nil || s.Box.Online == nil || len(s.Profile.Slots) == 0 {
+		return nil, nil
+	}
+	boxes := make([]map[string]any, 0, 1)
+	var physical nativeCFS
+	selected := s.Box.ActiveSlot
+	if *s.Box.Fitted && *s.Box.Online {
+		ports := make([]map[string]any, 0, 4)
+		for _, letter := range []string{"A", "B", "C", "D"} {
+			slot, ok := s.Profile.Slots[letter]
+			if !ok {
+				return nil, nil
+			}
+			ports = append(ports, slot.port("T1"+letter, selected == letter, false))
+		}
+		box := map[string]any{"portList": ports}
+		if h := s.Box.Humidity; h != nil && *h >= 0 && *h <= 100 {
+			box["humidity"] = int(*h)
+		}
+		if t := s.Box.Temperature; t != nil && *t >= -100 && *t <= 150 {
+			box["cfsTemp"] = cfsWireDecimal(*t)
+			physical.Boxes = []nativeCFSBox{{Address: 1, Temperature: t}}
+		}
+		boxes = append(boxes, box)
+	}
+	result := map[string]any{"cfsList": boxes}
+	if slot, ok := s.Profile.Slots["E"]; ok {
+		result["rackFilament"] = slot.port("R1A", selected == "E", true)
+	}
+	return result, physical.legacyBoxes(boxes)
+}
+
+func (s openCFSSlot) port(id string, selected, external bool) map[string]any {
+	index := 0
+	slot := nativeCFSSlot{Index: &index, External: external, Brand: s.Brand, Name: s.Name, Material: s.Type, Color: s.Color}
+	if !external {
+		slot.Present = s.Loaded
+	}
+	port := (nativeCFS{}).port(id, slot)
+	port["selected"] = selected
+	return port
+}
+
+func (d *rpcDispatcher) readOpenCFS(ctx context.Context, params map[string]json.RawMessage) []byte {
+	var status openCFS
+	if err := d.backend.query(ctx, url.Values{"k2_cfs": {openCFSFields}, "hark_cfs_slots": {"slots"}}, &status); err != nil {
+		return controlReply(false)
+	}
+	inventory, _ := status.inventory()
+	if inventory == nil {
+		return controlReply(false)
+	}
+	if string(params["cfsList"]) == "1" {
+		return rpcDataReply(inventory)
+	}
+	var id string
+	if json.Unmarshal(params["cId"], &id) != nil {
+		return controlReply(false)
+	}
+	var key string
+	switch id {
+	case "R1A", "T0A":
+		key = "E"
+	case "T1A", "T1B", "T1C", "T1D":
+		if !*status.Box.Fitted || !*status.Box.Online {
+			return controlReply(false)
+		}
+		key = id[2:]
+	default:
+		return controlReply(false)
+	}
+	slot, ok := status.Profile.Slots[key]
+	if !ok {
+		return controlReply(false)
+	}
+	detail := slot.port(id, false, key == "E")
+	delete(detail, "attach")
+	delete(detail, "selected")
+	for name, value := range map[string]*int{"nozzleTempMin": slot.MinTemp, "nozzleTempMax": slot.MaxTemp} {
+		if value != nil && *value >= 0 && *value <= 500 {
+			detail[name] = strconv.Itoa(*value)
+		}
+	}
+	if value := slot.PressureAdvance; value != nil && *value >= 0 && *value <= 10 {
+		detail["cPressureAdvance"] = strconv.FormatFloat(*value, 'f', -1, 64)
+	}
+	return rpcDataReply(detail)
+}

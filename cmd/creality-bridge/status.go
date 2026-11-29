@@ -112,6 +112,10 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 			fields += ",cloud_cfs_settings"
 		}
 		objects.Set("box", fields)
+		if controls.PeripheralProfile == "native-k2" {
+			objects.Set("k2_cfs", openCFSFields)
+			objects.Set("hark_cfs_slots", "slots")
+		}
 	}
 	var status struct {
 		readiness
@@ -262,6 +266,24 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 			}
 		}
 	}
+	if _, nativeBox := attributes["autoRefill"]; !nativeBox && controls.NativeCFS && controls.PeripheralProfile == "native-k2" {
+		var open openCFS
+		if json.Unmarshal(extras["k2_cfs"], &open.Box) == nil &&
+			json.Unmarshal(extras["hark_cfs_slots"], &open.Profile) == nil {
+			if inventory, boxes := open.inventory(); inventory != nil {
+				present := 0
+				if *open.Box.Fitted && *open.Box.Online {
+					present = 1
+				}
+				attributes["cfsConnect"], attributes["cfsInsert"], attributes["multicolor"] = present, present, 1
+				attributes["boxsInfo"] = boxes
+				for key, value := range inventory {
+					attributes[key] = value
+				}
+			}
+		}
+	}
+
 	return attributes, telemetry, nil
 }
 
