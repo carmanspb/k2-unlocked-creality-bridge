@@ -84,7 +84,7 @@ func (m *moonraker) deleteFile(ctx context.Context, root, name string) bool {
 		reply.Result.Item.Root == root && reply.Result.Item.Path == name
 }
 
-func (m *moonraker) deleteGcodes(ctx context.Context, targets []json.RawMessage, prefix string) bool {
+func (d *rpcDispatcher) deleteGcodes(ctx context.Context, targets []json.RawMessage, prefix string) bool {
 	if len(targets) == 0 || len(targets) > 32 {
 		return false
 	}
@@ -98,7 +98,7 @@ func (m *moonraker) deleteGcodes(ctx context.Context, targets []json.RawMessage,
 		names = append(names, name)
 		seen[name] = true
 	}
-	files, err := m.gcodeCatalog(ctx)
+	files, err := d.backend.gcodeCatalog(ctx)
 	if err != nil {
 		return false
 	}
@@ -109,12 +109,38 @@ func (m *moonraker) deleteGcodes(ctx context.Context, targets []json.RawMessage,
 			return false
 		}
 	}
+	if !d.backend.canMutateGcodes(ctx, names) {
+		return false
+	}
 	for _, name := range names {
-		if !m.deleteFile(ctx, "gcodes", name) {
+		if ctx.Err() != nil {
+			return false
+		}
+		d.tkCatalog = nil
+		if !d.backend.deleteFile(ctx, "gcodes", name) {
 			return false
 		}
 	}
 	return true
+}
+
+func (m *moonraker) canMutateGcodes(ctx context.Context, names []string) bool {
+	var status struct {
+		PrintStats struct {
+			State    string
+			Filename *string
+		} `json:"print_stats"`
+	}
+	if m.query(ctx, url.Values{"print_stats": {"state,filename,print_duration,info"}}, &status) != nil {
+		return false
+	}
+	job := status.PrintStats
+	if _, valid := jobStates[job.State]; !valid || job.Filename == nil ||
+		(*job.Filename != "" && !relativeFile(*job.Filename)) {
+		return false
+	}
+	return (job.State != "printing" && job.State != "paused") ||
+		(*job.Filename != "" && !slices.Contains(names, *job.Filename))
 }
 
 func relativeFile(name string) bool {
@@ -260,7 +286,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			}
 		}
 		if _, ok := localFile(raw, "deletebox:"); ok {
-			if len(params) != 1 || !d.backend.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:") {
+			if len(params) != 1 || !d.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:") {
 				return controlReply(false), nil, true
 			}
 			reply, attrs := d.filePage(ctx, 0, true, false)
@@ -384,7 +410,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 	}
 	if raw, exists := params["deleteLocalFiles"]; exists && method == "set" {
 		var targets []json.RawMessage
-		if len(params) != 1 || json.Unmarshal(raw, &targets) != nil || !d.backend.deleteGcodes(ctx, targets, "") {
+		if len(params) != 1 || json.Unmarshal(raw, &targets) != nil || !d.deleteGcodes(ctx, targets, "") {
 			return controlReply(false), nil, true
 		}
 		reply, attrs := d.filePage(ctx, 0, true, false)

@@ -151,11 +151,15 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 
 func TestCloudLocalFileDeletion(t *testing.T) {
 	var deleted []string
+	var state atomic.Value
+	state.Store("printing")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list":
 			files := []gcodeFile{{Path: "sub/first #.gcode", Permissions: "rw"}, {Path: "second.gcode", Permissions: "rw"}, {Path: "read-only.gcode", Permissions: "r"}}
 			json.NewEncoder(w).Encode(map[string]any{"result": files[len(deleted):]})
+		case r.Method == http.MethodGet && r.URL.Path == "/printer/objects/query":
+			fmt.Fprintf(w, `{"result":{"status":{"print_stats":{"state":%q,"filename":"second.gcode"}}}}`, state.Load())
 		case r.Method == http.MethodDelete:
 			deleted = append(deleted, r.URL.Path)
 			fmt.Fprintf(w, `{"result":{"action":"delete_file","item":{"root":"gcodes","path":%q}}}`, strings.TrimPrefix(r.URL.Path, "/server/files/gcodes/"))
@@ -169,6 +173,12 @@ func TestCloudLocalFileDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	_, blocked, attrs := d.dispatch(context.Background(), requestPrefix+"20", false,
+		[]byte(`{"method":"set","params":{"deleteLocalFiles":["/local/sub/first #.gcode","/local/second.gcode"]}}`))
+	if string(blocked) != `{"code":-1}` || len(attrs) != 0 || len(deleted) != 0 {
+		t.Fatalf("batch containing active file was not rejected before deletion: %s", blocked)
+	}
+	state.Store("standby")
 	for i, tc := range []struct {
 		params string
 		reply  string
