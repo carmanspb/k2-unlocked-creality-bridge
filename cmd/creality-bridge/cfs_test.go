@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+)
+
+const nativeInventoryFixture = `{"result":{"status":{"box":{
+	"api_version":1,"api_revision":6,"data_ready":true,"driver_ready":true,
+	"loaded_slot":4,"runout_swap_enabled":true,
+	"boxes":[{"address":1,"online":true,"slots":[0,1,2,3],"humidity_pct":45.5,"temp_c":null}],
+	"slots":[{"index":1,"present":false},{"index":0,"present":true,"material":"PLA","color":"3366ff","rfid_percent":62},
+	         {"index":2,"present":true},{"index":3,"present":false},{"index":4,"external":true,"present":true}]
+}}}}`
+
+func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
+	queryCount, scriptCount := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/printer/objects/query":
+			queryCount++
+			if r.URL.Query().Get("box") != nativeCFSFields {
+				t.Error("unexpected inventory query")
+			}
+			fmt.Fprint(w, nativeInventoryFixture)
+		case "/printer/gcode/script":
+			scriptCount++
+			var req struct{ Script string }
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&req) != nil ||
+				req.Script != "_BOX_SET_RUNOUT_SWAP ENABLE=0" {
+				t.Error("unexpected refill command")
+			}
+			fmt.Fprint(w, `{"result":"ok"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
+		Printer: registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true, CFSModel: "MF003"}},
+	}}
+	ctx := context.Background()
+	for range 2 {
+		topic, body := dispatcher.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
+		var data struct {
+			Code       *int
+			AutoRefill int
+			Result     struct {
+				CFSList []struct {
+					Humidity int
+					PortList []map[string]any
+				}
+				RackFilament map[string]any
+			}
+		}
+		if topic != responsePrefix+"1" || json.Unmarshal(body, &data) != nil ||
+			data.Code == nil || *data.Code != 0 || data.AutoRefill != 1 || len(data.Result.CFSList) != 1 {
+			t.Fatalf("unexpected RPC reply: %s", body)
+		}
+		box, rack := data.Result.CFSList[0], data.Result.RackFilament
+		if box.Humidity != 45 || len(box.PortList) != 4 ||
+			box.PortList[0]["cId"] != "T1A" || box.PortList[0]["filamentProgress"] != .62 ||
+			box.PortList[0]["filamentsColor"] != "#FF3366FF" || box.PortList[0]["selected"] != false ||
+			rack["cId"] != "R1A" || rack["selected"] != true || rack["filamentProgress"] != nil {
+			t.Fatalf("incorrect inventory mapping: %s", body)
+		}
+	}
+	for range 2 {
+		_, reply := dispatcher.dispatch(ctx, requestPrefix+"2", false, []byte(`{"method":"set","params":{"autoRefill":0}}`))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("refill reply: %s", reply)
+		}
+	}
+	if queryCount != 3 || scriptCount != 1 {
+		t.Fatalf("queries=%d scripts=%d", queryCount, scriptCount)
+	}
+}
+
+func TestNativeCFSSnapshotRejectsNotReady(t *testing.T) {
+	refill := false
+	box := nativeCFS{Version: 1, Revision: 6, DriverReady: true, Refill: &refill}
+	if _, err := box.inventory(""); err == nil {
+		t.Fatal("accepted stale CFS inventory")
+	}
+	box.DataReady = true
+	index := 0
+	box.Slots = []nativeCFSSlot{{Index: &index, External: true, Present: &refill}}
+	inventory, err := box.inventory("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rack := inventory["rackFilament"].(map[string]any)
+	if _, present := rack["attach"]; present {
+		t.Fatal("converted native holder presence to filament attachment")
+	}
+}

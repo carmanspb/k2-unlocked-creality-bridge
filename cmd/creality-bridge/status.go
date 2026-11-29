@@ -55,7 +55,7 @@ type heaterReading struct {
 
 var jobStates = map[string]int{"standby": 0, "printing": 1, "complete": 2, "error": 3, "cancelled": 4, "paused": 5}
 
-func snapshot(ctx context.Context, backend *moonraker, chamber, profile string) (map[string]any, map[string]int, error) {
+func snapshot(ctx context.Context, backend *moonraker, chamber string, controls registration.ControlConfig) (map[string]any, map[string]int, error) {
 	objects := url.Values{
 		"webhooks": {"state"}, "print_stats": {"state,filename,print_duration,info"},
 		"virtual_sdcard": {"progress"}, "extruder": {"temperature,target"}, "heater_bed": {"temperature,target"},
@@ -63,7 +63,10 @@ func snapshot(ctx context.Context, backend *moonraker, chamber, profile string) 
 	if chamber != "" {
 		objects.Set(chamber, "temperature,target")
 	}
-	pins := peripheralQuery(objects, profile)
+	pins := peripheralQuery(objects, controls.PeripheralProfile)
+	if controls.NativeCFS {
+		objects.Set("box", nativeCFSFields)
+	}
 	var status struct {
 		readiness
 		PrintStats struct {
@@ -117,7 +120,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber, profile string) 
 		return nil, nil, err
 	}
 	var extras map[string]json.RawMessage
-	if (chamber != "" || profile != "") && json.Unmarshal(raw, &extras) != nil {
+	if (chamber != "" || controls.PeripheralProfile != "" || controls.NativeCFS) && json.Unmarshal(raw, &extras) != nil {
 		return nil, nil, errors.New("invalid Moonraker peripheral status")
 	}
 	if chamber != "" {
@@ -130,6 +133,16 @@ func snapshot(ctx context.Context, backend *moonraker, chamber, profile string) 
 		}
 	}
 	reportPeripherals(extras, pins, attributes, telemetry)
+	if controls.NativeCFS {
+		var box nativeCFS
+		if json.Unmarshal(extras["box"], &box) == nil {
+			if inventory, err := box.inventory(controls.CFSModel); err == nil {
+				for key, value := range inventory {
+					attributes[key] = value
+				}
+			}
+		}
+	}
 	return attributes, telemetry, nil
 }
 

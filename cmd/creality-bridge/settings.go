@@ -15,6 +15,15 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 	controls := d.cfg.Printer.Controls
 	var script string
 	switch key {
+	case "autoRefill":
+		if !d.cfg.Printer.Controls.NativeCFS || value > 1 {
+			return false
+		}
+		// Confirm the versioned box object is ready before forwarding the setting.
+		if _, err := d.backend.cfsInventory(ctx, d.cfg.Printer.Controls.CFSModel); err != nil {
+			return false
+		}
+		script = fmt.Sprintf("_BOX_SET_RUNOUT_SWAP ENABLE=%d", value)
 	case "nozzleTemp2", "bedTemp2", "boxTemp2":
 		object, format := "extruder", "M104 S%d"
 		switch key {

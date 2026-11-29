@@ -7,7 +7,9 @@
     "controls": {
       "peripheral_profile": "stock-k2",
       "max_speed_percent": 300,
-      "max_flow_percent": 200
+      "max_flow_percent": 200,
+      "native_cfs": true,
+      "cfs_model": "MF003"
     }
   },
   "cloud": {

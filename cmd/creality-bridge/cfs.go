@@ -1,0 +1,162 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+)
+
+const nativeCFSFields = "api_version,api_revision,data_ready,driver_ready,boxes,slots,loaded_slot,runout_swap_enabled"
+
+type nativeCFS struct {
+	Version     int   `json:"api_version"`
+	Revision    int   `json:"api_revision"`
+	DataReady   bool  `json:"data_ready"`
+	DriverReady bool  `json:"driver_ready"`
+	Refill      *bool `json:"runout_swap_enabled"`
+	LoadedSlot  *int  `json:"loaded_slot"`
+	Boxes       []nativeCFSBox
+	Slots       []nativeCFSSlot
+}
+
+type nativeCFSBox struct {
+	Address     int
+	Online      bool
+	Slots       []int
+	Humidity    *float64 `json:"humidity_pct"`
+	Temperature *float64 `json:"temp_c"`
+}
+
+type nativeCFSSlot struct {
+	Index       *int
+	Present     *bool
+	External    bool
+	Material    string
+	Color       string
+	RFIDPercent *float64 `json:"rfid_percent"`
+}
+
+func (m *moonraker) cfsInventory(ctx context.Context, model string) (map[string]any, error) {
+	var status struct{ Box nativeCFS }
+	if err := m.query(ctx, url.Values{"box": {nativeCFSFields}}, &status); err != nil {
+		return nil, err
+	}
+	return status.Box.inventory(model)
+}
+
+func (c nativeCFS) inventory(model string) (map[string]any, error) {
+	invalid := errors.New("native CFS status is unavailable or incompatible")
+	if c.Version != 1 || c.Revision < 6 || !c.DataReady || !c.DriverReady || c.Refill == nil ||
+		len(c.Boxes) > 4 || len(c.Slots) > 17 {
+		return nil, invalid
+	}
+	slots := make(map[int]nativeCFSSlot, len(c.Slots))
+	rack := map[string]any{}
+	for _, slot := range c.Slots {
+		if slot.Index == nil || *slot.Index < 0 || *slot.Index > 16 {
+			return nil, invalid
+		}
+		index := *slot.Index
+		if _, duplicate := slots[index]; duplicate {
+			return nil, invalid
+		}
+		slots[index] = slot
+		if slot.External {
+			if len(rack) != 0 {
+				return nil, invalid
+			}
+			rack = c.port("R1A", slot)
+			// The native rack present flag describes the holder, not a filament sensor.
+			if c.LoadedSlot != nil && *c.LoadedSlot == index {
+				rack["attach"] = true
+			} else {
+				delete(rack, "attach")
+			}
+		}
+	}
+	boxes := make([]map[string]any, 0, len(c.Boxes))
+	addresses := make(map[int]bool, len(c.Boxes))
+	for _, box := range c.Boxes {
+		if box.Address < 1 || box.Address > 4 || addresses[box.Address] || len(box.Slots) != 4 {
+			return nil, invalid
+		}
+		addresses[box.Address] = true
+		if !box.Online {
+			continue
+		}
+		ports := make([]map[string]any, 0, 4)
+		for position, index := range box.Slots {
+			slot, found := slots[index]
+			if !found || slot.External || index != (box.Address-1)*4+position {
+				return nil, invalid
+			}
+			ports = append(ports, c.port(fmt.Sprintf("T%d%c", box.Address, 'A'+position), slot))
+		}
+		entry := map[string]any{"portList": ports}
+		if box.Humidity != nil && *box.Humidity >= 0 && *box.Humidity <= 100 {
+			entry["humidity"] = int(*box.Humidity)
+		}
+		if box.Temperature != nil && *box.Temperature >= -100 && *box.Temperature <= 150 {
+			entry["cfsTemp"] = *box.Temperature
+		}
+		if model != "" {
+			entry["type"] = model
+		}
+		boxes = append(boxes, entry)
+	}
+	refill := 0
+	if *c.Refill {
+		refill = 1
+	}
+	result := map[string]any{"cfsList": boxes, "rackFilament": rack, "autoRefill": refill}
+	if model != "" {
+		result["cfsName"] = model
+	}
+	return result, nil
+}
+
+func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
+	port := map[string]any{"cId": id}
+	if slot.Present != nil {
+		port["attach"] = *slot.Present
+	}
+	if c.LoadedSlot != nil {
+		port["selected"] = *slot.Index == *c.LoadedSlot
+	}
+	if slot.Material != "" {
+		port["filamentType"] = slot.Material
+	}
+	color := strings.TrimPrefix(strings.ToUpper(slot.Color), "#")
+	if len(color) == 6 && strings.IndexFunc(color, func(r rune) bool {
+		return !strings.ContainsRune("0123456789ABCDEF", r)
+	}) == -1 {
+		port["filamentsColor"] = "#FF" + color
+	}
+	if !slot.External && slot.RFIDPercent != nil && *slot.RFIDPercent >= 0 && *slot.RFIDPercent <= 100 {
+		port["filamentProgress"] = *slot.RFIDPercent / 100
+	}
+	return port
+}
+
+func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawMessage) []byte {
+	if !d.cfg.Printer.Controls.NativeCFS || len(params) != 1 || string(params["cfsList"]) != "1" {
+		return controlReply(false)
+	}
+	inventory, err := d.backend.cfsInventory(ctx, d.cfg.Printer.Controls.CFSModel)
+	if err != nil {
+		return controlReply(false)
+	}
+	reply := make(map[string]any, len(inventory)+2)
+	for key, value := range inventory {
+		reply[key] = value
+	}
+	reply["code"], reply["result"] = 0, inventory
+	body, err := json.Marshal(reply)
+	if err != nil || len(body) > maxRPCBody {
+		return controlReply(false)
+	}
+	return body
+}

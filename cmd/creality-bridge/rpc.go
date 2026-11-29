@@ -20,7 +20,7 @@ const (
 
 type rpcReply struct {
 	fingerprint [32]byte
-	success     bool
+	body        []byte
 }
 
 type rpcDispatcher struct {
@@ -52,15 +52,25 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 		return "", nil
 	}
 	if previous, exists := d.completed[id]; exists {
-		return response, controlReply(previous.fingerprint == fingerprint && previous.success)
+		if previous.fingerprint != fingerprint {
+			return response, controlReply(false)
+		}
+		return response, previous.body
 	}
 
-	success := d.control(ctx, body)
+	method, params, ok := decodeRPC(body)
+	if !ok {
+		return response, controlReply(false)
+	}
+	if method == "get" {
+		return response, d.readRPC(ctx, params)
+	}
+	reply := controlReply(d.control(ctx, params))
 	delete(d.completed, d.order[d.next])
 	d.order[d.next] = id
 	d.next = (d.next + 1) % len(d.order)
-	d.completed[id] = rpcReply{fingerprint: fingerprint, success: success}
-	return response, controlReply(success)
+	d.completed[id] = rpcReply{fingerprint: fingerprint, body: reply}
+	return response, reply
 }
 
 func controlReply(success bool) []byte {
@@ -70,56 +80,61 @@ func controlReply(success bool) []byte {
 	return []byte(`{"code":-1}`)
 }
 
-func (d *rpcDispatcher) control(ctx context.Context, body []byte) bool {
+func decodeRPC(body []byte) (string, map[string]json.RawMessage, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
+	envelope, ok := rpcObject(decoder)
+	if !ok || len(envelope) != 2 || decoder.Decode(new(any)) != io.EOF {
+		return "", nil, false
+	}
+	var method string
+	if json.Unmarshal(envelope["method"], &method) != nil || (method != "set" && method != "get") {
+		return "", nil, false
+	}
+	params, ok := rpcObject(json.NewDecoder(bytes.NewReader(envelope["params"])))
+	return method, params, ok && len(params) != 0
+}
+
+func rpcObject(decoder *json.Decoder) (map[string]json.RawMessage, bool) {
 	if open, _ := decoder.Token(); open != json.Delim('{') {
-		return false
+		return nil, false
 	}
-	var method, operation string
+	fields := make(map[string]json.RawMessage)
 	for decoder.More() {
-		key, err := decoder.Token()
-		if err != nil {
-			return false
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || len(fields) >= 32 {
+			return nil, false
 		}
-		switch key {
-		case "method":
-			if method != "" || decoder.Decode(&method) != nil || method != "set" {
-				return false
-			}
-		case "params":
-			if operation != "" {
-				return false
-			}
-			if open, _ := decoder.Token(); open != json.Delim('{') {
-				return false
-			}
-			key, err := decoder.Token()
-			name, valid := key.(string)
-			var value json.RawMessage
-			if err != nil || !valid || decoder.Decode(&value) != nil {
-				return false
-			}
-			if close, _ := decoder.Token(); close != json.Delim('}') {
-				return false
-			}
-			operation = name + ":" + string(bytes.TrimSpace(value))
-		default:
-			return false
+		if _, duplicate := fields[key]; duplicate {
+			return nil, false
 		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return nil, false
+		}
+		fields[key] = value
 	}
-	if close, _ := decoder.Token(); close != json.Delim('}') || decoder.Decode(new(any)) != io.EOF || method != "set" {
+	close, err := decoder.Token()
+	return fields, err == nil && close == json.Delim('}')
+}
+
+func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawMessage) bool {
+	if len(params) != 1 {
 		return false
 	}
-	switch operation {
-	case "pause:0":
-		return d.backend.printAction(ctx, "resume") == nil
-	case "pause:1":
-		return d.backend.printAction(ctx, "pause") == nil
-	case "stop:1":
-		return d.backend.printAction(ctx, "cancel") == nil
-	case "stop:0", "stop:2":
-		return true
+	for key, value := range params {
+		raw := string(bytes.TrimSpace(value))
+		switch key + ":" + raw {
+		case "pause:0":
+			return d.backend.printAction(ctx, "resume") == nil
+		case "pause:1":
+			return d.backend.printAction(ctx, "pause") == nil
+		case "stop:1":
+			return d.backend.printAction(ctx, "cancel") == nil
+		case "stop:0", "stop:2":
+			return true
+		}
+		return d.setting(ctx, key, raw)
 	}
-	key, raw, _ := strings.Cut(operation, ":")
-	return d.setting(ctx, key, raw)
+	return false
 }

@@ -125,7 +125,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var lastAttributes []byte
 	var lastTelemetry map[string]int
 	for {
-		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls.PeripheralProfile)
+		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls)
 		if err != nil {
 			attrs = map[string]any{"connect": 0}
 		}

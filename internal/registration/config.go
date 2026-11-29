@@ -30,6 +30,8 @@ type PrinterConfig struct {
 }
 
 type ControlConfig struct {
+	NativeCFS         bool   `json:"native_cfs"`
+	CFSModel          string `json:"cfs_model"`
 	PeripheralProfile string `json:"peripheral_profile"`
 	MaxSpeedPercent   int    `json:"max_speed_percent"`
 	MaxFlowPercent    int    `json:"max_flow_percent"`
@@ -99,6 +101,9 @@ func (cfg Config) validate() error {
 		return errors.New("chamber_heater must name a Moonraker heater_generic object")
 	}
 	controls := cfg.Printer.Controls
+	if controls.CFSModel != "" && !validText(controls.CFSModel, 64) {
+		return errors.New("printer.controls.cfs_model must be a printable accessory model")
+	}
 	switch controls.PeripheralProfile {
 	case "", "stock-k2", "native-k2":
 	default:

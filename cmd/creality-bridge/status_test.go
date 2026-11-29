@@ -57,7 +57,7 @@ func TestMoonrakerSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			attrs, telemetry, err := snapshot(context.Background(), backend, chamber, "")
+			attrs, telemetry, err := snapshot(context.Background(), backend, chamber, registration.ControlConfig{})
 			if err != nil {
 				t.Fatal(err)
 			}
