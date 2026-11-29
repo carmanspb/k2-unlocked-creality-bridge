@@ -70,7 +70,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		t.Fatalf("unexpected media: %+v", media)
 	}
 	bridge.cfg.StateDir = t.TempDir()
-	bridge.uploader = newTimelapseUploads(bridge.cfg, backend.client, nil)
+	bridge.uploader = newTimelapseUploads(bridge.cfg, "fixture-registration-token", backend.client, nil)
 	bridge.uploader.records[item.PrintID] = "fixture-upload"
 	active := make(chan struct{})
 	bridge.uploader.done, bridge.uploader.activeClip = active, item.PrintID
@@ -183,7 +183,7 @@ func TestTimelapseRemovalSelectsClipByURLForSharedCloudPrintID(t *testing.T) {
 		TimelapseRoot: "timelapse", MediaBaseURL: "https://media.example.invalid",
 	}}
 	cfg.Cloud.FilePreviews = true
-	uploader := newTimelapseUploads(cfg, backend.client, nil)
+	uploader := newTimelapseUploads(cfg, "fixture-registration-token", backend.client, nil)
 	id := mediaRecordID("gcodes", gcodeFile{Path: "part.gcode", Size: 512, Modified: 3})
 	uploader.previews[id] = cloudPreview{ID: "fixture-shared-job"}
 

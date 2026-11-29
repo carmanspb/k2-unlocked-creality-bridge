@@ -39,7 +39,7 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		}
 		return reply(clip), nil
 	})}
-	u := newTimelapseUploads(cfg, local, nil)
+	u := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
 	defer u.close()
 	var hosts []string
 	storageAttempts := 0
@@ -129,7 +129,12 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 	if len(hosts) != 6 || u.record(id) != "cloud-record" {
 		t.Fatalf("upload result: %v, %q", hosts, u.record(id))
 	}
-	restarted := newTimelapseUploads(cfg, local, nil)
+	rebound := newTimelapseUploads(cfg, "different-fixture-registration", local, nil)
+	defer rebound.close()
+	if record := rebound.record(id); record != "" {
+		t.Fatal("different registration loaded the previous Cloud upload record")
+	}
+	restarted := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
 	defer restarted.close()
 	restarted.cloud.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
 		t.Error("restored upload unexpectedly contacted Cloud")
@@ -168,7 +173,7 @@ func TestCloudTimelapsePreview(t *testing.T) {
 		<-released
 		return reply(png), nil
 	})}
-	u := newTimelapseUploads(cfg, local, nil)
+	u := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
 	defer u.close()
 	u.cloud.Transport = downloadTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host {
@@ -230,7 +235,12 @@ func TestCloudTimelapsePreview(t *testing.T) {
 	if reads != 2 {
 		t.Fatalf("preview source reads: %d", reads)
 	}
-	restarted := newTimelapseUploads(cfg, local, nil)
+	rebound := newTimelapseUploads(cfg, "different-fixture-registration", local, nil)
+	defer rebound.close()
+	if rebound.previewMatches(id, "fixture-job") {
+		t.Fatal("different registration loaded the previous hosted preview")
+	}
+	restarted := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
 	for _, clip := range []string{id, second} {
 		p := restarted.preview(context.Background(), clip, "", "", "")
 		if p.URL != "https://fixture.oss-cn-shanghai.aliyuncs.com/sample/preview.png" || !restarted.previewMatches(clip, "fixture-job") {
@@ -253,7 +263,7 @@ func TestTimelapsePreviewSkipsUnusableResponseBody(t *testing.T) {
 			local := &http.Client{Transport: downloadTransport(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: response.status, ContentLength: response.size, Body: body}, nil
 			})}
-			u := newTimelapseUploads(registration.Config{StateDir: t.TempDir()}, local, nil)
+			u := newTimelapseUploads(registration.Config{StateDir: t.TempDir()}, "fixture-registration-token", local, nil)
 			u.cloud.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
 				t.Fatal("unusable preview triggered a Cloud request")
 				return nil, nil
@@ -295,7 +305,7 @@ func TestTimelapseHistoryUsesHostedCoverWithFilePreviews(t *testing.T) {
 		cover:     "sample.png",
 	}
 	id := mediaRecordID(root, clip.gcodeFile)
-	uploader := newTimelapseUploads(cfg, http.DefaultClient, nil)
+	uploader := newTimelapseUploads(cfg, "fixture-registration-token", http.DefaultClient, nil)
 	defer uploader.close()
 	uploader.previews[id] = cloudPreview{ID: "fixture-print", URL: coverURL}
 	d := &rpcDispatcher{cfg: cfg, uploader: uploader, video: newCloudVideo("global", "")}

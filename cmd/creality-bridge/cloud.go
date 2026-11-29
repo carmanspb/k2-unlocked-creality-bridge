@@ -66,7 +66,7 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 		dispatcher.video = newCloudVideo(cfg.Cloud.Region, cfg.Printer.CameraBaseURL)
 	}
 	if cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
-		dispatcher.uploader = newTimelapseUploads(cfg, backend.client, logger)
+		dispatcher.uploader = newTimelapseUploads(cfg, token, backend.client, logger)
 		defer dispatcher.uploader.close()
 	}
 

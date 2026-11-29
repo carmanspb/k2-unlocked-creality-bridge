@@ -7,6 +7,7 @@ import (
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -35,6 +36,7 @@ var (
 
 type timelapseUploads struct {
 	cfg           registration.Config
+	stateOwner    string
 	local, cloud  *http.Client
 	logger        *slog.Logger
 	mu            sync.Mutex
@@ -48,11 +50,12 @@ type timelapseUploads struct {
 	cancel        context.CancelFunc
 }
 
-func newTimelapseUploads(cfg registration.Config, local *http.Client, logger *slog.Logger) *timelapseUploads {
+func newTimelapseUploads(cfg registration.Config, token string, local *http.Client, logger *slog.Logger) *timelapseUploads {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = dialPublicDownload
-	u := &timelapseUploads{cfg: cfg, local: local, logger: logger, records: make(map[string]string), previews: make(map[string]cloudPreview), cloud: &http.Client{
+	owner := sha256.Sum256([]byte("creality-media-state\x00" + cfg.Cloud.Region + "\x00" + token))
+	u := &timelapseUploads{cfg: cfg, stateOwner: hex.EncodeToString(owner[:]), local: local, logger: logger, records: make(map[string]string), previews: make(map[string]cloudPreview), cloud: &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -60,7 +63,7 @@ func newTimelapseUploads(cfg registration.Config, local *http.Client, logger *sl
 		data, err := io.ReadAll(io.LimitReader(file, 64*1024+1))
 		file.Close()
 		var saved map[string]string
-		if err == nil && len(data) <= 64*1024 && json.Unmarshal(data, &saved) == nil {
+		if err == nil && len(data) <= 64*1024 && u.decodeState(data, &saved) {
 			for id, value := range saved {
 				if len(id) == 24 && videoID.MatchString(id) && videoID.MatchString(value) {
 					u.records[id] = value
@@ -73,7 +76,7 @@ func newTimelapseUploads(cfg registration.Config, local *http.Client, logger *sl
 		const limit = 600 * 1024
 		data, err := io.ReadAll(io.LimitReader(file, limit+1))
 		file.Close()
-		if err == nil && len(data) <= limit && json.Unmarshal(data, &previews) == nil && len(previews) <= 128 {
+		if err == nil && len(data) <= limit && u.decodeState(data, &previews) && len(previews) <= 128 {
 			for id, preview := range previews {
 				if len(id) == 24 && videoID.MatchString(id) && videoID.MatchString(preview.ID) && cloudPreviewURL(preview.URL) != nil {
 					u.previews[id] = preview
@@ -182,13 +185,25 @@ func (u *timelapseUploads) close() {
 	u.cloud.CloseIdleConnections()
 }
 
+func (u *timelapseUploads) decodeState(data []byte, target any) bool {
+	var state struct {
+		Owner string
+		Data  json.RawMessage
+	}
+	return json.Unmarshal(data, &state) == nil && state.Owner == u.stateOwner &&
+		json.Unmarshal(state.Data, target) == nil
+}
+
 func (u *timelapseUploads) saveState(name string, value any) error {
 	file, err := os.CreateTemp(u.cfg.StateDir, ".timelapse-history-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	err = json.NewEncoder(file).Encode(value)
+	err = json.NewEncoder(file).Encode(struct {
+		Owner string
+		Data  any
+	}{u.stateOwner, value})
 	if err == nil {
 		err = file.Sync()
 	}
