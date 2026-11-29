@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,6 +28,8 @@ const maxSignalFrame = 64 * 1024
 var videoID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type cloudVideo struct {
+	logger         *slog.Logger
+	nextSession    atomic.Uint64
 	mu             sync.Mutex
 	camera, region string
 	token          string
@@ -219,9 +222,10 @@ func (v *cloudVideo) run(ctx context.Context) {
 }
 
 type videoSignal struct {
-	Action string
-	From   string
-	SDP    struct {
+	ICEServers json.RawMessage `json:"iceServers"`
+	Action     string
+	From       string
+	SDP        struct {
 		Type string
 		Data struct {
 			Type, SDP string
@@ -270,6 +274,12 @@ func (p *cameraPeer) send(message cameraMessage) error {
 	return sendSignal(p.Conn, message)
 }
 
+func (v *cloudVideo) event(stage string, attributes ...any) {
+	if v.logger != nil {
+		v.logger.Info("Video signaling", append([]any{"stage", stage}, attributes...)...)
+	}
+}
+
 type cloudPeerState struct {
 	ClientID      string `json:"clientId"`
 	ICEState      string `json:"iceState"`
@@ -277,7 +287,7 @@ type cloudPeerState struct {
 }
 
 func (v *cloudVideo) relay(ctx context.Context, location, token string) {
-	cameraEndpoint, _, err := cameraSignalEndpoint(ctx, v.camera)
+	cameraEndpoint, capabilities, err := cameraSignalEndpoint(ctx, v.camera)
 	if err != nil {
 		return
 	}
@@ -289,6 +299,8 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		}
 		return
 	}
+	v.event("websocket_connected")
+	defer v.event("websocket_closed")
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	conn.SetReadLimit(maxSignalFrame)
@@ -298,6 +310,7 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	}) != nil {
 		return
 	}
+	v.event("join_sent")
 	stopHeartbeat := signalHeartbeat(ctx, conn, 20*time.Second, 60*time.Second)
 	defer stopHeartbeat()
 	v.online.Store(true)
@@ -310,6 +323,7 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	}
 	var peerReaders sync.WaitGroup
 	peers := make(map[string]*cameraPeer)
+	iceServers := make([]videoICEServer, 0)
 	publishStates := func() {
 		states := make([]cloudPeerState, 0, len(peers))
 		for _, peer := range peers {
@@ -367,6 +381,18 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		if kind != websocket.TextMessage || json.Unmarshal(payload, &frame) != nil {
 			continue
 		}
+		if len(frame.ICEServers) > 0 && string(frame.ICEServers) != "null" {
+			parsed, err := parseVideoICEServers(frame.ICEServers)
+			if err != nil {
+				v.event("ice_configuration_rejected")
+				continue
+			}
+			iceServers = parsed
+			v.event("ice_configuration_received", "server_count", len(parsed))
+		}
+		if frame.Action == "join" || frame.Action == "push_online" {
+			v.event("join_message_received")
+		}
 		if frame.Action != "ice_msg" || len(frame.From) == 0 || len(frame.From) > 256 || strings.IndexFunc(frame.From, func(c rune) bool { return c < 33 || c == 127 }) >= 0 {
 			continue
 		}
@@ -399,8 +425,15 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		if full {
 			continue
 		}
-		peer, answer, err := cameraAnswer(ctx, &dialer, cameraEndpoint, frame.SDP.Data.SDP)
+		sessionNumber := v.nextSession.Add(1)
+		v.event("offer_received", "session", sessionNumber)
+		var configuration []cameraICEConfig
+		if capabilities.ICEConfigVersion == 1 {
+			configuration = []cameraICEConfig{{ICEServers: iceServers}}
+		}
+		peer, answer, err := cameraAnswer(ctx, &dialer, cameraEndpoint, frame.SDP.Data.SDP, configuration...)
 		if err != nil {
+			v.event("camera_answer_failed", "session", sessionNumber)
 			continue
 		}
 		if sendCloud(map[string]any{
@@ -411,6 +444,7 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 			peer.Close()
 			return
 		}
+		v.event("answer_forwarded", "session", sessionNumber)
 		session := &cameraPeer{Conn: peer}
 		id := frame.From
 		peerMu.Lock()
@@ -419,17 +453,39 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		peerReaders.Add(1)
 		go func() {
 			defer peerReaders.Done()
+			defer v.event("camera_session_closed", "session", sessionNumber)
+			var lastDiagnostic string
 			for {
 				var report struct {
 					Type  string
 					Value json.RawMessage
+					MID   string `json:"sdpMid"`
+					MLine int    `json:"sdpMLineIndex"`
 				}
 				if err := session.ReadJSON(&report); err != nil {
 					break
 				}
+				if report.Type == "webrtc/candidate" {
+					var candidate string
+					if json.Unmarshal(report.Value, &candidate) != nil || !supportedCameraCandidate(candidate) {
+						break
+					}
+					if sendCloud(map[string]any{"action": "ice_msg", "to": id, "sdpmessage": map[string]any{"type": "candidate", "data": map[string]any{"candidate": candidate, "sdpMid": report.MID, "sdpMLineIndex": report.MLine}}}) != nil {
+						break
+					}
+					continue
+				}
 				var status struct {
-					Version int
-					State   string
+					Version      int
+					State        string
+					Error        string
+					ICEConnected bool `json:"ice_connected"`
+					AnswerSent   bool `json:"answer_sent"`
+					ICE          struct {
+						State      string
+						LocalType  string `json:"local_candidate_type"`
+						RemoteType string `json:"remote_candidate_type"`
+					}
 				}
 				if report.Type != "webrtc/session" || json.Unmarshal(report.Value, &status) != nil || status.Version != 1 {
 					continue
@@ -438,6 +494,11 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 				case "new", "checking", "connected", "completed", "disconnected", "failed", "closed":
 				default:
 					continue
+				}
+				diagnostic := safeVideoError(status.Error) + "/" + status.State + "/" + strconv.FormatBool(status.ICEConnected) + "/" + safeCandidateType(status.ICE.LocalType) + "/" + safeCandidateType(status.ICE.RemoteType)
+				if diagnostic != lastDiagnostic {
+					v.event("camera_state", "session", sessionNumber, "state", status.State, "error", safeVideoError(status.Error), "answer_sent", status.AnswerSent, "ice_connected", status.ICEConnected, "local_candidate_type", safeCandidateType(status.ICE.LocalType), "remote_candidate_type", safeCandidateType(status.ICE.RemoteType))
+					lastDiagnostic = diagnostic
 				}
 				peerMu.Lock()
 				if peers[id] == session && session.state.ICEState != status.State {
@@ -524,6 +585,7 @@ func localCameraAddress(host string) bool {
 }
 
 type cameraCapabilities struct {
+	ICEConfigVersion  int `json:"ice_config_version"`
 	Version           int
 	Signaling         string
 	Answerer, Offerer bool
@@ -565,7 +627,7 @@ func cameraSignalEndpoint(ctx context.Context, base string) (string, cameraCapab
 	return u.String(), caps, nil
 }
 
-func cameraAnswer(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp string) (*websocket.Conn, string, error) {
+func cameraAnswer(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp string, configuration ...cameraICEConfig) (*websocket.Conn, string, error) {
 	peer, response, err := dialer.DialContext(ctx, endpoint, nil)
 	if err != nil {
 		if response != nil {
@@ -584,8 +646,21 @@ func cameraAnswer(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp s
 	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil ||
 		sendSignal(peer, cameraMessage{"webrtc/session", ""}) != nil ||
 		peer.ReadJSON(&identity) != nil || identity.Type != "webrtc/session" ||
-		identity.Value.Version != 1 || identity.Value.ID < 1 ||
-		sendSignal(peer, cameraMessage{"webrtc/offer", sdp}) != nil ||
+		identity.Value.Version != 1 || identity.Value.ID < 1 {
+		peer.Close()
+		return nil, "", errors.New("camera did not identify session")
+	}
+	if len(configuration) > 0 {
+		var acknowledgment struct {
+			Type  string
+			Value struct{ Version int }
+		}
+		if sendSignal(peer, map[string]any{"type": "webrtc/config", "value": configuration[0]}) != nil || peer.ReadJSON(&acknowledgment) != nil || acknowledgment.Type != "webrtc/config" || acknowledgment.Value.Version != 1 {
+			peer.Close()
+			return nil, "", errors.New("camera did not accept ICE configuration")
+		}
+	}
+	if sendSignal(peer, cameraMessage{"webrtc/offer", sdp}) != nil ||
 		peer.ReadJSON(&answer) != nil || answer.Type != "webrtc/answer" || answer.Value == "" {
 		peer.Close()
 		return nil, "", errors.New("camera did not answer offer")

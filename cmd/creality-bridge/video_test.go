@@ -63,14 +63,19 @@ func TestCloudVideoRelayClosesTerminalSession(t *testing.T) {
 	testCloudVideoRelay(t, true)
 }
 
-func testCloudVideoRelay(t *testing.T, closeTerminal bool) {
+func testCloudVideoRelay(t *testing.T, closeTerminal bool, options ...bool) {
+	fullICE := len(options) > 0 && options[0]
 	t.Helper()
 	candidates := make(chan string, 2)
 	closed := make(chan struct{}, 4)
 	var terminal atomic.Bool
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/capabilities" {
-			fmt.Fprint(w, `{"version":1,"signaling":"/api/ws","answerer":true,"session_lifetime":"websocket"}`)
+			if fullICE {
+				fmt.Fprint(w, `{"version":1,"signaling":"/api/ws","answerer":true,"session_lifetime":"websocket","ice_config_version":1}`)
+			} else {
+				fmt.Fprint(w, `{"version":1,"signaling":"/api/ws","answerer":true,"session_lifetime":"websocket"}`)
+			}
 			return
 		}
 		if r.URL.Path != "/api/ws" || r.URL.Query().Get("src") != "chamber" {
@@ -86,8 +91,24 @@ func testCloudVideoRelay(t *testing.T, closeTerminal bool) {
 		defer func() { closed <- struct{}{} }()
 		var request cameraMessage
 		if socket.ReadJSON(&request) != nil || request.Type != "webrtc/session" ||
-			socket.WriteJSON(map[string]any{"type": "webrtc/session", "value": map[string]any{"version": 1, "id": 1}}) != nil ||
-			socket.ReadJSON(&request) != nil || request.Type != "webrtc/offer" {
+			socket.WriteJSON(map[string]any{"type": "webrtc/session", "value": map[string]any{"version": 1, "id": 1}}) != nil {
+			t.Error("invalid camera identity exchange")
+			return
+		}
+		if fullICE {
+			var setup struct {
+				Type  string
+				Value cameraICEConfig
+			}
+			if socket.ReadJSON(&setup) != nil || setup.Type != "webrtc/config" || len(setup.Value.ICEServers) != 1 || setup.Value.ICEServers[0].Credential != "fixture-password" {
+				t.Error("ICE settings not passed to camera")
+				return
+			}
+			if socket.WriteJSON(map[string]any{"type": "webrtc/config", "value": map[string]int{"version": 1}}) != nil {
+				return
+			}
+		}
+		if socket.ReadJSON(&request) != nil || request.Type != "webrtc/offer" {
 			t.Error("invalid camera signaling exchange")
 			return
 		}
@@ -103,6 +124,11 @@ func testCloudVideoRelay(t *testing.T, closeTerminal bool) {
 			return
 		}
 		candidates <- request.Value
+		if fullICE {
+			if socket.WriteJSON(map[string]any{"type": "webrtc/candidate", "value": "candidate:relay 1 UDP 123 192.0.2.5 5001 typ relay", "sdpMid": "video", "sdpMLineIndex": 1}) != nil {
+				return
+			}
+		}
 		for socket.ReadJSON(&request) == nil {
 			if request.Type != "webrtc/session" {
 				t.Error("unexpected camera message")
@@ -133,6 +159,11 @@ func testCloudVideoRelay(t *testing.T, closeTerminal bool) {
 		if socket.ReadJSON(&join) != nil || join.Action != "join" || join.Token["jwtToken"] != "fake-token" {
 			t.Error("incorrect Cloud join")
 			return
+		}
+		if fullICE {
+			if socket.WriteJSON(map[string]any{"action": "join", "iceServers": []map[string]any{{"urls": []string{"turn:127.0.0.1:3478?transport=udp", "turn:127.0.0.1:3478?transport=tcp"}, "username": "fixture-user", "credential": "fixture-password"}}}) != nil {
+				return
+			}
 		}
 		for index, id := range []string{"peer-one", "peer-two", "peer-one"} {
 			offer := fmt.Sprintf("offer-%s-%d", id, index)
@@ -174,6 +205,21 @@ func testCloudVideoRelay(t *testing.T, closeTerminal bool) {
 			case <-time.After(2 * time.Second):
 				t.Error("camera did not receive candidate")
 				return
+			}
+			if fullICE {
+				var report struct {
+					SDP struct {
+						Type string
+						Data struct {
+							Candidate, SDPMid string
+							SDPMLineIndex     int
+						}
+					} `json:"sdpmessage"`
+				}
+				if socket.ReadJSON(&report) != nil || report.SDP.Type != "candidate" || report.SDP.Data.SDPMid != "video" || report.SDP.Data.SDPMLineIndex != 1 {
+					t.Error("camera candidate not forwarded with media metadata")
+					return
+				}
 			}
 			if index == 2 {
 				select {
