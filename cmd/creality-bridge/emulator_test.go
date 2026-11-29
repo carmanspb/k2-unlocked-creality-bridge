@@ -130,4 +130,32 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			t.Fatalf("print control %s: state=%v, want %d, error=%v", step.request, attrs["state"], step.state, err)
 		}
 	}
+	for index, body := range []string{
+		`{"method":"set","params":{"autoRefill":0}}`,
+		`{"method":"set","params":{"cId":"R1A","cBrandName":"Fixture maker","name":"Blue PLA","filamentType":"PLA","filamentsColor":"#FF3366FF","nozzleTempMin":"","nozzleTempMax":"","cPressureAdvance":""}}`,
+		`{"method":"set","params":{"cId":"T1B","cRFIDRefresh":1}}`,
+	} {
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 70+index), false, []byte(body))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("CFS operation %s returned %s", body, reply)
+		}
+	}
+	_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"73", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
+	var inventory struct {
+		AutoRefill   *int
+		RackFilament struct {
+			CID   string
+			Name  string
+			Brand string `json:"cBrandName"`
+			Color string `json:"filamentsColor"`
+		}
+		CFSList []struct{ Humidity *int }
+	}
+	if err := json.Unmarshal(reply, &inventory); err != nil || inventory.AutoRefill == nil || *inventory.AutoRefill != 0 ||
+		inventory.RackFilament.CID != "R1A" || inventory.RackFilament.Name != "Blue PLA" ||
+		inventory.RackFilament.Brand != "Fixture maker" || inventory.RackFilament.Color != "#FF3366FF" ||
+		len(inventory.CFSList) != 1 || inventory.CFSList[0].Humidity == nil {
+		t.Fatalf("unexpected CFS readback: %s", reply)
+	}
+
 }
