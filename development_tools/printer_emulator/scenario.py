@@ -283,7 +283,7 @@ class PrinterScenario(PCSimulatorTransport):
                 if (set(request) != {'api_version', 'slot', 'changes', 'if_revision', 'topology'}
                         or request['if_revision'] != revision or request['topology'] != topology
                         or not isinstance(changes, dict) or not changes
-                        or not set(changes) <= {'brand', 'name', 'material', 'color'}):
+                        or not set(changes) <= {'brand', 'name', 'material', 'color', 'temperature_min', 'temperature_max', 'pressure_advance'}):
                     raise BackendError('Invalid fixture profile edit')
                 current = self._status['box']['slots'][index]
                 profile = {key: current[key] for key in ('brand', 'name', 'material', 'color')}
@@ -295,7 +295,9 @@ class PrinterScenario(PCSimulatorTransport):
                     self.external_spool.update(profile)
                 else:
                     self.material_edits[index] = (profile['material'], profile['color'], profile['name'])
-                self.material_details.setdefault(label, {})['brand'] = profile['brand']
+                details = self.material_details.setdefault(label, {})
+                details['brand'] = profile['brand']
+                details.update({k: changes[k] for k in ('temperature_min', 'temperature_max', 'pressure_advance') if k in changes})
                 self.cfs_profile_revisions[index] = int(revision) + 1
                 revision = str(self.cfs_profile_revisions[index])
                 self.advance(self.elapsed)
@@ -303,6 +305,10 @@ class PrinterScenario(PCSimulatorTransport):
                 raise BackendError('Invalid fixture profile request')
             current = self._status['box']['slots'][index]
             profile = {key: current[key] for key in ('brand', 'name', 'material', 'color')}
+            low, high = {'PLA': ('190', '230'), 'PETG': ('230', '250'), 'ABS': ('240', '260')}.get(profile['material'], ('190', '230'))
+            profile.update(temperature_min=low, temperature_max=high, pressure_advance='0.04', edit_status=1)
+            details = self.material_details.get(label, {})
+            profile.update({k: details[k] for k in ('temperature_min', 'temperature_max', 'pressure_advance') if k in details})
             return {'result': dict(result, profile=profile, revision=revision)}
         if (endpoint != 'submit' or request.get('topology') != topology or request.get('request_id') != request_id
                 or set(request) - {'api_version', 'slot', 'request_id', 'topology', 'operation', 'temperature'}):

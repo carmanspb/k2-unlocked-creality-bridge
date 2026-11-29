@@ -321,7 +321,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	}
 	for index, body := range []string{
 		`{"method":"set","params":{"autoRefill":0}}`,
-		`{"method":"set","params":{"cId":"R1A","cBrandName":"Fixture maker","name":"Blue PLA","filamentType":"PLA","filamentsColor":"#FF3366FF","nozzleTempMin":"","nozzleTempMax":"","cPressureAdvance":""}}`,
+		`{"method":"set","params":{"cId":"R1A","cBrandName":"Fixture maker","name":"Blue PLA","filamentType":"PLA","filamentsColor":"#FF3366FF","nozzleTempMin":"205","nozzleTempMax":"225","cPressureAdvance":"0.05"}}`,
 		`{"method":"set","params":{"cId":"T1B","cRFIDRefresh":1}}`,
 	} {
 		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 70+index), false, []byte(body))
@@ -362,6 +362,16 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		len(inventory.CFSList[0].PortList) != 4 || inventory.CFSList[0].PortList[1].CID != "T1B" ||
 		inventory.CFSList[0].PortList[1].State == nil || *inventory.CFSList[0].PortList[1].State != 1 {
 		t.Fatalf("unexpected CFS readback: %s", reply)
+	}
+
+	_, detail, _ := dispatcher.dispatch(ctx, requestPrefix+"94", false, []byte(`{"method":"get","params":{"cId":"R1A"}}`))
+	var material struct {
+		NozzleTempMin, NozzleTempMax, CPressureAdvance string
+		EditStatus                                     int
+	}
+	if json.Unmarshal(detail, &material) != nil || material.NozzleTempMin != "205" || material.NozzleTempMax != "225" ||
+		material.CPressureAdvance != "0.05" || material.EditStatus != 1 {
+		t.Fatalf("CFS edit screen metadata did not round-trip: %s", detail)
 	}
 
 	for index, step := range []struct {

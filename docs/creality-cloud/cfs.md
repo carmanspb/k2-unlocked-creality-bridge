@@ -163,7 +163,7 @@ Slot details, RFID refresh, and load/unload use the shared native CFS API throug
 
 RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. The PC emulator used slot `state:1` while a simulated read was pending and returned it to `0` afterward. The bridge reproduces this transition when a physical slot supplies `rfid_refresh_active`, as the PC emulator does. The app’s display and any separate meaning for `rfidState` still need verification.
 
-Native profile edits support material, name, brand, and RGB color. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
+The PC emulator mirrors the reference slot editor and returns its nozzle range, pressure advance, and edit status. Edits to the nozzle range and pressure advance round-trip when the backend profile advertises all three fields. Native profile edits support material, name, brand, and RGB color. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
 
 The bridge includes the native material profile's `cBrandName` and `name` when available in the slot or external holder inventory. These fields come from backend readback, so an acknowledged edit still needs a later inventory update before the new values appear.
 
