@@ -36,11 +36,12 @@ type cloudTransfers struct {
 }
 
 type cloudDownload struct {
-	url      *url.URL
-	print    bool
-	progress int
-	done     chan struct{}
-	cancel   context.CancelFunc
+	url         *url.URL
+	assignments []printAssignment
+	print       bool
+	progress    int
+	done        chan struct{}
+	cancel      context.CancelFunc
 }
 
 func newCloudTransfers(hosts []string, backend *moonraker, logger *slog.Logger) *cloudTransfers {
@@ -78,7 +79,7 @@ func dialPublicDownload(ctx context.Context, network, address string) (net.Conn,
 	return nil, errors.New("download host has no reachable public address")
 }
 
-func (t *cloudTransfers) admit(ctx context.Context, source string, print bool) bool {
+func (t *cloudTransfers) admit(ctx context.Context, source string, print bool, assignments []printAssignment) bool {
 	u, err := url.Parse(source)
 	if len(source) > 8192 || err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" ||
 		(u.Port() != "" && u.Port() != "443") || !slices.Contains(t.hosts, u.Hostname()) {
@@ -97,7 +98,7 @@ func (t *cloudTransfers) admit(ctx context.Context, source string, print bool) b
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	job := &cloudDownload{url: u, print: print, done: make(chan struct{}), cancel: cancel}
+	job := &cloudDownload{url: u, print: print, assignments: assignments, done: make(chan struct{}), cancel: cancel}
 	t.job = job
 	go func() {
 		defer close(job.done)
@@ -249,8 +250,7 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		return err
 	}
 	if job.print {
-		payload, _ := json.Marshal(map[string]string{"filename": name})
-		if err := t.backend.post(ctx, "/printer/print/start", string(payload)); err != nil {
+		if err := t.backend.startPrint(ctx, name, job.assignments); err != nil {
 			return err
 		}
 	}
@@ -313,14 +313,15 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 		return controlReply(false), nil
 	}
 	var printID string
+	var assignments []printAssignment
 	if print {
 		var ok bool
-		printID, ok = printOptions(params, key, d.cfg.Printer.Controls.NativeCFS)
+		printID, assignments, ok = printOptions(params, key, d.cfg.Printer.Controls.NativeCFS)
 		if !ok {
 			return controlReply(false), nil
 		}
 	}
-	if !d.transfers.admit(ctx, source, print) {
+	if !d.transfers.admit(ctx, source, print, assignments) {
 		return controlReply(false), nil
 	}
 	if !print {

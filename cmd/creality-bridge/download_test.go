@@ -94,9 +94,9 @@ func TestCloudDownload(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if transfers.admit(ctx, "https://blocked.example.test/fixture.gcode", test.print) ||
-				transfers.admit(ctx, "http://files.example.test/fixture.gcode", test.print) ||
-				transfers.admit(ctx, "https://files.example.test:8443/fixture.gcode", test.print) {
+			if transfers.admit(ctx, "https://blocked.example.test/fixture.gcode", test.print, nil) ||
+				transfers.admit(ctx, "http://files.example.test/fixture.gcode", test.print, nil) ||
+				transfers.admit(ctx, "https://files.example.test:8443/fixture.gcode", test.print, nil) {
 				t.Fatal("accepted URL outside configured HTTPS origin")
 			}
 			if test.print {
@@ -111,7 +111,7 @@ func TestCloudDownload(t *testing.T) {
 				if string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != `{"printId":"fixture-job"}` {
 					t.Fatalf("Cloud print reply=%s attrs=%s", reply, attrs)
 				}
-			} else if !transfers.admit(ctx, "https://files.example.test/"+test.filename, false) {
+			} else if !transfers.admit(ctx, "https://files.example.test/"+test.filename, false, nil) {
 				t.Fatal("valid transfer not admitted")
 			}
 			select {
@@ -148,7 +148,7 @@ func TestStopCancelsActivePrintDownload(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if !transfers.admit(ctx, "https://files.example.test/fixture.gcode", true) {
+	if !transfers.admit(ctx, "https://files.example.test/fixture.gcode", true, nil) {
 		t.Fatal("transfer not admitted")
 	}
 	select {
@@ -156,7 +156,7 @@ func TestStopCancelsActivePrintDownload(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("transfer did not start")
 	}
-	if transfers.admit(ctx, "https://files.example.test/second.gcode", true) {
+	if transfers.admit(ctx, "https://files.example.test/second.gcode", true, nil) {
 		t.Fatal("second transfer admitted")
 	}
 	transfers.stop()
