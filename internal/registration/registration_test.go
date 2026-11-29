@@ -150,3 +150,26 @@ func TestReadTKRejectsAmbiguousOrMalformedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigServicePorts(t *testing.T) {
+	for _, port := range []string{":", ":0", ":65536", ":65535", ""} {
+		t.Run("port"+port, func(t *testing.T) {
+			for _, field := range []string{"moonraker", "media", "camera"} {
+				cfg := newTestConfig(t)
+				endpoint := "http://[::1]" + port
+				switch field {
+				case "moonraker":
+					cfg.MoonrakerURL = endpoint
+				case "media":
+					cfg.Printer.MediaBaseURL = endpoint
+				case "camera":
+					cfg.Printer.CameraBaseURL = endpoint
+				}
+				valid := cfg.validate() == nil
+				if valid != (port == "" || port == ":65535") {
+					t.Errorf("%s endpoint validity=%v for port %q", field, valid, port)
+				}
+			}
+		})
+	}
+}

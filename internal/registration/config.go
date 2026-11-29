@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -131,8 +132,8 @@ func (cfg Config) validate() error {
 	if cfg.Printer.CameraBaseURL != "" {
 		camera, err := url.Parse(cfg.Printer.CameraBaseURL)
 		if err != nil || (camera.Scheme != "http" && camera.Scheme != "https") || camera.User != nil ||
-			(camera.Path != "" && camera.Path != "/") || camera.RawQuery != "" || camera.ForceQuery || camera.Fragment != "" {
-			return errors.New("printer.camera_base_url must be a same-host HTTP or HTTPS origin")
+			(camera.Path != "" && camera.Path != "/") || camera.RawQuery != "" || camera.ForceQuery || camera.Fragment != "" || !validServicePort(camera) {
+			return errors.New("printer.camera_base_url must be a same-host HTTP or HTTPS origin with a valid port")
 		}
 		address, err := netip.ParseAddr(camera.Hostname())
 		if err != nil || address.Zone() != "" || (!address.Unmap().IsLoopback() && !address.Unmap().IsPrivate()) {
@@ -159,11 +160,22 @@ func (cfg Config) validate() error {
 		base, err := url.Parse(value)
 		if err != nil || (base.Scheme != "http" && base.Scheme != "https") ||
 			base.Hostname() == "" || base.User != nil || base.RawQuery != "" ||
-			base.ForceQuery || base.Fragment != "" {
-			return errors.New(key + " must be an HTTP or HTTPS base URL without credentials, query, or fragment")
+			base.ForceQuery || base.Fragment != "" || !validServicePort(base) {
+			return errors.New(key + " must be an HTTP or HTTPS base URL with a valid port and no credentials, query, or fragment")
 		}
 	}
 	return nil
+}
+
+func validServicePort(base *url.URL) bool {
+	if strings.HasSuffix(base.Host, ":") {
+		return false
+	}
+	if base.Port() == "" {
+		return true
+	}
+	port, err := strconv.ParseUint(base.Port(), 10, 16)
+	return err == nil && port != 0
 }
 
 func modelCode(model string) string {
