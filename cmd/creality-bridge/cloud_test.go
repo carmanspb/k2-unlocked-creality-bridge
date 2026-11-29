@@ -155,36 +155,26 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 			}
 		}
 	}
-	for _, expected := range []int{0, 1} {
-		for {
-			packet := readPublication()
-			if packet.TopicName != attributesTopic {
-				continue
-			}
-			var status struct {
-				Connect                   *int
-				MaxNozzleTemp, MaxBedTemp int
-				PrintFileImg              string
-			}
-			if err := json.Unmarshal(packet.Payload, &status); err != nil {
-				t.Fatal(err)
-			}
-			if status.Connect == nil || *status.Connect != expected {
-				continue
-			}
-			if expected == 1 && (status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120) {
-				t.Fatalf("heater limits missing after Moonraker recovered: %s", packet.Payload)
-			}
-			if expected == 1 && status.PrintFileImg != "http://media.example.invalid/gcodes/.thumbs/fixture.png" {
-				t.Fatalf("job preview missing from attributes: %s", packet.Payload)
-			}
-			ready.Store(true)
-			break
-		}
+	initial := readPublication()
+	var offline struct{ Connect *int }
+	if initial.TopicName != attributesTopic || json.Unmarshal(initial.Payload, &offline) != nil || offline.Connect == nil || *offline.Connect != 0 {
+		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
+	ready.Store(true)
 	packet := readPublication()
 	if packet.TopicName != telemetryTopic || string(packet.Payload) != `[{"bedTemp":25,"nozzleTemp":24,"printJobTime":0,"printProgress":0}]` {
-		t.Fatalf("expected full telemetry after recovery, got %s %s", packet.TopicName, packet.Payload)
+		t.Fatalf("expected telemetry before recovered attributes, got %s %s", packet.TopicName, packet.Payload)
+	}
+	packet = readPublication()
+	var status struct {
+		Connect                   *int
+		MaxNozzleTemp, MaxBedTemp int
+		PrintFileImg              string
+	}
+	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &status) != nil ||
+		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 ||
+		status.PrintFileImg != "http://media.example.invalid/gcodes/.thumbs/fixture.png" {
+		t.Fatalf("expected recovered attributes, got %s %s", packet.TopicName, packet.Payload)
 	}
 
 	sendRequest(1, "41", `{"method":"get","params":{"pFileList":1}}`)
@@ -235,8 +225,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 
 	nozzleTarget.Store(200)
 	packet = readPublication()
-	var target struct{ NozzleTemp2 int }
-	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &target) != nil || target.NozzleTemp2 != 200 {
+	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"nozzleTemp2":200}` {
 		t.Fatalf("expected updated nozzle target attribute, got %s %s", packet.TopicName, packet.Payload)
 	}
 

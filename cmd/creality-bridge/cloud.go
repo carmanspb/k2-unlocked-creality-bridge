@@ -209,9 +209,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	var lastAttributes map[string]any
+	lastAttributes := make(map[string]any)
 	backendReady := false
-	var lastTelemetry map[string]int
+	lastTelemetry := make(map[string]int)
 	var previewFile, printImage string
 	var previewUntil time.Time
 	for {
@@ -255,18 +255,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if dispatcher.video != nil && dispatcher.video.online.Load() {
 			attrs["video"], attrs["livestream"] = 1, 1
 		}
-		first := lastAttributes == nil
-		// Each snapshot owns its maps and slices, including the CFS inventory.
-		if !maps.EqualFunc(attrs, lastAttributes, equalAttribute) {
-			body, err := json.Marshal(attrs)
-			if err != nil {
-				return err
-			}
-			if err := waitMQTT(ctx, client.Publish(attributesTopic, 1, false, body)); err != nil {
-				return err
-			}
-			lastAttributes = attrs
-		}
 		var delta map[string]int
 		for key, value := range telemetry {
 			if old, exists := lastTelemetry[key]; !exists || old != value {
@@ -285,7 +273,24 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				return err
 			}
 		}
-		lastTelemetry = telemetry
+		maps.Copy(lastTelemetry, delta)
+		first := len(lastAttributes) == 0
+		changed := make(map[string]any)
+		for key, value := range attrs {
+			if old, exists := lastAttributes[key]; !exists || !equalAttribute(value, old) {
+				changed[key] = value
+			}
+		}
+		if len(changed) != 0 {
+			body, err := json.Marshal(changed)
+			if err != nil {
+				return err
+			}
+			if err := waitMQTT(ctx, client.Publish(attributesTopic, 1, false, body)); err != nil {
+				return err
+			}
+			maps.Copy(lastAttributes, changed)
+		}
 		if first {
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
