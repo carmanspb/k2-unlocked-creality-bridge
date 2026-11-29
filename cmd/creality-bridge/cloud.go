@@ -158,7 +158,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		cancel()
 		<-rpcDone
 	}()
-	if err := waitMQTT(ctx, client.SubscribeMultiple(map[string]byte{
+	subscription := client.SubscribeMultiple(map[string]byte{
 		attributesTopic: 1, attributesTopic + "/response/+": 1,
 		requestPrefix + "+": 1, responsePrefix + "+": 1,
 	}, func(_ mqtt.Client, message mqtt.Message) {
@@ -170,8 +170,19 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		default:
 			cancel()
 		}
-	})); err != nil {
+	})
+	if err := waitMQTT(ctx, subscription); err != nil {
 		return err
+	}
+	accepted := subscription.(*mqtt.SubscribeToken).Result()
+	required := []string{requestPrefix + "+"}
+	if dispatcher.video != nil {
+		required = append(required, attributesTopic)
+	}
+	for _, topic := range required {
+		if qos, exists := accepted[topic]; !exists || qos > 1 {
+			return errors.New("Creality Cloud rejected a required MQTT subscription")
+		}
 	}
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
 

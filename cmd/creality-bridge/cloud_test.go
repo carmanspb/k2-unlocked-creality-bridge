@@ -18,6 +18,15 @@ import (
 )
 
 func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
+	testCloudSession(t, false)
+}
+
+func TestCloudSessionRejectsMissingRPCSubscription(t *testing.T) {
+	testCloudSession(t, true)
+}
+
+func testCloudSession(t *testing.T, rejectRPC bool) {
+	t.Helper()
 	var pauses atomic.Int32
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -85,10 +94,24 @@ func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
 	suback := packets.NewControlPacket(packets.Suback).(*packets.SubackPacket)
 	suback.MessageID = subscribe.MessageID
 	suback.ReturnCodes = make([]byte, len(subscribe.Topics))
-	for i := range suback.ReturnCodes {
+	for i, topic := range subscribe.Topics {
 		suback.ReturnCodes[i] = 1
+		if rejectRPC && topic == requestPrefix+"+" {
+			suback.ReturnCodes[i] = 0x80
+		}
 	}
 	send(suback)
+	if rejectRPC {
+		select {
+		case err := <-done:
+			if err == nil || err.Error() != "Creality Cloud rejected a required MQTT subscription" {
+				t.Fatalf("unexpected rejected subscription result: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("session stayed connected without its RPC subscription")
+		}
+		return
+	}
 	sendRequest := func(packetID uint16, requestID, body string) {
 		request := packets.NewControlPacket(packets.Publish).(*packets.PublishPacket)
 		request.Qos, request.MessageID, request.TopicName = 1, packetID, requestPrefix+requestID
