@@ -407,4 +407,15 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		}
 	}
 
+	start := []byte(`{"method":"set","params":{"opGcodeFile":"printbox:/local/fixture_cube.gcode","enableSelfTest":1}}`)
+	_, preparedReply, preparedAttrs := dispatcher.dispatch(ctx, requestPrefix+"140", false, start)
+	if string(preparedReply) != `{"code":0}` || len(preparedAttrs) != 2 || string(preparedAttrs[0]) != `{"enableSelfTest":1}` ||
+		string(preparedAttrs[1]) != `{"opGcodeFile":"printbox:/local/fixture_cube.gcode"}` {
+		t.Fatalf("unexpected local start with preparation: %s, attrs=%q", preparedReply, preparedAttrs)
+	}
+	running, _, err := snapshot(ctx, backend, "", *controls)
+	if err != nil || running["state"] != 1 || running["print"] != "fixture_cube.gcode" {
+		t.Fatalf("prepared local print did not start: state=%v, error=%v", running["state"], err)
+	}
+
 }

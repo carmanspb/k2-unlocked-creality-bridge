@@ -188,7 +188,7 @@ func (d *rpcDispatcher) preparationOptions(ctx context.Context, params map[strin
 	return controlReply(true), [][]byte{body}, true
 }
 
-func printOptions(params map[string]json.RawMessage, source string, nativeCFS bool) (string, []printAssignment, bool) {
+func printOptions(params map[string]json.RawMessage, source string, nativeCFS, allowSelfTest bool) (string, []printAssignment, bool) {
 	var id string
 	assignments, ok := decodePrintAssignments(params["filamentsList"])
 	if !ok || (len(assignments) > 0 && (!nativeCFS || string(params["enableCfs"]) != "1")) {
@@ -214,7 +214,7 @@ func printOptions(params map[string]json.RawMessage, source string, nativeCFS bo
 				id = *value
 			}
 		case "enableSelfTest":
-			if string(raw) != "0" && !(source == "print" && string(raw) == "-1") {
+			if string(raw) != "0" && !(source == "print" && string(raw) == "-1") && !(allowSelfTest && string(raw) == "1") {
 				return "", nil, false
 			}
 		case "enableCfs":
@@ -254,13 +254,21 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			return reply, attrs, true
 		}
 		name, ok := localFile(raw, "printbox:")
-		id, assignments, optionsOK := printOptions(params, "opGcodeFile", d.cfg.Printer.Controls.NativeCFS)
+		id, assignments, optionsOK := printOptions(params, "opGcodeFile", d.cfg.Printer.Controls.NativeCFS, d.cfg.Printer.Controls.PeripheralProfile == "stock-k2")
 		if !ok || !optionsOK {
 			return controlReply(false), nil, true
 		}
 		files, err := d.backend.gcodeCatalog(ctx)
 		if err != nil || !slices.ContainsFunc(files, func(file gcodeFile) bool { return file.Path == name }) {
 			return controlReply(false), nil, true
+		}
+		var preparation [][]byte
+		if string(params["enableSelfTest"]) == "1" {
+			reply, attrs, _ := d.preparationOptions(ctx, map[string]json.RawMessage{"enableSelfTest": params["enableSelfTest"]})
+			if string(reply) != string(controlReply(true)) {
+				return controlReply(false), nil, true
+			}
+			preparation = attrs
 		}
 		if d.backend.startPrint(ctx, name, assignments) != nil {
 			return controlReply(false), nil, true
@@ -270,7 +278,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			fields["printId"] = id
 		}
 		attrs, _ := json.Marshal(fields)
-		return controlReply(true), [][]byte{attrs}, true
+		return controlReply(true), append(preparation, attrs), true
 	}
 	if len(params) != 1 {
 		return nil, nil, false

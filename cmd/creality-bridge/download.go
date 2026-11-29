@@ -368,7 +368,7 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 	var assignments []printAssignment
 	if print {
 		var ok bool
-		printID, assignments, ok = printOptions(params, key, d.cfg.Printer.Controls.NativeCFS)
+		printID, assignments, ok = printOptions(params, key, d.cfg.Printer.Controls.NativeCFS, false)
 		if !ok {
 			return controlReply(false), nil
 		}
