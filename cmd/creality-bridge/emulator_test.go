@@ -71,6 +71,12 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	}
 	if endpoint.Media != "" {
 		t.Run("timelapse media", func(t *testing.T) {
+			if err := checkMoonraker(ctx, endpoint.URL, "timelapse"); err != nil {
+				t.Fatalf("valid timelapse root failed backend check: %v", err)
+			}
+			if err := checkMoonraker(ctx, endpoint.URL, "missing"); err == nil {
+				t.Fatal("backend check accepted a missing timelapse root")
+			}
 			dispatcher.cfg.Printer.MediaBaseURL = endpoint.Media
 			dispatcher.cfg.Printer.TimelapseRoot = "timelapse"
 			request := []byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`)

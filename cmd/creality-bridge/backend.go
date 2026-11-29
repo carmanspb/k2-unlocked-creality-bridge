@@ -63,7 +63,7 @@ type readiness struct {
 	Webhooks struct{ State string }
 }
 
-func checkMoonraker(ctx context.Context, baseURL string) error {
+func checkMoonraker(ctx context.Context, baseURL, timelapseRoot string) error {
 	m, err := newMoonraker(baseURL)
 	if err != nil {
 		return err
@@ -75,6 +75,12 @@ func checkMoonraker(ctx context.Context, baseURL string) error {
 	}
 	if status.Webhooks.State != "ready" {
 		return errors.New("Moonraker did not report ready")
+	}
+	if timelapseRoot != "" {
+		var files []gcodeFile
+		if err := m.fileQuery(ctx, "/server/files/list", url.Values{"root": {timelapseRoot}}, &files); err != nil {
+			return errors.New("Moonraker could not list the configured timelapse root")
+		}
 	}
 	return nil
 }

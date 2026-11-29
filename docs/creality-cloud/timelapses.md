@@ -96,3 +96,5 @@ With uploads enabled, a history request can also queue a PNG cover for Cloud hos
 A clip cannot be removed while its upload is running. After Moonraker confirms local removal, the bridge drops the local upload-history reference. The Cloud-hosted video has its own lifecycle.
 
 The bridge queues missing covers and file previews from a catalog page in one bounded queue. A single worker uploads them in sequence. Duplicate requests for a queued image reuse the pending work, and an MQTT disconnect cancels the queue.
+
+Run `./creality-bridge -config config.local.json -check-backend` to confirm that Moonraker can list the configured root. Register a directory containing finished clips. The Moonraker list reports file metadata and has no render-completion flag. Keep files that are still being rendered outside the published catalog or give them an extension other than MP4 until they are ready.
