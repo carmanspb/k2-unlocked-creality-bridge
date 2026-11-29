@@ -256,8 +256,8 @@ func TestCloudRenameLocalFile(t *testing.T) {
 	}
 }
 
-func TestStockFilePageReplay(t *testing.T) {
-	data, err := os.ReadFile("../../docs/creality-cloud/fixtures/stock-file-page.json")
+func TestTKAppFilePageReplay(t *testing.T) {
+	data, err := os.ReadFile("../../docs/creality-cloud/fixtures/tk-app-file-page.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestStockFilePageReplay(t *testing.T) {
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/server/files/list" || r.URL.Query().Get("root") != "gcodes" {
-			t.Error("unexpected stock catalog request")
+			t.Error("unexpected app catalog request")
 		}
 		fmt.Fprint(w, `{"result":[{"path":"bracket.gcode","permissions":"r","size":20480,"modified":1785508800}]}`)
 	}))
@@ -282,19 +282,28 @@ func TestStockFilePageReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
-	var outgoing [][]byte
+	type publication struct {
+		topic string
+		body  []byte
+	}
+	var outgoing []publication
 	for _, step := range script.Steps {
 		if step.Side == "cloud" {
-			_, reply, attrs := d.dispatch(context.Background(), step.Topic, false, step.Body)
-			outgoing = append(attrs, reply)
+			topic, reply, attrs := d.dispatch(context.Background(), step.Topic, false, step.Body)
+			for _, body := range attrs {
+				outgoing = append(outgoing, publication{attributesTopic, body})
+			}
+			outgoing = append(outgoing, publication{topic, reply})
 			continue
 		}
 		if len(outgoing) == 0 {
 			t.Fatalf("missing publication for %s", step.Topic)
 		}
+		next := outgoing[0]
 		var got, expected any
-		if json.Unmarshal(outgoing[0], &got) != nil || json.Unmarshal(step.Body, &expected) != nil || !reflect.DeepEqual(got, expected) {
-			t.Fatalf("publication %s: got %s, want %s", step.Topic, outgoing[0], step.Body)
+		if next.topic != step.Topic || json.Unmarshal(next.body, &got) != nil ||
+			json.Unmarshal(step.Body, &expected) != nil || !reflect.DeepEqual(got, expected) {
+			t.Fatalf("publication %s %s, want %s %s", next.topic, next.body, step.Topic, step.Body)
 		}
 		outgoing = outgoing[1:]
 	}

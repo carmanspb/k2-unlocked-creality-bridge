@@ -1,0 +1,124 @@
+{
+  "profile": "tk",
+  "setup": "Seed a single local file with the metadata below and no configured thumbnail.",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/11",
+      "body": {
+        "method": "get",
+        "params": {
+          "pFileList": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "pFileList": [
+          {
+            "name": "bracket.gcode",
+            "path": "/local/bracket.gcode",
+            "file_size": 20480,
+            "file_create_time": 1785508800,
+            "thumbnail": ""
+          }
+        ],
+        "page_size": 1,
+        "total_page": 1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/11",
+      "body": {
+        "code": 0,
+        "pFileList": [
+          {
+            "name": "bracket.gcode",
+            "path": "/local/bracket.gcode",
+            "file_size": 20480,
+            "file_create_time": 1785508800,
+            "thumbnail": ""
+          }
+        ],
+        "page_size": 1,
+        "total_page": 1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/12",
+      "body": {
+        "method": "get",
+        "params": {
+          "pFileList": 0
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/12",
+      "body": {
+        "code": -1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/13",
+      "body": {
+        "method": "get",
+        "params": {
+          "pFileList": 65535
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/attributes",
+      "body": {
+        "pFileList": [],
+        "page_size": 0,
+        "total_page": 1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/13",
+      "body": {
+        "code": 0,
+        "pFileList": [],
+        "page_size": 0,
+        "total_page": 1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/14",
+      "body": {
+        "method": "get",
+        "params": {
+          "pFileList": 65536
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/14",
+      "body": {
+        "code": -1
+      },
+      "match": "exact"
+    }
+  ]
+}

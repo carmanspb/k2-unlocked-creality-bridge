@@ -283,9 +283,9 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		return nil, nil, false
 	}
 	if raw, exists := params["pFileList"]; exists && method == "get" {
-		page, err := strconv.ParseUint(string(raw), 10, 31)
+		page, err := strconv.ParseUint(string(raw), 10, 16)
 		if err != nil || page == 0 {
-			return []byte(`{"code":-1,"msg":"Expected a positive int32 file page"}`), nil, true
+			return controlReply(false), nil, true
 		}
 		reply, attributes := d.filePage(ctx, int(page)-1, false, true)
 		return reply, attributes, true
@@ -417,7 +417,11 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		if !stock && legacyPath {
 			fmt.Fprintf(&oldRecords, "/local:%s:%d:%s;", file.Path, file.Size, modified)
 		}
-		row := map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
+		root := gcodeRoot
+		if stock && d.cfg.Printer.MediaBaseURL == "" {
+			root = "/local/"
+		}
+		row := map[string]any{"name": file.Path, "path": root + file.Path,
 			"file_size": file.Size, "file_create_time": timestamp, "thumbnail": ""}
 		if (app || stock) && d.cfg.Printer.MediaBaseURL != "" {
 			row["name"], row["preview"] = path.Base(file.Path), ""
@@ -456,7 +460,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		if err != nil || len(attributes) > maxRPCBody {
 			return controlReply(false), nil
 		}
-		catalog["code"], catalog["msg"] = 0, "success"
+		catalog["code"] = 0
 		reply, err := json.Marshal(catalog)
 		if err != nil || len(reply) > maxRPCBody {
 			return controlReply(false), nil
