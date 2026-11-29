@@ -58,8 +58,12 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	transfers := newCloudTransfers(cfg.Cloud.DownloadHosts, backend, logger)
 	defer transfers.close()
 	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, transfers: transfers, completed: make(map[string]rpcReply)}
-	if cfg.Printer.CameraBaseURL != "" {
+	if cfg.Printer.CameraBaseURL != "" || cfg.Cloud.TimelapseUpload {
 		dispatcher.video = newCloudVideo(cfg.Cloud.Region, cfg.Printer.CameraBaseURL)
+	}
+	if cfg.Cloud.TimelapseUpload {
+		dispatcher.uploader = newTimelapseUploads(cfg, backend.client, logger)
+		defer dispatcher.uploader.close()
 	}
 
 	for ctx.Err() == nil {
@@ -100,7 +104,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	if err := waitMQTT(ctx, client.Connect()); err != nil {
 		return err
 	}
-	if dispatcher.video != nil {
+	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -160,7 +164,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
 
 	device := declaration(cfg)
-	if dispatcher.video != nil {
+	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		device["camera"] = 1
 	}
 	for object, value := range configuredHeaterLimits(ctx, backend) {

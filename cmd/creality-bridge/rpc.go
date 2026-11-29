@@ -33,6 +33,7 @@ type rpcDispatcher struct {
 	cfg       registration.Config
 	transfers *cloudTransfers
 	video     *cloudVideo
+	uploader  *timelapseUploads
 }
 
 func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained bool, body []byte) (string, []byte, [][]byte) {
@@ -146,7 +147,7 @@ func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawM
 	}
 	for key, value := range params {
 		if key == "ctrlVideoFiles" {
-			return d.removeTimelapse(ctx, value)
+			return d.timelapseControl(ctx, value)
 		}
 		raw := string(bytes.TrimSpace(value))
 		switch key + ":" + raw {

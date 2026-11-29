@@ -41,10 +41,11 @@ type ControlConfig struct {
 }
 
 type CloudConfig struct {
-	Region        string   `json:"region"`
-	TKFile        string   `json:"tk_file"`
-	MQTTTransport string   `json:"mqtt_transport"`
-	DownloadHosts []string `json:"download_hosts"`
+	TimelapseUpload bool     `json:"timelapse_upload"`
+	Region          string   `json:"region"`
+	TKFile          string   `json:"tk_file"`
+	MQTTTransport   string   `json:"mqtt_transport"`
+	DownloadHosts   []string `json:"download_hosts"`
 }
 
 const maxInputSize = 64 * 1024
@@ -115,6 +116,9 @@ func (cfg Config) validate() error {
 		if len(host) > 253 || !downloadHostname.MatchString(host) {
 			return errors.New("cloud.download_hosts must contain lowercase dotted DNS names without ports or wildcards")
 		}
+	}
+	if cfg.Cloud.TimelapseUpload && cfg.Printer.TimelapseRoot == "" {
+		return errors.New("cloud.timelapse_upload requires printer.timelapse_root")
 	}
 	if cfg.Printer.TimelapseRoot != "" && (!mediaRootPattern.MatchString(cfg.Printer.TimelapseRoot) || cfg.Printer.MediaBaseURL == "") {
 		return errors.New("printer.timelapse_root requires a simple Moonraker root name and printer.media_base_url")

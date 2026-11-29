@@ -97,7 +97,14 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 	if clip.Duration != nil && *clip.Duration >= 0 && *clip.Duration <= 1<<31-1 {
 		media["duration"] = int(*clip.Duration)
 	}
-	item := map[string]any{"printId": timelapseID(root, clip), "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
+	id := timelapseID(root, clip)
+	if d.uploader != nil {
+		if record := d.uploader.record(id); record != "" {
+			media["upload"] = 1
+			media["cloudElapseVideoId"], media["cloudElapseVideold"] = record, record
+		}
+	}
+	item := map[string]any{"printId": id, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
 		"elapsefiles": []map[string]any{media}}
 	if relativeFile(clip.Gcode) && strings.EqualFold(path.Ext(clip.Gcode), ".gcode") {
 		item["gcodeFile"] = clip.Gcode
@@ -109,10 +116,12 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 	return item
 }
 
-func (d *rpcDispatcher) removeTimelapse(ctx context.Context, raw json.RawMessage) bool {
+func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessage) bool {
 	root := d.cfg.Printer.TimelapseRoot
 	fields, valid := rpcObject(json.NewDecoder(bytes.NewReader(raw)))
-	if root == "" || !valid || len(fields) != 3 || string(fields["cmd"]) != `"remove"` {
+	upload := string(fields["cmd"]) == `"upload"`
+	if root == "" || !valid || (!upload && (len(fields) != 3 || string(fields["cmd"]) != `"remove"`)) ||
+		(upload && (d.uploader == nil || d.video == nil || len(fields) != 4 || fields["token"] == nil)) {
 		return false
 	}
 	var id, target string
@@ -124,12 +133,19 @@ func (d *rpcDispatcher) removeTimelapse(ctx context.Context, raw json.RawMessage
 		return false
 	}
 	for _, clip := range files {
-		if !strings.Contains(clip.Permissions, "w") || timelapseID(root, clip) != id {
+		if timelapseID(root, clip) != id || (!upload && !strings.Contains(clip.Permissions, "w")) {
 			continue
 		}
 		clipURL, err := d.clipURL(root, clip)
 		if err != nil || target != clipURL {
 			return false
+		}
+		if upload {
+			var token string
+			if json.Unmarshal(fields["token"], &token) != nil {
+				return false
+			}
+			return d.uploader.submit(ctx, id, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
 		}
 		endpoint, err := url.JoinPath(d.backend.baseURL, "server/files", root, (&url.URL{Path: clip.Path}).EscapedPath())
 		if err != nil {

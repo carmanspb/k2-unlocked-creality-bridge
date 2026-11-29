@@ -64,6 +64,16 @@ func cloudVideoURL(region, token string) (string, bool) {
 	return "wss://" + host + "/api/cxy/ws/webrtc/signal/push/" + claims.Sub, true
 }
 
+func (v *cloudVideo) deviceName() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	location, ok := cloudVideoURL(v.region, v.token)
+	if !ok {
+		return ""
+	}
+	return location[strings.LastIndex(location, "/")+1:]
+}
+
 func (v *cloudVideo) update(token string, enabled *bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -108,6 +118,9 @@ func (v *cloudVideo) command(params map[string]json.RawMessage) []byte {
 		switchField = "video"
 	}
 	if raw := params[switchField]; raw != nil {
+		if v.camera == "" {
+			return controlReply(false)
+		}
 		if len(params) > 2 || (len(params) == 2 && token == "") ||
 			(string(raw) != "0" && string(raw) != "1") {
 			return controlReply(false)
