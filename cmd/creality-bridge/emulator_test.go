@@ -70,6 +70,42 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		cfg: registration.Config{Printer: registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true}}},
 	}
 	if endpoint.Media != "" {
+		dispatcher.cfg.Printer.MediaBaseURL = endpoint.Media
+		t.Run("local file thumbnails", func(t *testing.T) {
+			_, reply, attrs := dispatcher.dispatch(ctx, requestPrefix+"37", false,
+				[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+			var catalog struct {
+				Code  *int
+				Files []struct {
+					Name      string
+					Thumbnail string `json:"cxy_thumbnail"`
+				} `json:"pFileList"`
+			}
+			if json.Unmarshal(reply, &catalog) != nil || catalog.Code == nil || *catalog.Code != 0 ||
+				len(catalog.Files) != 3 || len(attrs) != 2 {
+				t.Fatalf("unexpected file catalog: %s", reply)
+			}
+			for _, file := range catalog.Files {
+				if !strings.HasPrefix(file.Thumbnail, endpoint.Media+"/gcodes/") {
+					t.Fatalf("missing emulator thumbnail for %s", file.Name)
+				}
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, file.Thumbnail, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := backend.client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var signature [8]byte
+				_, err = io.ReadFull(resp.Body, signature[:])
+				resp.Body.Close()
+				if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" ||
+					string(signature[:]) != "\x89PNG\r\n\x1a\n" {
+					t.Fatalf("invalid thumbnail for %s: HTTP %d, %v", file.Name, resp.StatusCode, err)
+				}
+			}
+		})
 		t.Run("timelapse media", func(t *testing.T) {
 			if err := checkMoonraker(ctx, endpoint.URL, "timelapse"); err != nil {
 				t.Fatalf("valid timelapse root failed backend check: %v", err)
@@ -77,7 +113,6 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			if err := checkMoonraker(ctx, endpoint.URL, "missing"); err == nil {
 				t.Fatal("backend check accepted a missing timelapse root")
 			}
-			dispatcher.cfg.Printer.MediaBaseURL = endpoint.Media
 			dispatcher.cfg.Printer.TimelapseRoot = "timelapse"
 			request := []byte(`{"method":"get","params":{"getElapseInfor":1,"pageNo":1}}`)
 			_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"38", false, request)
