@@ -24,3 +24,5 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o /tmp/creality-bridge-arm
 ```
 
 For client testing, keep the existing registration and use the [printer emulator](../../development_tools/printer_emulator/README.md). See [print files](print-files.md) for download hosts and hosted previews, [timelapses](timelapses.md) for upload and media settings, and [video signaling](video-signaling.md) for the camera endpoint. Creality Print LAN integration and hardware performance measurements are deferred.
+
+To check the configured camera API from the bridge host, run `./creality-bridge -config config.local.json -check-camera`. This reads capabilities and reports offerer, answerer, and local TURN support. The check opens no viewer session.

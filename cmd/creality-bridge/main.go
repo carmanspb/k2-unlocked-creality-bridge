@@ -16,6 +16,7 @@ func main() {
 	register := flag.Bool("register", false, "register with Creality Cloud or verify saved credentials")
 	run := flag.Bool("run", false, "run the Creality Cloud status service using saved credentials")
 	checkBackend := flag.Bool("check-backend", false, "verify the configured Moonraker backend is ready")
+	checkCamera := flag.Bool("check-camera", false, "verify the configured camera signaling API")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -28,7 +29,7 @@ func main() {
 		logger.Error("configuration rejected", "error", err)
 		os.Exit(2)
 	}
-	if !*register && !*checkBackend && !*run {
+	if !*register && !*checkBackend && !*checkCamera && !*run {
 		logger.Info("configuration valid")
 		return
 	}
@@ -41,6 +42,15 @@ func main() {
 			os.Exit(1)
 		}
 		logger.Info("Moonraker ready")
+	}
+	if *checkCamera {
+		_, capabilities, err := cameraSignalEndpoint(ctx, cfg.Printer.CameraBaseURL)
+		if err != nil {
+			logger.Error("camera check failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("camera signaling API ready", "version", capabilities.Version,
+			"answerer", capabilities.Answerer, "offerer", capabilities.Offerer, "local_turn", capabilities.LocalTURN)
 	}
 	if *register {
 		result, err := registration.Register(ctx, cfg)

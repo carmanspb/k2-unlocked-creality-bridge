@@ -267,7 +267,7 @@ type cloudPeerState struct {
 }
 
 func (v *cloudVideo) relay(ctx context.Context, location, token string) {
-	cameraEndpoint, err := cameraSignalEndpoint(ctx, v.camera)
+	cameraEndpoint, _, err := cameraSignalEndpoint(ctx, v.camera)
 	if err != nil {
 		return
 	}
@@ -506,14 +506,22 @@ func localCameraAddress(host string) bool {
 	return false
 }
 
-func cameraSignalEndpoint(ctx context.Context, base string) (string, error) {
+type cameraCapabilities struct {
+	Version           int
+	Signaling         string
+	Answerer, Offerer bool
+	LocalTURN         bool   `json:"local_turn"`
+	SessionLifetime   string `json:"session_lifetime"`
+}
+
+func cameraSignalEndpoint(ctx context.Context, base string) (string, cameraCapabilities, error) {
 	u, err := url.Parse(base)
 	if err != nil || !localCameraAddress(u.Hostname()) {
-		return "", errors.New("camera address is not assigned to this host")
+		return "", cameraCapabilities{}, errors.New("camera address is not assigned to this host")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/capabilities", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/api/capabilities", nil)
 	if err != nil {
-		return "", err
+		return "", cameraCapabilities{}, errors.New("camera capability request failed")
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
@@ -521,19 +529,14 @@ func cameraSignalEndpoint(ctx context.Context, base string) (string, error) {
 	client := http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", cameraCapabilities{}, errors.New("camera capability request failed")
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
-	var caps struct {
-		Version         int
-		Signaling       string
-		Answerer        bool
-		SessionLifetime string `json:"session_lifetime"`
-	}
+	var caps cameraCapabilities
 	if err != nil || len(data) > 4096 || resp.StatusCode != http.StatusOK || json.Unmarshal(data, &caps) != nil ||
 		caps.Version != 1 || !caps.Answerer || caps.Signaling != "/api/ws" || caps.SessionLifetime != "websocket" {
-		return "", errors.New("camera did not advertise a compatible answerer")
+		return "", cameraCapabilities{}, errors.New("camera did not advertise a compatible answerer")
 	}
 	if u.Scheme == "https" {
 		u.Scheme = "wss"
@@ -542,7 +545,7 @@ func cameraSignalEndpoint(ctx context.Context, base string) (string, error) {
 	}
 	u.Path = "/api/ws"
 	u.RawQuery = "src=chamber"
-	return u.String(), nil
+	return u.String(), caps, nil
 }
 
 func cameraAnswer(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp string) (*websocket.Conn, string, error) {
