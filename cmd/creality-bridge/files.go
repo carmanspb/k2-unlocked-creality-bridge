@@ -266,14 +266,29 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if !d.backend.hasGcode(ctx, name) {
 			return controlReply(false), nil, true
 		}
-		if params["enableSelfTest"] != nil && d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" {
-			reply, _, _ := d.preparationOptions(ctx, map[string]json.RawMessage{"enableSelfTest": params["enableSelfTest"]})
-			if string(reply) != string(controlReply(true)) {
-				return controlReply(false), nil, true
+		var reference string
+		_ = json.Unmarshal(raw, &reference)
+		appStart := d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" &&
+			(len(params) > 1 || strings.HasPrefix(reference, "printbox:"+gcodeRoot))
+		if appStart {
+			options := make(map[string]json.RawMessage)
+			for _, key := range []string{"enableSelfTest", "printId"} {
+				if value := params[key]; value != nil {
+					options[key] = value
+				}
+			}
+			if len(options) != 0 {
+				body, err := json.Marshal(options)
+				if err != nil || d.backend.post(ctx, "/printer/print/preparation_options", string(body)) != nil {
+					return controlReply(false), nil, true
+				}
 			}
 		}
 		if d.backend.startPrint(ctx, name, assignments) != nil {
 			return controlReply(false), nil, true
+		}
+		if appStart {
+			return controlReply(true), nil, true
 		}
 		fields := map[string]string{"opGcodeFile": "printbox:/local/" + name}
 		if id != "" {

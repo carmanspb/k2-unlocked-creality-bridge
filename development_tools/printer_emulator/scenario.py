@@ -210,7 +210,8 @@ class PrinterScenario(PCSimulatorTransport):
     async def get(self,path,params):
         if path == '/printer/print/preparation_options' and not params:
             return {'result': {key: self.app_status[key] for key in
-                               ('enableSelfTest', 'autoLeveling', 'chatteringOpt') if key in self.app_status}}
+                               ('enableSelfTest', 'autoLeveling', 'chatteringOpt', 'opGcodeFile', 'printId')
+                               if key in self.app_status}}
         if path=='/printer/objects/query' and params in ({'configfile':'settings'},{'configfile':'settings','webhooks':'state'}):
             settings = deepcopy(self.printer_settings)
             settings['cloud_manual_motion'] = {'enabled': True}
@@ -335,6 +336,15 @@ class PrinterScenario(PCSimulatorTransport):
             return self.native_cfs_request(path.removeprefix('/printer/box/api/'), payload['request'])
         job=self._status['print_stats']
         if path == '/printer/print/preparation_options':
+            if 'printId' in payload:
+                identifier = payload['printId']
+                if (not set(payload) <= {'printId', 'enableSelfTest'} or
+                        not isinstance(identifier, str) or len(identifier) > 255 or
+                        any(ord(c) < 32 for c in identifier) or
+                        ('enableSelfTest' in payload and
+                         (type(payload['enableSelfTest']) is not int or payload['enableSelfTest'] not in (0, 1)))):
+                    raise BackendError('Invalid print preparation options')
+                return self.application_action({'action': 'print_options', 'value': payload})
             allowed = {'enableSelfTest', 'autoLeveling', 'chatteringOpt'}
             keys = set(payload)
             if not keys <= allowed or (len(keys) != 1 and keys != {'autoLeveling', 'chatteringOpt'}) or any(

@@ -480,15 +480,15 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		t.Fatalf("unexpected preparation settings snapshot: %v", err)
 	}
 
-	start := []byte(`{"method":"set","params":{"opGcodeFile":"printbox:/local/fixture_cube.gcode","enableSelfTest":0}}`)
+	start := []byte(`{"method":"set","params":{"opGcodeFile":"printbox:/local/fixture_cube.gcode","enableSelfTest":0,"printId":"fixture-job"}}`)
 	_, preparedReply, preparedAttrs := dispatcher.dispatch(ctx, requestPrefix+"140", false, start)
-	if string(preparedReply) != `{"code":0}` || len(preparedAttrs) != 1 ||
-		string(preparedAttrs[0]) != `{"opGcodeFile":"printbox:/local/fixture_cube.gcode"}` {
+	if string(preparedReply) != `{"code":0}` || len(preparedAttrs) != 0 {
 		t.Fatalf("unexpected local start with preparation: %s, attrs=%q", preparedReply, preparedAttrs)
 	}
 
 	running, _, err := snapshot(ctx, backend, "", *controls)
-	if err != nil || running["state"] != 1 || running["print"] != "fixture_cube.gcode" || running["enableSelfTest"] != 0 {
+	if err != nil || running["state"] != 1 || running["print"] != "fixture_cube.gcode" || running["enableSelfTest"] != 0 ||
+		running["opGcodeFile"] != "printbox:/local/fixture_cube.gcode" || running["printId"] != "fixture-job" {
 		t.Fatalf("prepared local print did not start: state=%v, error=%v", running["state"], err)
 	}
 

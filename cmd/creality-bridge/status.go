@@ -148,11 +148,18 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	}
 	reportPeripherals(extras, pins, attributes, telemetry)
 	if controls.PeripheralProfile == "stock-k2" {
-		var settings map[string]int
+		var settings map[string]json.RawMessage
 		if backend.fileQuery(ctx, "/printer/print/preparation_options", nil, &settings) == nil {
 			for _, key := range []string{"enableSelfTest", "autoLeveling", "chatteringOpt"} {
-				if value, exists := settings[key]; exists && (value == 0 || value == 1) {
-					attributes[key] = value
+				if value := string(settings[key]); value == "0" || value == "1" {
+					attributes[key] = int(value[0] - '0')
+				}
+			}
+			if name, ok := localFile(settings["opGcodeFile"], "printbox:"); ok {
+				attributes["opGcodeFile"] = "printbox:/local/" + name
+				var id string
+				if json.Unmarshal(settings["printId"], &id) == nil && safeUploadText(id, 255) {
+					attributes["printId"] = id
 				}
 			}
 		}
