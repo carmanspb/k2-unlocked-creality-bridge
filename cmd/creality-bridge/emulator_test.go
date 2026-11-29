@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -77,5 +78,22 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	rack, _ := attrs["rackFilament"].(map[string]any)
 	if rack["selected"] != true {
 		t.Fatal("mapped print did not select the external holder")
+	}
+	for index, step := range []struct {
+		request string
+		state   int
+	}{
+		{`{"method":"set","params":{"pause":1}}`, 5},
+		{`{"method":"set","params":{"pause":0}}`, 1},
+		{`{"method":"set","params":{"stop":1}}`, 4},
+	} {
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 43+index), false, []byte(step.request))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("print control %s returned %s", step.request, reply)
+		}
+		attrs, _, err := snapshot(ctx, backend, "", dispatcher.cfg.Printer.Controls)
+		if err != nil || attrs["state"] != step.state {
+			t.Fatalf("print control %s: state=%v, want %d, error=%v", step.request, attrs["state"], step.state, err)
+		}
 	}
 }
