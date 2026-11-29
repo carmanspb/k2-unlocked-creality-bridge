@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,16 +56,17 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 				Manually                       bool
 			}
 			err := json.NewDecoder(req.Body).Decode(&body)
-			if err != nil || req.Method != http.MethodPost || body.Name != "sample.mp4" || body.Size != len(clip) || len(req.Header["__CXY_JWTOKEN_"]) != 1 ||
+			if err != nil || req.Method != http.MethodPost || body.Name != "sample.mp4" || body.Size != len(clip) || !slices.Equal(req.Header["__CXY_JWTOKEN_"], []string{"test-token"}) ||
 				body.PrintID != "" || body.DeviceName == "" || !body.Manually ||
 				body.MD5 != fmt.Sprintf("%x", md5.Sum([]byte(clip))) {
 				t.Error("invalid preflight request")
 			}
-			return reply(`{"code":0,"result":{"enough":true,"vodCredential":{"accessKeyId":"vod-id","accessKeySecret":"vod-secret","securityToken":"vod-token","regionId":"cn-shanghai"},"createUploadVideoRequest":{"userData":{"Extend":{"ID":"cloud-record"}}}}}`), nil
+			return reply(`{"code":0,"result":{"enough":true,"vodCredential":{"accessKeyId":"vod-id","accessKeySecret":"vod-secret","securityToken":"vod-token","regionId":"cn-shanghai"},"createUploadVideoRequest":{"userData":{"Extend": { "id": "cloud-record" }},"tags":["fixture", "timelapse"],"workflowId":"fixture-workflow"}}}`), nil
 		case "vod.cn-shanghai.aliyuncs.com":
 			if err := req.ParseForm(); err != nil || req.Form.Get("Action") != "CreateUploadVideo" ||
 				req.Form.Get("FileName") != "sample.mp4" || req.Form.Get("Title") != "sample.mp4" ||
-				req.Form.Get("UserData") != `{"Extend":{"ID":"cloud-record"}}` {
+				req.Form.Get("UserData") != `{"Extend":{"id":"cloud-record"}}` ||
+				req.Form.Get("Tags") != `["fixture","timelapse"]` || req.Form.Get("WorkflowId") != "fixture-workflow" {
 				t.Error("invalid upload address request")
 			}
 			signature := req.Form.Get("Signature")
@@ -73,13 +75,13 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 			if signature != signSHA1("vod-secret&", input) {
 				t.Error("VOD signature does not authenticate the sent form")
 			}
-			address := base64.StdEncoding.EncodeToString([]byte(`{"Endpoint":"oss-cn-shanghai.aliyuncs.com","Bucket":"test-bucket","FileName":"folder/sample.mp4"}`))
+			address := base64.StdEncoding.EncodeToString([]byte(`{"Endpoint":"oss-cn-shanghai.aliyuncs.com","Bucket":"test-bucket","FileName":"folder/sample + lid.mp4"}`))
 			auth := base64.StdEncoding.EncodeToString([]byte(`{"AccessKeyId":"oss-id","AccessKeySecret":"oss-secret","SecurityToken":"oss-token"}`))
 			body, _ := json.Marshal(map[string]string{"UploadAddress": address, "UploadAuth": auth, "VideoId": "storage-id"})
 			return reply(string(body)), nil
 		case "test-bucket.oss-cn-shanghai.aliyuncs.com":
 			body, err := io.ReadAll(req.Body)
-			if err != nil || req.Method != http.MethodPut || req.URL.Path != "/folder/sample.mp4" || string(body) != clip ||
+			if err != nil || req.Method != http.MethodPut || req.URL.EscapedPath() != "/folder/sample%20%2B%20lid.mp4" || string(body) != clip ||
 				req.ContentLength != int64(len(clip)) || req.Header.Get("Content-MD5") == "" ||
 				!strings.HasPrefix(req.Header.Get("Authorization"), "OSS oss-id:") {
 				t.Error("invalid storage request")

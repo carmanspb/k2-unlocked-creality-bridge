@@ -309,7 +309,11 @@ func optionText(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &value) == nil {
 		return value
 	}
-	return string(raw)
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) != nil {
+		return ""
+	}
+	return compact.String()
 }
 
 func percentEncode(value string) string {
@@ -382,6 +386,11 @@ func (u *timelapseUploads) putTimelapse(ctx context.Context, address storageAddr
 	}
 	target.Host = address.Bucket + "." + target.Host
 	target.Path = "/" + address.FileName
+	segments := strings.Split(address.FileName, "/")
+	for i, segment := range segments {
+		segments[i] = percentEncode(segment)
+	}
+	target.RawPath = "/" + strings.Join(segments, "/")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target.String(), file)
 	if err != nil {
 		return errVideoUpload
