@@ -226,6 +226,8 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	}) != nil {
 		return
 	}
+	stopHeartbeat := signalHeartbeat(ctx, conn, 20*time.Second, 60*time.Second)
+	defer stopHeartbeat()
 	v.online.Store(true)
 	defer v.online.Store(false)
 	var peerMu sync.Mutex
@@ -297,6 +299,36 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		}) != nil {
 			return
 		}
+	}
+}
+
+// Control frames can be written concurrently with application frames.
+func signalHeartbeat(ctx context.Context, conn *websocket.Conn, interval, timeout time.Duration) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	conn.SetReadDeadline(time.Now().Add(timeout))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(timeout))
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(interval)); err != nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
 	}
 }
 

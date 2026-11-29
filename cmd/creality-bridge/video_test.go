@@ -122,3 +122,41 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 		}
 	}
 }
+
+func TestSignalHeartbeatExpiresWithoutPong(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ping := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		socket, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error("fixture websocket upgrade failed")
+			return
+		}
+		defer socket.Close()
+		socket.SetPingHandler(func(string) error {
+			select {
+			case ping <- struct{}{}:
+			default:
+			}
+			return nil
+		})
+		socket.ReadMessage()
+	}))
+	defer server.Close()
+	socket, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	stop := signalHeartbeat(ctx, socket, 10*time.Millisecond, 250*time.Millisecond)
+	defer stop()
+	if _, _, err := socket.ReadMessage(); err == nil {
+		t.Fatal("silent websocket remained open")
+	}
+	select {
+	case <-ping:
+	default:
+		t.Fatal("heartbeat sent no ping")
+	}
+}
