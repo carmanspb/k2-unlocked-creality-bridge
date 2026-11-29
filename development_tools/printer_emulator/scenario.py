@@ -316,16 +316,32 @@ class PrinterScenario(PCSimulatorTransport):
             self.manual_until=self.elapsed+60
         elif action in ('options','print_options'):
             if not isinstance(value,dict):raise BackendError('Invalid options')
+            if 'filamentsList' in value:
+                assignments = value['filamentsList']
+                if not isinstance(assignments, list) or any(
+                    not isinstance(item, dict) or not isinstance(item.get('cId'), str)
+                    or not re.fullmatch(r'R1A|T0A|T[1-4][A-D]', item['cId'])
+                    for item in assignments
+                ):
+                    raise BackendError('Invalid filament mapping')
             self.options.update(deepcopy(value))
             self.app_status.update({key:value[key] for key in ('enableSelfTest','autoLeveling','chatteringOpt','cAutoFeed','cSelfTest') if key in value})
         elif action=='feed':
+            if not isinstance(value, dict) or set(value) != {'feed', 'cId', 'temperature'}:
+                raise BackendError('Invalid filament operation')
+            feed, slot, temperature = value['feed'], value['cId'], value['temperature']
+            if type(feed) is not int or feed not in (0, 1):
+                raise BackendError('Invalid filament operation')
+            if not isinstance(slot, str) or not re.fullmatch(r'R1A|T0A|T1[A-D]', slot):
+                raise BackendError('Invalid filament slot')
+            if type(temperature) is not int or not 0 <= temperature <= self.printer_settings['extruder']['max_temp']:
+                raise BackendError('Invalid filament temperature')
             if self._status['print_stats']['state']=='printing':raise BackendError('Printing')
-            if value['temperature']>self.printer_settings['extruder']['max_temp']:raise BackendError('Temperature limit')
             if self.filament_operation:raise BackendError('Filament operation is busy')
             self.manual_until=self.elapsed+60
             self.filament_operation=dict(value,deadline=self.elapsed+3)
-            self._status['extruder']['target']=value['temperature']
-            self.app_status.update(feedState=1 if value['feed'] else 11,feedStateTemp2=value['temperature'],feedStateProgress=0)
+            self._status['extruder']['target']=temperature
+            self.app_status.update(feedState=1 if feed else 11,feedStateTemp2=temperature,feedStateProgress=0)
         elif action in ('home','move'):
             if self._status['print_stats']['state']=='printing':raise BackendError('Printing')
             pos=self._status['gcode_move']['gcode_position']

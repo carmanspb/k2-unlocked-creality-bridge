@@ -1,6 +1,7 @@
 import unittest
 
 from development_tools.printer_emulator.scenario import PrinterScenario
+from development_tools.printer_emulator.support.errors import BackendError
 from development_tools.printer_emulator.support.status_query import CFS_FIELDS
 
 
@@ -41,3 +42,26 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(box['loaded_slot'], expected_slot)
                     self.assertIs(box['slots'][4]['loaded'], bool(feed))
                     self.assertIs(printer.summary()['external_spool']['selected'], bool(feed))
+
+    def test_invalid_feed_does_not_change_state_or_interrupt_advancement(self):
+        printer = PrinterScenario(stage_seconds=1)
+        valid = {'feed': 1, 'cId': 'T1A', 'temperature': 210}
+        before = printer.summary()
+        for value in (None, {}, dict(valid, cId=None), dict(valid, cId='T2A'),
+                      dict(valid, feed=True), dict(valid, feed=2),
+                      dict(valid, temperature=-1), dict(valid, temperature=351)):
+            with self.subTest(value=value), self.assertRaises(BackendError):
+                printer.application_action({'action': 'feed', 'value': value})
+        self.assertIsNone(printer.filament_operation)
+        self.assertEqual(printer.summary(), before)
+        printer.advance(4)
+        self.assertEqual(printer.summary()['stage'], 'printing_final')
+
+    def test_invalid_print_mapping_leaves_options_unchanged(self):
+        printer = PrinterScenario()
+        with self.assertRaises(BackendError):
+            printer.application_action({
+                'action': 'print_options',
+                'value': {'filamentsList': [{'cId': None}]},
+            })
+        self.assertEqual(printer.options, {})
