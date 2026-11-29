@@ -54,7 +54,7 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	}
 	defer release()
 
-	dispatcher := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, completed: make(map[string]rpcReply)}
 	for ctx.Err() == nil {
 		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger)
 		if ctx.Err() != nil {
@@ -112,15 +112,20 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
 
 	device := declaration(cfg)
-	for key, value := range heaterLimits(ctx, backend) {
-		device[key] = value
+	for object, value := range configuredHeaterLimits(ctx, backend) {
+		switch object {
+		case "extruder":
+			device["maxNozzleTemp"] = value
+		case "heater_bed":
+			device["maxBedTemp"] = value
+		}
 	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	var lastAttributes []byte
 	var lastTelemetry map[string]int
 	for {
-		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater)
+		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls.PeripheralProfile)
 		if err != nil {
 			attrs = map[string]any{"connect": 0}
 		}

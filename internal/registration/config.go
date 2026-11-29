@@ -22,10 +22,17 @@ type Config struct {
 }
 
 type PrinterConfig struct {
-	Model           string `json:"model"`
-	MAC             string `json:"mac"`
-	IP              string `json:"ip"`
-	FirmwareVersion string `json:"firmware_version"`
+	Controls        ControlConfig `json:"controls"`
+	Model           string        `json:"model"`
+	MAC             string        `json:"mac"`
+	IP              string        `json:"ip"`
+	FirmwareVersion string        `json:"firmware_version"`
+}
+
+type ControlConfig struct {
+	PeripheralProfile string `json:"peripheral_profile"`
+	MaxSpeedPercent   int    `json:"max_speed_percent"`
+	MaxFlowPercent    int    `json:"max_flow_percent"`
 }
 
 type CloudConfig struct {
@@ -90,6 +97,16 @@ func (cfg Config) validate() error {
 	}
 	if cfg.ChamberHeater != "" && !regexp.MustCompile(`^heater_generic [A-Za-z0-9_-]+$`).MatchString(cfg.ChamberHeater) {
 		return errors.New("chamber_heater must name a Moonraker heater_generic object")
+	}
+	controls := cfg.Printer.Controls
+	switch controls.PeripheralProfile {
+	case "", "stock-k2", "native-k2":
+	default:
+		return errors.New("printer.controls.peripheral_profile must be stock-k2 or native-k2")
+	}
+	if controls.MaxSpeedPercent < 0 || controls.MaxSpeedPercent > 300 ||
+		controls.MaxFlowPercent < 0 || controls.MaxFlowPercent > 200 {
+		return errors.New("printer.controls override limits must be within 0–300 for speed and 0–200 for flow")
 	}
 	if cfg.MoonrakerURL != "" {
 		base, err := url.Parse(cfg.MoonrakerURL)

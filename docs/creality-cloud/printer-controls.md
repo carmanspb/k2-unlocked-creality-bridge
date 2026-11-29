@@ -53,10 +53,10 @@ Temperatures are integer degrees Celsius. Fan settings are integer percentages f
 
 ## Reading a status update
 
-The status topics can carry a subset of fields. This example is an attribute update after a fan, speed, or light change.
+The status topics can carry a subset of fields. This example is an attribute update after a fan or light change. Speed and flow overrides use telemetry.
 
 ```json
-{"curFeedratePct":110,"modelFanPct":75,"caseFanPct":40,"auxiliaryFanPct":50,"led_state":1}
+{"modelFanPct":75,"caseFanPct":40,"auxiliaryFanPct":50,"led_state":1}
 ```
 
 Fan percentages and LED state describe reported settings. This example contains no measured fan RPM. During temperature changes, compare the target attribute to the measured value in telemetry. A successful target reply can arrive while the heater is still warming up.

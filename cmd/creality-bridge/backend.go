@@ -80,8 +80,20 @@ func checkMoonraker(ctx context.Context, baseURL string) error {
 }
 
 func (m *moonraker) printAction(ctx context.Context, action string) error {
+	return m.post(ctx, "/printer/print/"+action, "{}")
+}
+
+func (m *moonraker) script(ctx context.Context, command string) error {
+	body, err := json.Marshal(map[string]string{"script": command})
+	if err != nil {
+		return err
+	}
+	return m.post(ctx, "/printer/gcode/script", string(body))
+}
+
+func (m *moonraker) post(ctx context.Context, endpoint, body string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		m.baseURL+"/printer/print/"+action, strings.NewReader("{}"))
+		m.baseURL+endpoint, strings.NewReader(body))
 	if err != nil {
 		return errors.New("could not prepare Moonraker print action")
 	}
@@ -95,9 +107,9 @@ func (m *moonraker) printAction(ctx context.Context, action string) error {
 		return errors.New("Moonraker rejected the print action")
 	}
 	const limit = 64 * 1024
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	replyBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	var reply struct{ Result string }
-	if err != nil || len(body) > limit || json.Unmarshal(body, &reply) != nil || reply.Result != "ok" {
+	if err != nil || len(replyBody) > limit || json.Unmarshal(replyBody, &reply) != nil || reply.Result != "ok" {
 		return errors.New("Moonraker did not acknowledge the print action")
 	}
 	return nil

@@ -26,7 +26,7 @@ func declaration(cfg registration.Config) map[string]any {
 	}
 }
 
-func heaterLimits(ctx context.Context, backend *moonraker) map[string]any {
+func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {
 	var status struct {
 		readiness
 		ConfigFile struct {
@@ -39,9 +39,9 @@ func heaterLimits(ctx context.Context, backend *moonraker) map[string]any {
 		status.Webhooks.State != "ready" {
 		return nil
 	}
-	limits := make(map[string]any, 2)
-	for setting, name := range map[string]string{"extruder": "maxNozzleTemp", "heater_bed": "maxBedTemp"} {
-		if value := status.ConfigFile.Settings[setting].MaxTemp; value > 0 && value <= 1000 {
+	limits := make(map[string]int)
+	for name, setting := range status.ConfigFile.Settings {
+		if value := setting.MaxTemp; value >= 1 && value <= 1000 {
 			limits[name] = int(value)
 		}
 	}
@@ -55,7 +55,7 @@ type heaterReading struct {
 
 var jobStates = map[string]int{"standby": 0, "printing": 1, "complete": 2, "error": 3, "cancelled": 4, "paused": 5}
 
-func snapshot(ctx context.Context, backend *moonraker, chamber string) (map[string]any, map[string]int, error) {
+func snapshot(ctx context.Context, backend *moonraker, chamber, profile string) (map[string]any, map[string]int, error) {
 	objects := url.Values{
 		"webhooks": {"state"}, "print_stats": {"state,filename,print_duration,info"},
 		"virtual_sdcard": {"progress"}, "extruder": {"temperature,target"}, "heater_bed": {"temperature,target"},
@@ -63,6 +63,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string) (map[stri
 	if chamber != "" {
 		objects.Set(chamber, "temperature,target")
 	}
+	pins := peripheralQuery(objects, profile)
 	var status struct {
 		readiness
 		PrintStats struct {
@@ -115,16 +116,20 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string) (map[stri
 	if err := addHeater(attributes, telemetry, "bedTemp", status.Bed); err != nil {
 		return nil, nil, err
 	}
+	var extras map[string]json.RawMessage
+	if (chamber != "" || profile != "") && json.Unmarshal(raw, &extras) != nil {
+		return nil, nil, errors.New("invalid Moonraker peripheral status")
+	}
 	if chamber != "" {
 		var reading heaterReading
-		var heaters map[string]json.RawMessage
-		if json.Unmarshal(raw, &heaters) != nil || json.Unmarshal(heaters[chamber], &reading) != nil {
+		if json.Unmarshal(extras[chamber], &reading) != nil {
 			return nil, nil, errors.New("invalid Moonraker chamber status")
 		}
 		if err := addHeater(attributes, telemetry, "boxTemp", reading); err != nil {
 			return nil, nil, err
 		}
 	}
+	reportPeripherals(extras, pins, attributes, telemetry)
 	return attributes, telemetry, nil
 }
 

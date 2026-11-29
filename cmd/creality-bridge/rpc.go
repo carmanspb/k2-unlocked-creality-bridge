@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
 const (
@@ -27,6 +29,7 @@ type rpcDispatcher struct {
 	order     [rpcHistorySize]string
 	next      int
 	backend   *moonraker
+	cfg       registration.Config
 }
 
 func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained bool, body []byte) (string, []byte) {
@@ -52,7 +55,7 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 		return response, controlReply(previous.fingerprint == fingerprint && previous.success)
 	}
 
-	success := d.printControl(ctx, body)
+	success := d.control(ctx, body)
 	delete(d.completed, d.order[d.next])
 	d.order[d.next] = id
 	d.next = (d.next + 1) % len(d.order)
@@ -67,7 +70,7 @@ func controlReply(success bool) []byte {
 	return []byte(`{"code":-1}`)
 }
 
-func (d *rpcDispatcher) printControl(ctx context.Context, body []byte) bool {
+func (d *rpcDispatcher) control(ctx context.Context, body []byte) bool {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	if open, _ := decoder.Token(); open != json.Delim('{') {
 		return false
@@ -117,5 +120,6 @@ func (d *rpcDispatcher) printControl(ctx context.Context, body []byte) bool {
 	case "stop:0", "stop:2":
 		return true
 	}
-	return false
+	key, raw, _ := strings.Cut(operation, ":")
+	return d.setting(ctx, key, raw)
 }

@@ -1,0 +1,78 @@
+package main
+
+import (
+	"encoding/json"
+	"net/url"
+)
+
+type peripheralObjects struct {
+	fans     [3]string
+	fanField string
+	led      string
+}
+
+func peripheralQuery(objects url.Values, profile string) peripheralObjects {
+	var pins peripheralObjects
+	switch profile {
+	case "stock-k2":
+		pins = peripheralObjects{[3]string{"output_pin fan0", "output_pin fan1", "output_pin fan2"}, "value", "output_pin LED"}
+		objects.Set("gcode_macro PRINTER_PARAM", "fan0_min,fan1_min,fan2_min")
+	case "native-k2":
+		pins = peripheralObjects{[3]string{"fan", "temperature_fan chamber_exhaust_fans", "fan_generic auxiliary_fan"}, "speed", "output_pin chamber_led"}
+	default:
+		return pins
+	}
+	objects.Set("gcode_move", "speed_factor,gcode_position,extrude_factor")
+	for _, fan := range pins.fans {
+		objects.Set(fan, pins.fanField)
+	}
+	objects.Set(pins.led, "value")
+	return pins
+}
+
+func reportPeripherals(status map[string]json.RawMessage, pins peripheralObjects, attrs map[string]any, telemetry map[string]int) {
+	if pins.fanField == "" {
+		return
+	}
+	move := numbers(status["gcode_move"])
+	if value, ok := move["speed_factor"]; ok && value >= 0 && value <= 100 {
+		telemetry["curFeedratePct"] = int(value*100 + 1e-9)
+	}
+	if value, ok := move["extrude_factor"]; ok && value > 0 && value <= 100 {
+		telemetry["curFlowratePct"] = int(value*100 + .5)
+	}
+	minimums := numbers(status["gcode_macro PRINTER_PARAM"])
+	for i, field := range [3]string{"modelFanPct", "caseFanPct", "auxiliaryFanPct"} {
+		ratio, ok := numbers(status[pins.fans[i]])[pins.fanField]
+		if !ok || ratio < 0 || ratio > 1 {
+			continue
+		}
+		var minimum float64
+		if pins.fanField == "value" {
+			minimum, ok = minimums[[3]string{"fan0_min", "fan1_min", "fan2_min"}[i]]
+			if !ok || minimum < 0 || minimum >= 255 || minimum != float64(int(minimum)) {
+				continue
+			}
+		}
+		pwm := max(ratio*255-minimum, 0)
+		attrs[field] = int(pwm/(255-minimum)*100 + .5)
+	}
+	if led, ok := numbers(status[pins.led])["value"]; ok && (led == 0 || led == 1) {
+		attrs["led_state"] = int(led)
+	}
+}
+
+func numbers(raw json.RawMessage) map[string]float64 {
+	var data map[string]json.RawMessage
+	if json.Unmarshal(raw, &data) != nil {
+		return nil
+	}
+	result := make(map[string]float64, len(data))
+	for key, field := range data {
+		var value *float64
+		if json.Unmarshal(field, &value) == nil && value != nil {
+			result[key] = *value
+		}
+	}
+	return result
+}
