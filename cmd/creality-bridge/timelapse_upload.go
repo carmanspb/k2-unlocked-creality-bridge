@@ -41,6 +41,7 @@ type timelapseUploads struct {
 	records       map[string]string
 	previews      map[string]cloudPreview
 	previewDone   chan struct{}
+	previewQueue  []previewJob
 	previewCancel context.CancelFunc
 	done          chan struct{}
 	activeClip    string

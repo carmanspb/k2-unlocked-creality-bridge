@@ -94,3 +94,5 @@ Set `cloud.timelapse_upload` to `true` to enable manual uploads. The bridge acce
 With uploads enabled, a history request can also queue a PNG cover for Cloud hosting after the bridge receives a Cloud session token. The bridge submits the cover digest and printer model to `/api/cxy/v2/device/user/localPrint`, then posts the image with the returned multipart storage policy. The initial history reply uses the local cover URL. A later reply can include the Cloud print ID and the hosted URL in `thumbnail`, `preview`, and `cxy_thumbnail`. Both the local and Cloud print IDs are accepted for clip controls when paired with the exact clip URL.
 
 A clip cannot be removed while its upload is running. After Moonraker confirms local removal, the bridge drops the local upload-history reference. The Cloud-hosted video has its own lifecycle.
+
+The bridge queues missing covers and file previews from a catalog page in one bounded queue. A single worker uploads them in sequence. Duplicate requests for a queued image reuse the pending work, and an MQTT disconnect cancels the queue.

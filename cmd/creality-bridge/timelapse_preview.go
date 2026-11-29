@@ -20,41 +20,66 @@ type cloudPreview struct {
 	retry   time.Time
 }
 
+type previewJob struct{ id, source, name, token string }
+
 func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token string) cloudPreview {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	cached := u.previews[id]
-	if cached.URL != "" || time.Now().Before(cached.retry) || u.previewDone != nil ||
+	if cached.URL != "" || time.Now().Before(cached.retry) || len(u.previewQueue) >= 16 ||
 		!safeUploadText(token, 8192) || ctx.Err() != nil {
 		return cached
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	done := make(chan struct{})
-	u.previewDone, u.previewCancel = done, cancel
-	go func() {
-		defer close(done)
-		defer cancel()
-		result := u.uploadPreview(ctx, id, source, name, token)
+	for _, job := range u.previewQueue {
+		if job.id == id {
+			return cached
+		}
+	}
+	u.previewQueue = append(u.previewQueue, previewJob{id, source, name, token})
+	if u.previewDone == nil {
+		ctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		u.previewDone, u.previewCancel = done, cancel
+		go u.runPreviews(ctx, done, cancel)
+	}
+	return cached
+}
+
+func (u *timelapseUploads) runPreviews(ctx context.Context, done chan struct{}, stop context.CancelFunc) {
+	defer close(done)
+	defer stop()
+	u.mu.Lock()
+	for len(u.previewQueue) > 0 && ctx.Err() == nil {
+		job := u.previewQueue[0]
+		u.mu.Unlock()
+		requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		result := u.uploadPreview(requestCtx, job.id, job.source, job.name, job.token)
+		cancel()
+		u.mu.Lock()
+		u.previewQueue[0] = previewJob{}
+		u.previewQueue = u.previewQueue[1:]
+		if ctx.Err() != nil {
+			break
+		}
 		if result.URL == "" {
 			result.retry = time.Now().Add(time.Minute)
 		}
-		u.mu.Lock()
-		defer u.mu.Unlock()
 		if len(u.previews) >= 128 {
 			for key := range u.previews {
 				delete(u.previews, key)
 				break
 			}
 		}
-		u.previews[id] = result
+		u.previews[job.id] = result
 		if result.URL != "" {
 			if err := u.saveState("timelapse-previews.json", u.previews); err != nil && u.logger != nil {
 				u.logger.Warn("Could not persist timelapse previews")
 			}
 		}
-		u.previewDone, u.previewCancel = nil, nil
-	}()
-	return cached
+	}
+	u.previewQueue = nil
+	u.previewDone, u.previewCancel = nil, nil
+	u.mu.Unlock()
 }
 
 func (u *timelapseUploads) previewMatches(id, supplied string) bool {

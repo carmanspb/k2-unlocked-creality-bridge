@@ -83,6 +83,9 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 func TestCloudTimelapsePreview(t *testing.T) {
 	const png = "\x89PNG\r\n\x1a\nfixture"
 	const id = "0123456789abcdefghijklmn"
+	const second = "123456789abcdefghijklmn0"
+	released := make(chan struct{})
+	reads := 0
 	cfg := registration.Config{StateDir: t.TempDir(), Printer: registration.PrinterConfig{Model: "K2 Plus"}}
 	reply := func(body string) *http.Response {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
@@ -91,6 +94,8 @@ func TestCloudTimelapsePreview(t *testing.T) {
 		if req.Method != http.MethodGet || req.URL.Path != "/preview.png" {
 			t.Error("unexpected local request")
 		}
+		reads++
+		<-released
 		return reply(png), nil
 	})}
 	u := newTimelapseUploads(cfg, local, nil)
@@ -103,7 +108,7 @@ func TestCloudTimelapsePreview(t *testing.T) {
 				Printer                              struct{ InternalName, Name string }
 			}
 			if req.Method != http.MethodPost || req.URL.Path != "/api/cxy/v2/device/user/localPrint" ||
-				json.NewDecoder(req.Body).Decode(&body) != nil || body.LocalPrintID != id || body.FileName != "part.gcode" ||
+				json.NewDecoder(req.Body).Decode(&body) != nil || (body.LocalPrintID != id && body.LocalPrintID != second) || body.FileName != "part.gcode" ||
 				body.ThumbnailMd5 == "" || body.Printer.InternalName != "F008" || body.Printer.Name != "K2 Plus" {
 				t.Error("invalid Cloud preview authorization request")
 			}
@@ -132,9 +137,13 @@ func TestCloudTimelapsePreview(t *testing.T) {
 		}
 	})
 	u.preview(context.Background(), id, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+	u.preview(context.Background(), id, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+	u.preview(context.Background(), second, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+
 	u.mu.Lock()
 	done := u.previewDone
 	u.mu.Unlock()
+	close(released)
 	if done != nil {
 		select {
 		case <-done:
@@ -142,9 +151,14 @@ func TestCloudTimelapsePreview(t *testing.T) {
 			t.Fatal("preview upload timed out")
 		}
 	}
+	if reads != 2 {
+		t.Fatalf("preview source reads: %d", reads)
+	}
 	restarted := newTimelapseUploads(cfg, local, nil)
-	p := restarted.preview(context.Background(), id, "", "", "")
-	if p.URL != "https://fixture.oss-cn-shanghai.aliyuncs.com/sample/preview.png" || !restarted.previewMatches(id, "fixture-job") {
-		t.Fatalf("unexpected persisted preview: %+v", p)
+	for _, clip := range []string{id, second} {
+		p := restarted.preview(context.Background(), clip, "", "", "")
+		if p.URL != "https://fixture.oss-cn-shanghai.aliyuncs.com/sample/preview.png" || !restarted.previewMatches(clip, "fixture-job") {
+			t.Fatalf("unexpected persisted preview: %+v", p)
+		}
 	}
 }
