@@ -221,6 +221,8 @@ class PrinterScenario(PCSimulatorTransport):
                 reference=stock_thumbnail_path(name)
                 routes = ['downloads/thumbnail/' + reference, 'downloads/humbnail/' + reference]
                 parent = PurePosixPath(name).parent
+                legacy = str(PurePosixPath('humbnail') / parent / thumbnail)
+                routes.extend('downloads/' + prefix + '/' + legacy for prefix in ('thumbnail', 'humbnail'))
                 if parent.parts:
                     routes.append(str(PurePosixPath('gcodes') / parent / thumbnail))
                 for route in routes:

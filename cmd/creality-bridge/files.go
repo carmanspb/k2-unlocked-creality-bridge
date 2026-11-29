@@ -434,8 +434,9 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 				}
 				row["cxy_thumbnail"] = image
 				row["thumbnail"] = "/mnt/UDISK/creality/local_gcode/original/" + strings.TrimSuffix(file.Path, path.Ext(file.Path)) + ".png"
+				row["preview"] = row["thumbnail"]
 				native = append(native, map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
-					"file_size": file.Size, "file_create_time": timestamp, "thumbnail": reference, "cxy_thumbnail": image,
+					"file_size": file.Size, "file_create_time": timestamp, "thumbnail": reference, "preview": row["preview"], "cxy_thumbnail": image,
 					"create_time": timestamp, "custom_types": 1})
 			} else {
 				native = append(native, row)

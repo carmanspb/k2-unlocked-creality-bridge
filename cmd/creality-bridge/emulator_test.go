@@ -85,6 +85,16 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				len(catalog.Files) != 3 || len(attrs) != 2 {
 				t.Fatalf("unexpected file catalog: %s", reply)
 			}
+			legacyURL := endpoint.Media + "/downloads/thumbnail/humbnail%2F.thumbs%2Ffixture_cube-128x128.png"
+			legacyResponse, legacyErr := backend.client.Get(legacyURL)
+			if legacyErr != nil {
+				t.Fatal(legacyErr)
+			}
+			legacyResponse.Body.Close()
+			if legacyResponse.StatusCode != http.StatusOK || legacyResponse.Header.Get("Content-Type") != "image/png" {
+				t.Fatalf("encoded legacy thumbnail route returned %d", legacyResponse.StatusCode)
+			}
+
 			for _, file := range catalog.Files {
 				if !strings.HasPrefix(file.Thumbnail, endpoint.Media+"/gcodes/") {
 					t.Fatalf("missing emulator thumbnail for %s", file.Name)
