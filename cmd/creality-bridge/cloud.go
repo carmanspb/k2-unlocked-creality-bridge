@@ -306,6 +306,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var previewFile, printImage string
 	var previewUntil time.Time
 	for {
+		previousControls, previousChamber := controls, chamber
 		probe := controls
 		probe.NativeCFS = true
 		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
@@ -338,10 +339,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		}
-		dispatcher.mu.Lock()
-		dispatcher.cfg.Printer.Controls = controls
-		dispatcher.cfg.ChamberHeater = chamber
-		dispatcher.mu.Unlock()
+		if controls != previousControls || chamber != previousChamber {
+			dispatcher.mu.Lock()
+			dispatcher.cfg.Printer.Controls = controls
+			dispatcher.cfg.ChamberHeater = chamber
+			dispatcher.mu.Unlock()
+		}
 		if relative, ok := attrs["printFileImg"].(string); ok {
 			delete(attrs, "printFileImg")
 			if cfg.Printer.MediaBaseURL != "" {

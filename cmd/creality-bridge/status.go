@@ -107,7 +107,11 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 		objects.Set("gcode_move", "speed_factor,gcode_position,extrude_factor")
 	}
 	if controls.NativeCFS {
-		objects.Set("box", nativeCFSFields+",operation")
+		fields := nativeCFSFields + ",operation"
+		if controls.PeripheralProfile == "stock-k2" {
+			fields += ",cloud_cfs_settings"
+		}
+		objects.Set("box", fields)
 	}
 	var status struct {
 		readiness
@@ -207,6 +211,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 		var box struct {
 			nativeCFS
 			Operation json.RawMessage
+			Settings  json.RawMessage `json:"cloud_cfs_settings"`
 		}
 		if json.Unmarshal(extras["box"], &box) == nil {
 			if inventory, err := box.inventory(controls.CFSModel); err == nil {
@@ -247,8 +252,11 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 					attributes[key] = value
 				}
 				if controls.PeripheralProfile == "stock-k2" {
-					for key, value := range backend.cfsPreloadSettings(ctx) {
-						attributes[key] = value
+					var settings map[string]int
+					if json.Unmarshal(box.Settings, &settings) == nil {
+						for key, value := range validCFSPreloadSettings(settings) {
+							attributes[key] = value
+						}
 					}
 				}
 			}

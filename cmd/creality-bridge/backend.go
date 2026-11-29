@@ -60,7 +60,12 @@ func (m *moonraker) query(ctx context.Context, objects url.Values, status any) e
 	const limit = 1024 * 1024
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(body) > limit || json.Unmarshal(body, &reply) != nil ||
-		len(reply.Result.Status) == 0 || json.Unmarshal(reply.Result.Status, status) != nil {
+		len(reply.Result.Status) == 0 {
+		return errors.New("invalid Moonraker object response")
+	}
+	if raw, ok := status.(*json.RawMessage); ok {
+		*raw = reply.Result.Status
+	} else if json.Unmarshal(reply.Result.Status, status) != nil {
 		return errors.New("invalid Moonraker object response")
 	}
 	return nil

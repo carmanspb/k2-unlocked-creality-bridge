@@ -311,9 +311,13 @@ func (m *moonraker) cfsPreloadSettings(ctx context.Context) map[string]int {
 	if m.query(ctx, url.Values{"box": {"cloud_cfs_settings"}}, &status) != nil {
 		return nil
 	}
+	return validCFSPreloadSettings(status.Box.Settings)
+}
+
+func validCFSPreloadSettings(raw map[string]int) map[string]int {
 	settings := make(map[string]int)
 	for _, name := range []string{"cAutoFeed", "cSelfTest", "cAutoUpdateFilament"} {
-		if value, exists := status.Box.Settings[name]; exists && (value == 0 || value == 1) {
+		if value, exists := raw[name]; exists && (value == 0 || value == 1) {
 			settings[name] = value
 		}
 	}
