@@ -155,6 +155,11 @@ func (m *moonraker) gcodeCatalog(ctx context.Context) ([]gcodeFile, error) {
 	return valid, nil
 }
 
+func (m *moonraker) hasGcode(ctx context.Context, name string) bool {
+	files, err := m.gcodeCatalog(ctx)
+	return err == nil && slices.ContainsFunc(files, func(file gcodeFile) bool { return file.Path == name })
+}
+
 func (m *moonraker) gcodeMetadata(ctx context.Context, name string) (gcodeMetadata, error) {
 	var metadata gcodeMetadata
 	err := m.fileQuery(ctx, "/server/files/metadata", url.Values{"filename": {name}}, &metadata)
@@ -258,8 +263,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if !ok || !optionsOK {
 			return controlReply(false), nil, true
 		}
-		files, err := d.backend.gcodeCatalog(ctx)
-		if err != nil || !slices.ContainsFunc(files, func(file gcodeFile) bool { return file.Path == name }) {
+		if !d.backend.hasGcode(ctx, name) {
 			return controlReply(false), nil, true
 		}
 		var preparation [][]byte
@@ -309,7 +313,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if !ok {
 			return controlReply(false), nil, true
 		}
-		if _, err := d.backend.gcodeMetadata(ctx, name); err != nil {
+		if !d.backend.hasGcode(ctx, name) {
 			return controlReply(false), nil, true
 		}
 		var reference string

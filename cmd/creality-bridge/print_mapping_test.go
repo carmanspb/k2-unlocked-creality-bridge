@@ -19,7 +19,7 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"part.gcode","permissions":"rw"}]}`)
 		case "/server/files/metadata":
-			fmt.Fprint(w, `{"result":{"filename":"part.gcode"}}`)
+			json.NewEncoder(w).Encode(map[string]any{"result": map[string]string{"filename": r.URL.Query().Get("filename")}})
 		case "/printer/gcode/script":
 			var body struct{ Script string }
 			if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&body) != nil {
@@ -48,6 +48,16 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
 		Printer: registration.PrinterConfig{Controls: registration.ControlConfig{NativeCFS: true}},
 	}}
+	for i, body := range []string{
+		`{"method":"set","params":{"parseLocalGCodeFile":"printbox:/local/unlisted.gcode"}}`,
+		`{"method":"get","params":{"queryParseGCode":"/local/unlisted.gcode"}}`,
+	} {
+		_, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, 101+i), false, []byte(body))
+		if string(reply) != `{"code":-1}` || len(scripts) != 0 {
+			t.Fatalf("unlisted file triggered preparation: %s, %v", reply, scripts)
+		}
+	}
+
 	_, detail, _ := d.dispatch(context.Background(), requestPrefix+"100", false,
 		[]byte(`{"method":"get","params":{"queryParseGCode":"/local/part.gcode"}}`))
 	var details struct {
