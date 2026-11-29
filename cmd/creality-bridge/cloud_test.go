@@ -28,8 +28,20 @@ func TestCloudSessionRejectsMissingRPCSubscription(t *testing.T) {
 func testCloudSession(t *testing.T, rejectRPC bool) {
 	t.Helper()
 	var pauses atomic.Int32
+	var ready atomic.Bool
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/printer/objects/query":
+			if !ready.Load() {
+				http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
+			} else if r.URL.Query().Has("configfile") {
+				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
+					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120}}}}}}`)
+			} else {
+				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
+					"state":"standby","print_duration":0},"virtual_sdcard":{"progress":0},
+					"extruder":{"temperature":24,"target":0},"heater_bed":{"temperature":25,"target":0}}}}`)
+			}
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
 		case "/printer/print/pause":
@@ -131,6 +143,29 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 			default:
 				t.Fatalf("unexpected MQTT packet: %T", packet)
 			}
+		}
+	}
+	for _, expected := range []int{0, 1} {
+		for {
+			packet := readPublication()
+			if packet.TopicName != attributesTopic {
+				continue
+			}
+			var status struct {
+				Connect                   *int
+				MaxNozzleTemp, MaxBedTemp int
+			}
+			if err := json.Unmarshal(packet.Payload, &status); err != nil {
+				t.Fatal(err)
+			}
+			if status.Connect == nil || *status.Connect != expected {
+				continue
+			}
+			if expected == 1 && (status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120) {
+				t.Fatalf("heater limits missing after Moonraker recovered: %s", packet.Payload)
+			}
+			ready.Store(true)
+			break
 		}
 	}
 	sendRequest(1, "41", `{"method":"get","params":{"pFileList":1}}`)

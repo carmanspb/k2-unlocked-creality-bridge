@@ -190,23 +190,29 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		device["camera"] = 1
 	}
-	for object, value := range configuredHeaterLimits(ctx, backend) {
-		switch object {
-		case "extruder":
-			device["maxNozzleTemp"] = value
-		case "heater_bed":
-			device["maxBedTemp"] = value
-		}
-	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	var lastAttributes []byte
+	backendReady := false
 	var lastTelemetry map[string]int
 	for {
 		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, cfg.Printer.Controls)
 		if err != nil {
 			attrs = map[string]any{"connect": 0}
 		}
+		if err == nil && !backendReady {
+			delete(device, "maxNozzleTemp")
+			delete(device, "maxBedTemp")
+			for object, value := range configuredHeaterLimits(ctx, backend) {
+				switch object {
+				case "extruder":
+					device["maxNozzleTemp"] = value
+				case "heater_bed":
+					device["maxBedTemp"] = value
+				}
+			}
+		}
+		backendReady = err == nil
 		if progress, available := dispatcher.transfers.downloadProgress(); available {
 			if telemetry == nil {
 				telemetry = make(map[string]int)
