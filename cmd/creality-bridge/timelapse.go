@@ -219,7 +219,7 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 		if len(fields) != 4 || json.Unmarshal(rawToken, &token) != nil || !safeUploadText(token, 8192) {
 			return false
 		}
-	} else if upload || len(fields) != 3 {
+	} else if len(fields) != 3 {
 		return false
 	}
 	files, valid := d.timelapseFiles(ctx)

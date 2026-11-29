@@ -130,7 +130,18 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		t.Fatalf("upload result: %v, %q", hosts, u.record(id))
 	}
 	restarted := newTimelapseUploads(cfg, local, nil)
+	defer restarted.close()
+	restarted.cloud.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("restored upload unexpectedly contacted Cloud")
+		return nil, context.Canceled
+	})
 	d.uploader = restarted
+	d.video = newCloudVideo("global", "")
+	repeated := fmt.Sprintf(`{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":%q,"file":"http://media.invalid/timelapse/sample.mp4"}}}`, id)
+	_, response, _ := d.dispatch(ctx, requestPrefix+"6", false, []byte(repeated))
+	if string(response) != `{"code":0}` || restarted.done != nil {
+		t.Fatalf("restored upload did not acknowledge without a new transfer: %s", response)
+	}
 	_, uploaded, _ := d.dispatch(ctx, requestPrefix+"5", false, history)
 	for _, field := range []string{`"upload":1`, `"videoId":"cloud-record"`, `"cloudElapseVideoId":"cloud-record"`, `"cloudElapseVideold":"cloud-record"`} {
 		if !strings.Contains(string(uploaded), field) {

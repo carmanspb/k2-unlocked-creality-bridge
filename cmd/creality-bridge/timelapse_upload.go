@@ -91,13 +91,16 @@ func (u *timelapseUploads) record(id string) string {
 }
 
 func (u *timelapseUploads) submit(ctx context.Context, id, source, name string, size int64, token, device string) bool {
-	if !safeUploadText(token, 8192) || !videoID.MatchString(device) || size <= 0 || size > maxTimelapseBytes {
+	if size <= 0 || size > maxTimelapseBytes {
 		return false
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.records[id] != "" {
 		return true
+	}
+	if !safeUploadText(token, 8192) || !videoID.MatchString(device) {
+		return false
 	}
 	if u.done != nil {
 		select {
