@@ -435,6 +435,9 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 					publishStates()
 				}
 				peerMu.Unlock()
+				if status.State == "closed" || status.State == "failed" {
+					break
+				}
 			}
 			session.Close()
 			peerMu.Lock()

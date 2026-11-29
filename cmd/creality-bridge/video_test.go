@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,8 +36,18 @@ func TestCloudVideoRoute(t *testing.T) {
 }
 
 func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
+	testCloudVideoRelay(t, false)
+}
+
+func TestCloudVideoRelayClosesTerminalSession(t *testing.T) {
+	testCloudVideoRelay(t, true)
+}
+
+func testCloudVideoRelay(t *testing.T, closeTerminal bool) {
+	t.Helper()
 	candidates := make(chan string, 2)
 	closed := make(chan struct{}, 4)
+	var terminal atomic.Bool
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/capabilities" {
 			fmt.Fprint(w, `{"version":1,"signaling":"/api/ws","answerer":true,"session_lifetime":"websocket"}`)
@@ -77,7 +88,11 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 				t.Error("unexpected camera message")
 				return
 			}
-			if socket.WriteJSON(map[string]any{"type": "webrtc/session", "value": map[string]any{"version": 1, "id": 1, "state": "connected"}}) != nil {
+			state := "connected"
+			if terminal.Load() {
+				state = "closed"
+			}
+			if socket.WriteJSON(map[string]any{"type": "webrtc/session", "value": map[string]any{"version": 1, "id": 1, "state": state}}) != nil {
 				return
 			}
 		}
@@ -90,7 +105,7 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 			return
 		}
 		defer socket.Close()
-		socket.SetReadDeadline(time.Now().Add(5 * time.Second))
+		socket.SetReadDeadline(time.Now().Add(8 * time.Second))
 		var join struct {
 			Action string
 			Token  map[string]string
@@ -186,17 +201,38 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 				return
 			}
 		}
-
+		if !closeTerminal {
+			return
+		}
+		terminal.Store(true)
+		for _, count := range []int{1, 0} {
+			if socket.ReadJSON(&removal) != nil || removal.Action != "push_state" ||
+				len(removal.PushState.PCPool) != count ||
+				(count == 1 && removal.PushState.PCPool[0].ICEState != "closed") {
+				t.Errorf("expected terminal state then removal, got %+v", removal)
+				return
+			}
+		}
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Error("closed camera session kept its WebSocket open")
+		}
 	}))
 	defer cloud.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	video := newCloudVideo("global", camera.URL)
 	video.relay(ctx, "ws"+strings.TrimPrefix(cloud.URL, "http"), "fake-token")
-	select {
-	case <-closed:
-	case <-ctx.Done():
-		t.Fatal("camera session remained open after signaling disconnected")
+	if !closeTerminal {
+		select {
+		case <-closed:
+		case <-ctx.Done():
+			t.Fatal("camera session remained open after signaling disconnected")
+		}
+	}
+	if ctx.Err() != nil {
+		t.Fatal("Cloud signaling did not exit after camera session cleanup")
 	}
 }
 
