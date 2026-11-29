@@ -24,7 +24,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, python, "-m", "development_tools.printer_emulator",
-		"--port", "0", "--duration", "12", "--log-directory", filepath.Join(t.TempDir(), "emulator"))
+		"--port", "0", "--tick-seconds", "0.1", "--log-directory", filepath.Join(t.TempDir(), "emulator"))
 	command.Dir = "../.."
 	output, err := command.StdoutPipe()
 	if err != nil {
@@ -158,4 +158,44 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		t.Fatalf("unexpected CFS readback: %s", reply)
 	}
 
+	for index, step := range []struct {
+		feed, active int
+		selected     bool
+	}{
+		{1, 1, true},
+		{0, 11, false},
+	} {
+		request := fmt.Sprintf(`{"method":"set","params":{"feed":%d,"cId":"T1B","feedStateTemp2":210}}`, step.feed)
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 74+index), false, []byte(request))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("filament command %d returned %s", step.feed, reply)
+		}
+		activeSeen, verified := false, false
+		ticker := time.NewTicker(100 * time.Millisecond)
+		operationCtx, finish := context.WithTimeout(ctx, 5*time.Second)
+		for operationCtx.Err() == nil {
+			attrs, _, err := snapshot(operationCtx, backend, "", *controls)
+			if err == nil {
+				state := attrs["feedState"]
+				activeSeen = activeSeen || state == step.active
+				if activeSeen && state == 0 {
+					boxes, _ := attrs["cfsList"].([]map[string]any)
+					if len(boxes) == 1 {
+						slots, _ := boxes[0]["portList"].([]map[string]any)
+						verified = len(slots) == 4 && slots[1]["cId"] == "T1B" && slots[1]["selected"] == step.selected
+					}
+					break
+				}
+			}
+			select {
+			case <-operationCtx.Done():
+			case <-ticker.C:
+			}
+		}
+		finish()
+		ticker.Stop()
+		if !verified {
+			t.Fatalf("filament command %d did not show expected activity and selection", step.feed)
+		}
+	}
 }
