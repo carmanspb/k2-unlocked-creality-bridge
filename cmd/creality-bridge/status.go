@@ -302,12 +302,9 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	}
 	if _, nativeBox := attributes["autoRefill"]; !nativeBox && (controls.BackendProfile == "k2-openklipper" ||
 		controls.BackendProfile == "" && controls.NativeCFS && controls.PeripheralProfile == "native-k2") {
-		var open openCFS
-		if json.Unmarshal(extras["k2_cfs"], &open.Box) == nil {
-			open.Profile = slots.resolve(ctx, backend, extras["hark_cfs_slots"], now)
-			if inventory, boxes := open.inventory(); inventory != nil {
-				publishLegacyCFS(attributes, inventory, boxes)
-			}
+		profile := slots.resolve(ctx, backend, extras["hark_cfs_slots"], now)
+		if inventory, boxes := slots.wireInventory(extras["k2_cfs"], profile); inventory != nil {
+			publishLegacyCFS(attributes, inventory, boxes)
 		}
 	}
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/url"
@@ -35,8 +36,11 @@ type openCFS struct {
 }
 
 type openSlotCache struct {
-	profile openSlotProfiles
-	readAt  time.Time
+	profile       openSlotProfiles
+	readAt        time.Time
+	controller    json.RawMessage
+	lastInventory map[string]any
+	lastBoxes     map[string]any
 }
 
 func (c *openSlotCache) queryFields(now time.Time) string {
@@ -58,17 +62,42 @@ func (c *openSlotCache) resolve(ctx context.Context, backend *moonraker, raw jso
 		return report
 	}
 	if report.Slots != nil {
-		c.profile, c.readAt = report, now
+		c.store(report, now)
 	} else if report.Revision != nil && c.profile.Revision != nil && *report.Revision != *c.profile.Revision {
 		var refreshed struct {
 			Profile openSlotProfiles `json:"hark_cfs_slots"`
 		}
 		if backend.query(ctx, url.Values{"hark_cfs_slots": {"revision,slots"}}, &refreshed) == nil &&
 			refreshed.Profile.Slots != nil {
-			c.profile, c.readAt = refreshed.Profile, now
+			c.store(refreshed.Profile, now)
 		}
 	}
 	return c.profile
+}
+
+func (c *openSlotCache) store(profile openSlotProfiles, now time.Time) {
+	c.profile, c.readAt = profile, now
+	c.controller, c.lastInventory, c.lastBoxes = nil, nil, nil
+}
+
+// The returned inventory is read-only. An ordinary status poll and the MQTT
+// attribute cache can share it until either backend input changes.
+func (c *openSlotCache) wireInventory(controller json.RawMessage, profile openSlotProfiles) (map[string]any, map[string]any) {
+	if len(profile.Slots) == 0 {
+		return nil, nil
+	}
+	if c != nil && c.controller != nil && bytes.Equal(c.controller, controller) {
+		return c.lastInventory, c.lastBoxes
+	}
+	open := openCFS{Profile: profile}
+	if json.Unmarshal(controller, &open.Box) != nil {
+		return nil, nil
+	}
+	inventory, boxes := open.inventory()
+	if c != nil && inventory != nil {
+		c.controller, c.lastInventory, c.lastBoxes = controller, inventory, boxes
+	}
+	return inventory, boxes
 }
 
 func (s openCFS) inventory() (map[string]any, map[string]any) {
