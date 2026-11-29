@@ -313,6 +313,8 @@ class PrinterScenario(PCSimulatorTransport):
                 self.advance(self.elapsed)
             elif set(request) != {'api_version', 'slot'}:
                 raise BackendError('Invalid fixture profile request')
+            else:
+                self.application_action({'action': 'inspect_slot', 'value': label})
             current = self._status['box']['slots'][index]
             profile = {key: current[key] for key in ('brand', 'name', 'material', 'color')}
             low, high = {'PLA': ('190', '230'), 'PETG': ('230', '250'), 'ABS': ('240', '260')}.get(profile['material'], ('190', '230'))

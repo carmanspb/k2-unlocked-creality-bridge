@@ -34,6 +34,21 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(printer.summary()['job']['state'], 'complete')
         self.assertEqual(printer.summary()['progress'], 1.0)
 
+    async def test_native_slot_inspection_holds_idle_without_interrupting_manual_print(self):
+        printer = PrinterScenario(stage_seconds=1)
+        printer.advance(2)
+        self.assertEqual(printer.summary()['job']['state'], 'printing')
+
+        request = {'api_version': 1, 'slot': 'external'}
+        reply = printer.native_cfs_request('profile', request)
+        self.assertEqual(reply['result']['profile']['material'], 'PLA')
+        printer.advance(30)
+        self.assertEqual(printer.summary()['job']['state'], 'standby')
+
+        await printer.post('/printer/print/start', {'filename': 'fixture_cube.gcode'})
+        printer.native_cfs_request('profile', request)
+        self.assertEqual(printer.summary()['job']['state'], 'printing')
+
     async def test_external_spool_load_and_unload_update_native_status(self):
         for external_slot in ('R1A', 'T0A'):
             with self.subTest(slot=external_slot):
