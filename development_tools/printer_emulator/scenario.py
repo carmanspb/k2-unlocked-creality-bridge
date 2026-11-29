@@ -60,7 +60,12 @@ class PrinterScenario(PCSimulatorTransport):
         if type(elapsed) not in (int,float) or not math.isfinite(elapsed) or elapsed<self.elapsed:
             raise ValueError('Expected monotonic scenario time')
         dt=elapsed-self.elapsed
-        self.timeline+=max(0,elapsed-max(self.elapsed,self.manual_until))
+        hold_until = self.manual_until
+        if self.manual_print_active:
+            if self.manual_job == 'paused':
+                self.manual_print_ends += dt
+            hold_until = max(hold_until, self.manual_print_ends)
+        self.timeline+=max(0,elapsed-max(self.elapsed,hold_until))
         self.elapsed=float(elapsed)
         cycle=int(self.timeline//self.cycle_seconds)
         local=self.timeline%self.cycle_seconds
@@ -79,13 +84,12 @@ class PrinterScenario(PCSimulatorTransport):
             self.transitions.append(dict(previous=old,stage=name,cycle=cycle,
                                          elapsed_seconds=round(elapsed,3)))
             self.transitions=self.transitions[-16:]
-        if self.manual_print_active and self.elapsed>=getattr(self,'manual_print_ends',float('inf')):
+        if self.manual_print_active and self.elapsed>=self.manual_print_ends:
             self.manual_print_active=False;self.manual_job='complete';self.progress=1.
         if self.filament_operation and self.elapsed>=self.filament_operation['deadline']:
             operation=self.filament_operation;self.filament_operation=None
             self.app_status.update(feedState=0,feedStateProgress=100)
             selected=operation['cId'] if operation['feed']==1 else ''
-            self.external_spool['selected']=selected in ('R1A','T0A')
             self.loaded_override=selected
         job=self._status['print_stats']
         states={'idle':'standby','heating':'standby','printing':'printing','paused':'paused',
@@ -130,21 +134,22 @@ class PrinterScenario(PCSimulatorTransport):
         self.humidity=round(45+8*math.sin(elapsed/23),1)
         self.cfs_temperature=round(29+3*math.sin(elapsed/31),1)
         self.spools=[]
-        selected=int(self.progress*4)%4 if state in ('printing','paused') else -1
-        if hasattr(self,'loaded_override'):selected=ord(self.loaded_override[-1])-65 if self.loaded_override.startswith('T1') else -1
+        selected = ord(self.loaded_override[-1]) - ord('A') if self.loaded_override.startswith('T1') else -1
+        external_selected = self.loaded_override in ('R1A', 'T0A')
+        self.external_spool['selected'] = external_selected
         for index,(material,color,label) in enumerate(MATERIALS):
             material,color,label=self.material_edits.get(index,(material,color,label))
             present=index==selected or not(name=='idle' and int(local//15)%4==2 and index==2)
             self.spools.append(dict(index=index,present=present,material=material,color=color,name=label,
                 percent=max(0,100-index*20-int(self.progress*15)),selected=index==selected))
         if self.schema=='native-v1':
-            box=self._status['box'];box['loaded_slot']=selected
+            box=self._status['box'];box['loaded_slot']=4 if external_selected else selected
             box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
                     color=spool['color'],brand='PC fixture',name=spool['name'],rfid_percent=spool['percent'])
             box['slots'][4].update(material=self.external_spool['material'],color=self.external_spool['color'],
-                                   name=self.external_spool['name'],brand='PC fixture')
+                                   name=self.external_spool['name'],brand='PC fixture',loaded=external_selected)
         else:
             box=self._status['box'];unit=box['T1']
             unit.update(temperature=str(self.cfs_temperature),dry_and_humidity=str(int(self.humidity)),

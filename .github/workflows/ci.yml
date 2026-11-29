@@ -23,3 +23,5 @@ jobs:
           done
           python3 -m json.tool .github/rulesets/main-protection.json >/dev/null
           git show --format= --check HEAD
+      - name: Run emulator regression tests
+        run: python3 -m unittest discover -s tests
