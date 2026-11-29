@@ -16,6 +16,7 @@ import (
 
 type timelapseFile struct {
 	gcodeFile
+	PrintID    string `json:"print_id"`
 	Gcode      string `json:"gcode_file"`
 	GcodeName  string `json:"gcode_name"`
 	MediaPath  string `json:"media_path"`
@@ -127,7 +128,11 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 			media["videoId"], media["cloudElapseVideoId"], media["cloudElapseVideold"] = record, record, record
 		}
 	}
-	item := map[string]any{"printId": id, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
+	printID := id
+	if safeUploadText(clip.PrintID, 1024) {
+		printID = clip.PrintID
+	}
+	item := map[string]any{"printId": printID, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
 		"elapsefiles": []map[string]any{media}}
 	var thumbnail, localPreview string
 	if clip.cover != "" {
@@ -221,7 +226,7 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 		if err != nil || target != clipURL || (!upload && !strings.Contains(clip.Permissions, "w")) {
 			continue
 		}
-		if localID != id && (d.uploader == nil ||
+		if localID != id && clip.PrintID != id && (d.uploader == nil ||
 			(!d.uploader.previewMatches(localID, id) && !d.uploader.previewMatches(d.timelapsePreviewID(ctx, localID, clip), id))) {
 			continue
 		}

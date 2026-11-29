@@ -143,7 +143,8 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				t.Fatalf("unexpected timelapse history: %s", reply)
 			}
 			job := history.Content[0]
-			if job.GcodeName != "Fixture cube" || job.Start != "2026-11-28_12-00-00" || job.End != "2026-11-28_12-02-00" {
+			if job.PrintID != "0123456789abcdef01234567" || job.GcodeName != "Fixture cube" ||
+				job.Start != "2026-11-28_12-00-00" || job.End != "2026-11-28_12-02-00" {
 				t.Fatalf("timelapse job metadata did not match the reference: %s", reply)
 			}
 			clip := job.Elapsefiles[0]
