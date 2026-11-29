@@ -31,13 +31,12 @@ const maxPrintBytes int64 = 128 * 1024 * 1024
 var tkPrintFilename = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_. -]*\.gcode(?:\.gz)?$`)
 
 type cloudTransfers struct {
-	mu              sync.Mutex
-	hosts           []string
-	client          *http.Client
-	backend         *moonraker
-	logger          *slog.Logger
-	job             *cloudDownload
-	progressChanged chan struct{}
+	mu      sync.Mutex
+	hosts   []string
+	client  *http.Client
+	backend *moonraker
+	logger  *slog.Logger
+	job     *cloudDownload
 }
 
 type cloudDownload struct {
@@ -55,7 +54,7 @@ func newCloudTransfers(hosts []string, backend *moonraker, logger *slog.Logger) 
 	transport.Proxy = nil
 	transport.DisableCompression = true
 	transport.DialContext = dialPublicDownload
-	return &cloudTransfers{hosts: hosts, backend: backend, logger: logger, progressChanged: make(chan struct{}, 1), client: &http.Client{
+	return &cloudTransfers{hosts: hosts, backend: backend, logger: logger, client: &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -120,7 +119,6 @@ func (t *cloudTransfers) admit(ctx context.Context, source string, print, tk boo
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	job := &cloudDownload{url: u, print: print, tk: tk, assignments: assignments, done: make(chan struct{}), cancel: cancel}
 	t.job = job
-	t.notifyProgress()
 	go func() {
 		defer close(job.done)
 		defer cancel()
@@ -129,7 +127,6 @@ func (t *cloudTransfers) admit(ctx context.Context, source string, print, tk boo
 			// A failed or cancelled transfer must not leave a partial percentage
 			// published as though the download were still running.
 			job.progress = 0
-			t.notifyProgress()
 			t.mu.Unlock()
 			if ctx.Err() == nil && t.logger != nil {
 				t.logger.Warn("Creality Cloud file transfer failed")
@@ -167,13 +164,6 @@ func (t *cloudTransfers) resetSession() {
 func (t *cloudTransfers) close() {
 	t.resetSession()
 	t.client.CloseIdleConnections()
-}
-
-func (t *cloudTransfers) notifyProgress() {
-	select {
-	case t.progressChanged <- struct{}{}:
-	default:
-	}
 }
 
 func (t *cloudTransfers) downloadProgress() (int, bool) {
@@ -278,7 +268,6 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		source = &measuredDownload{source: io.LimitReader(resp.Body, resp.ContentLength+1), total: resp.ContentLength, notify: func(value int) {
 			t.mu.Lock()
 			job.progress = value
-			t.notifyProgress()
 			t.mu.Unlock()
 		}}
 	}
@@ -335,7 +324,6 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 	}
 	t.mu.Lock()
 	job.progress = 100
-	t.notifyProgress()
 	t.mu.Unlock()
 	return nil
 }

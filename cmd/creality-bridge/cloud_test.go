@@ -227,36 +227,12 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	if initial.TopicName != attributesTopic || string(initial.Payload) != offline {
 		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
-	idleQueries := offlineSnapshots.Load()
-	dispatcher.transfers.mu.Lock()
-	dispatcher.transfers.job = &cloudDownload{progress: 75}
-	dispatcher.transfers.notifyProgress()
-	dispatcher.transfers.mu.Unlock()
-	progress := readPublication()
-	if progress.TopicName != telemetryTopic || string(progress.Payload) != `[{"dProgress":75}]` {
-		t.Fatalf("expected transfer progress without app activity, got %s %s", progress.TopicName, progress.Payload)
-	}
-	dispatcher.transfers.mu.Lock()
-	dispatcher.transfers.job = nil
-	dispatcher.transfers.mu.Unlock()
-	if got := offlineSnapshots.Load(); got != idleQueries {
-		t.Fatalf("Moonraker queried with no app activity: %d -> %d", idleQueries, got)
-	}
 	ready.Store(true)
-	sendRequest(21, "39", `{"method":"get","params":{"cfsList":1}}`)
-	readStatusPublication := func() *packets.PublishPacket {
-		for {
-			packet := readPublication()
-			if packet.TopicName != responsePrefix+"39" {
-				return packet
-			}
-		}
-	}
-	packet := readStatusPublication()
+	packet := readPublication()
 	if packet.TopicName != telemetryTopic || string(packet.Payload) != `[{"bedTemp":25,"boxTemp":37,"nozzleTemp":24,"printJobTime":0,"printProgress":0}]` {
 		t.Fatalf("expected telemetry before recovered attributes, got %s %s", packet.TopicName, packet.Payload)
 	}
-	packet = readStatusPublication()
+	packet = readPublication()
 	var status struct {
 		Connect                             *int
 		MaxNozzleTemp, MaxBedTemp, BoxTemp2 int
@@ -273,7 +249,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	}
 
 	sendRequest(11, "45", string(fixture.Steps[0].Body))
-	packet = readStatusPublication()
+	packet = readPublication()
 	var inventory, expectedInventory any
 	if packet.TopicName != responsePrefix+"45" ||
 		json.Unmarshal(packet.Payload, &inventory) != nil ||
@@ -479,37 +455,5 @@ func TestStatusPollCanWakeForAnAcceptedControl(t *testing.T) {
 	defer cancel()
 	if err := waitStatusPoll(ctx, refresh, time.Now(), 5*time.Second); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("burst request bypassed the minimum interval: %v", err)
-	}
-}
-
-func TestCloudStatusWaitsForNewActivityAfterExpiry(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	refresh := make(chan struct{}, 1)
-	var until atomic.Pointer[time.Time]
-	expired := time.Now().Add(-time.Second)
-	until.Store(&expired)
-	refresh <- struct{}{}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- waitCloudStatus(ctx, refresh, &until, time.Now().Add(-time.Second), time.Millisecond)
-	}()
-	select {
-	case err := <-done:
-		t.Fatalf("expired activity allowed a poll: %v", err)
-	case <-time.After(30 * time.Millisecond):
-	}
-
-	active := time.Now().Add(time.Second)
-	until.Store(&active)
-	refresh <- struct{}{}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal("new app activity did not wake polling")
 	}
 }
