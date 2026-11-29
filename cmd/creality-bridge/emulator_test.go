@@ -375,4 +375,20 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			t.Fatalf("filament command %d did not show expected activity and selection", step.feed)
 		}
 	}
+	for i, step := range []struct {
+		command, reply, xPrefix string
+	}{
+		{"G0 X42", `{"code":0}`, "X:42.00 "},
+		{"G0 X351", `{"code":-1}`, "X:42.00 "},
+		{"G28 X Y", `{"code":0}`, "X:0.00 Y:0.00 "},
+		{"G0 X42\nM104 S300", `{"code":-1}`, "X:0.00 Y:0.00 "},
+	} {
+		body := fmt.Sprintf(`{"method":"set","params":{"gcodeCmd":%q}}`, step.command)
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 120+i), false, []byte(body))
+		attrs, _, err := snapshot(ctx, backend, "", *controls)
+		if string(reply) != step.reply || err != nil || !strings.HasPrefix(fmt.Sprint(attrs["curPosition"]), step.xPrefix) {
+			t.Fatalf("unexpected motion result for %q: %s, position=%v, err=%v", step.command, reply, attrs["curPosition"], err)
+		}
+	}
+
 }

@@ -147,6 +147,9 @@ func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawM
 		return d.cfsCommand(ctx, params)
 	}
 	for key, value := range params {
+		if key == "gcodeCmd" {
+			return d.manualMotion(ctx, value)
+		}
 		if key == "ctrlVideoFiles" {
 			return d.timelapseControl(ctx, value)
 		}

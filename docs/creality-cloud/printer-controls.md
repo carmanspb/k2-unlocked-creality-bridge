@@ -68,3 +68,7 @@ PC tests exercised pause, resume, stop, temperature targets, speed, fans, and li
 The stock and TK stop handlers both accepted `stop:1` for cancellation. The tested TK parser accepted `0` and `2` as no-ops. PC tests also covered cancellation while a Cloud print transfer was pending. A successful stop response is an acknowledgment. The eventual cancelled state is reported through job status.
 
 PC tests also exercised `setFlowratePct` as a percentage control. Speed and flow are different settings. A successful speed command produces a speed reading in `curFeedratePct`.
+
+## Manual movement on the PC emulator
+
+With the stock K2 peripheral profile, the bridge accepts `set gcodeCmd` for `G28`, `G28 X Y`, `G28 Z`, and bounded single-axis `G0` or `G1` requests. The simulator interprets the requested coordinate as absolute, checks its axis limits and rejects movement during printing. The bridge requires the backend to advertise `cloud_manual_motion.enabled` in its configuration settings before dispatch. The PC emulator advertises this capability. The native printer backend does not.

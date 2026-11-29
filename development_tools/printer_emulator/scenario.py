@@ -201,7 +201,9 @@ class PrinterScenario(PCSimulatorTransport):
 
     async def get(self,path,params):
         if path=='/printer/objects/query' and params in ({'configfile':'settings'},{'configfile':'settings','webhooks':'state'}):
-            return {'result':{'status':{'configfile':{'settings':deepcopy(self.printer_settings)},
+            settings = deepcopy(self.printer_settings)
+            settings['cloud_manual_motion'] = {'enabled': True}
+            return {'result':{'status':{'configfile':{'settings':settings},
                                       **({'webhooks':{'state':'ready'}} if 'webhooks' in params else {})}}}
 
         if path=='/server/files/metadata' and set(params)=={'filename'}:
@@ -417,6 +419,11 @@ class PrinterScenario(PCSimulatorTransport):
                 key, value = preload
                 self._status['box']['cloud_cfs_settings'][key] = value
                 return {'result': 'ok'}
+            if script in ('G28', 'G28 X Y', 'G28 Z'):
+                return self.application_action({'action': 'home', 'value': script.split()[1:] or ['X', 'Y', 'Z']})
+            move = re.fullmatch(r'G0 ([XYZ])(-?(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,3})?)', script)
+            if move:
+                return self.application_action({'action': 'move', 'value': {'axis': move[1], 'position': float(move[2])}})
             nozzle=re.fullmatch(r'M104 S(0|[1-9][0-9]{0,2})',script)
             if nozzle:
                 if int(nozzle[1])>self.printer_settings['extruder']['max_temp']:raise BackendError('Simulated nozzle limit exceeded')
