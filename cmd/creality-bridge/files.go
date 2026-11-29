@@ -164,6 +164,30 @@ func (m *moonraker) gcodeMetadata(ctx context.Context, name string) (gcodeMetada
 	return metadata, err
 }
 
+func (d *rpcDispatcher) preparationOptions(ctx context.Context, params map[string]json.RawMessage) ([]byte, [][]byte, bool) {
+	if params["enableSelfTest"] == nil && params["autoLeveling"] == nil && params["chatteringOpt"] == nil {
+		return nil, nil, false
+	}
+	if d.cfg.Printer.Controls.PeripheralProfile != "stock-k2" ||
+		(len(params) != 1 && (len(params) != 2 || params["autoLeveling"] == nil || params["chatteringOpt"] == nil)) {
+		return controlReply(false), nil, true
+	}
+	for key, value := range params {
+		switch key {
+		case "enableSelfTest", "autoLeveling", "chatteringOpt":
+			if string(value) == "0" || string(value) == "1" {
+				continue
+			}
+		}
+		return controlReply(false), nil, true
+	}
+	body, err := json.Marshal(params)
+	if err != nil || d.backend.post(ctx, "/printer/print/preparation_options", string(body)) != nil {
+		return controlReply(false), nil, true
+	}
+	return controlReply(true), [][]byte{body}, true
+}
+
 func printOptions(params map[string]json.RawMessage, source string, nativeCFS bool) (string, []printAssignment, bool) {
 	var id string
 	assignments, ok := decodePrintAssignments(params["filamentsList"])

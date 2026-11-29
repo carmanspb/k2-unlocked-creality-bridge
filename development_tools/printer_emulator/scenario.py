@@ -310,6 +310,14 @@ class PrinterScenario(PCSimulatorTransport):
         if path.startswith('/printer/box/api/') and set(payload) == {'request'}:
             return self.native_cfs_request(path.removeprefix('/printer/box/api/'), payload['request'])
         job=self._status['print_stats']
+        if path == '/printer/print/preparation_options':
+            allowed = {'enableSelfTest', 'autoLeveling', 'chatteringOpt'}
+            keys = set(payload)
+            if not keys <= allowed or (len(keys) != 1 and keys != {'autoLeveling', 'chatteringOpt'}) or any(
+                type(value) is not int or value not in (0, 1) for value in payload.values()
+            ):
+                raise BackendError('Invalid preparation options')
+            return self.application_action({'action': 'options', 'value': payload})
         if path=='/emulator/action':return self.application_action(payload)
         if path=='/emulator/material':
             from .support.cfs_wire import CFSSlotDetail

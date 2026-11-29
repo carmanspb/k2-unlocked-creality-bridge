@@ -72,3 +72,5 @@ PC tests also exercised `setFlowratePct` as a percentage control. Speed and flow
 ## Manual movement on the PC emulator
 
 With the stock K2 peripheral profile, the bridge accepts `set gcodeCmd` for `G28`, `G28 X Y`, `G28 Z`, and bounded single-axis `G0` or `G1` requests. The simulator interprets the requested coordinate as absolute, checks its axis limits and rejects movement during printing. The bridge requires the backend to advertise `cloud_manual_motion.enabled` in its configuration settings before dispatch. The PC emulator advertises this capability. The native printer backend does not.
+
+The PC emulator accepts standalone `enableSelfTest`, `autoLeveling`, and `chatteringOpt` options with integer values 0 or 1. It also accepts `autoLeveling` and `chatteringOpt` in a single request. The stock K2 peripheral profile forwards these simulated settings to the emulator’s preparation endpoint. After backend acknowledgment, the bridge publishes the settings before the RPC reply. This workflow records the choices for app testing. A real print-start self-test, leveling, or vibration compensation requires a native backend operation.

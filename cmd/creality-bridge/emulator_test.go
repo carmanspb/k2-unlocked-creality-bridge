@@ -391,4 +391,20 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		}
 	}
 
+	for i, step := range []struct {
+		params, reply, publication string
+	}{
+		{`{"enableSelfTest":1}`, `{"code":0}`, `{"enableSelfTest":1}`},
+		{`{"chatteringOpt":0,"autoLeveling":1}`, `{"code":0}`, `{"autoLeveling":1,"chatteringOpt":0}`},
+		{`{"autoLeveling":2}`, `{"code":-1}`, ""},
+		{`{"enableSelfTest":0,"led":0}`, `{"code":-1}`, ""},
+	} {
+		body := []byte(`{"method":"set","params":` + step.params + "}")
+		_, reply, attrs := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 130+i), false, body)
+		if string(reply) != step.reply || (step.publication == "" && len(attrs) != 0) ||
+			(step.publication != "" && (len(attrs) != 1 || string(attrs[0]) != step.publication)) {
+			t.Fatalf("unexpected preparation option result: %s, attributes=%q", reply, attrs)
+		}
+	}
+
 }

@@ -80,6 +80,11 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	if method == "get" {
 		return response, d.readRPC(ctx, params), nil
 	}
+	if reply, publications, handled := d.preparationOptions(ctx, params); handled {
+		d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: publications})
+		return response, reply, publications
+	}
+
 	reply := controlReply(false)
 	if d.video != nil && d.video.recognizes(params) {
 		reply = d.video.command(params)
