@@ -110,6 +110,14 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
 		if _, thumbnail := d.preview(ctx, clip.Gcode); thumbnail != "" {
 			item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
+			if d.uploader != nil && d.video != nil {
+				if preview := d.uploader.preview(ctx, id, thumbnail, clip.Gcode, d.video.currentToken()); preview.URL != "" {
+					item["printId"] = preview.ID
+					for _, field := range []string{"thumbnail", "preview", "cxy_thumbnail"} {
+						item[field], media[field] = preview.URL, preview.URL
+					}
+				}
+			}
 		}
 	}
 	return item
@@ -132,7 +140,8 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 		return false
 	}
 	for _, clip := range files {
-		if timelapseID(root, clip) != id || (!upload && !strings.Contains(clip.Permissions, "w")) {
+		localID := timelapseID(root, clip)
+		if (localID != id && (d.uploader == nil || !d.uploader.previewMatches(localID, id))) || (!upload && !strings.Contains(clip.Permissions, "w")) {
 			continue
 		}
 		clipURL, err := d.clipURL(root, clip)
@@ -144,7 +153,7 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 			if json.Unmarshal(fields["token"], &token) != nil {
 				return false
 			}
-			return d.uploader.submit(ctx, id, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
+			return d.uploader.submit(ctx, localID, clipURL, path.Base(clip.Path), clip.Size, token, d.video.deviceName())
 		}
 		return d.backend.deleteFile(ctx, root, clip.Path)
 	}

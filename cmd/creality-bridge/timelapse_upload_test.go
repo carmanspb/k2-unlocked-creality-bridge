@@ -79,3 +79,72 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		t.Fatalf("persisted record = %q", record)
 	}
 }
+
+func TestCloudTimelapsePreview(t *testing.T) {
+	const png = "\x89PNG\r\n\x1a\nfixture"
+	const id = "0123456789abcdefghijklmn"
+	cfg := registration.Config{StateDir: t.TempDir(), Printer: registration.PrinterConfig{Model: "K2 Plus"}}
+	reply := func(body string) *http.Response {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+	}
+	local := &http.Client{Transport: downloadTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || req.URL.Path != "/preview.png" {
+			t.Error("unexpected local request")
+		}
+		return reply(png), nil
+	})}
+	u := newTimelapseUploads(cfg, local, nil)
+	defer u.close()
+	u.cloud.Transport = downloadTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Host {
+		case "api.crealitycloud.com":
+			var body struct {
+				LocalPrintID, FileName, ThumbnailMd5 string
+				Printer                              struct{ InternalName, Name string }
+			}
+			if req.Method != http.MethodPost || req.URL.Path != "/api/cxy/v2/device/user/localPrint" ||
+				json.NewDecoder(req.Body).Decode(&body) != nil || body.LocalPrintID != id || body.FileName != "part.gcode" ||
+				body.ThumbnailMd5 == "" || body.Printer.InternalName != "F008" || body.Printer.Name != "K2 Plus" {
+				t.Error("invalid Cloud preview authorization request")
+			}
+			return reply(`{"code":0,"result":{"id":"fixture-job","uploadPolicy":{"Host":"https://fixture.oss-cn-shanghai.aliyuncs.com","Key":"sample/preview.png","OSSAccessKeyId":"fixture-key","Policy":"fixture-policy","Signature":"fixture-signature","Callback":"fixture-callback"}}}`), nil
+		case "fixture.oss-cn-shanghai.aliyuncs.com":
+			if req.Method != http.MethodPost || req.ParseMultipartForm(2<<20) != nil {
+				t.Error("invalid preview multipart request")
+				return reply(""), nil
+			}
+			defer req.MultipartForm.RemoveAll()
+			file, header, err := req.FormFile("file")
+			if err != nil {
+				t.Error("preview file missing")
+				return reply(""), nil
+			}
+			defer file.Close()
+			data, err := io.ReadAll(file)
+			if err != nil || string(data) != png || header.Header.Get("Content-Type") != "image/png" ||
+				req.FormValue("key") != "sample/preview.png" || req.FormValue("callback") != "fixture-callback" {
+				t.Error("unexpected preview upload")
+			}
+			return reply(""), nil
+		default:
+			t.Error("unexpected preview destination")
+			return reply(""), nil
+		}
+	})
+	u.preview(context.Background(), id, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+	u.mu.Lock()
+	done := u.previewDone
+	u.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("preview upload timed out")
+		}
+	}
+	restarted := newTimelapseUploads(cfg, local, nil)
+	p := restarted.preview(context.Background(), id, "", "", "")
+	if p.URL != "https://fixture.oss-cn-shanghai.aliyuncs.com/sample/preview.png" || !restarted.previewMatches(id, "fixture-job") {
+		t.Fatalf("unexpected persisted preview: %+v", p)
+	}
+}

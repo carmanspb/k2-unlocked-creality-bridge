@@ -45,10 +45,10 @@ The PC workflow uses a PNG print preview as the cover and an MP4 clip for playba
 The request carries a job reference and the clip reference supplied in the list. Upload may also carry a video-operation token. The example intentionally omits credentials.
 
 ```json
-{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":"example-job","file":"https://media.example.invalid/bracket.mp4"}}}
+{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":"example-job","file":"https://media.example.invalid/bracket.mp4","token":"<REDACTED>"}}}
 ```
 
-Use `cmd: "remove"` for the remove variant. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
+Use `cmd: "remove"` and omit `token` for the remove variant. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
 
 The tested Cloud upload flow sends JSON to `/api/cxy/v2/device/preSubmitTimelapse`. This example shows the request body. The digest and device identity are placeholders.
 
@@ -90,3 +90,5 @@ Set `printer.timelapse_root` to a registered Moonraker file root and set `printe
 A remove request must match both the clip URL and the record ID in the current history. Moonraker handles deletion for writable entries. Cloud upload and Cloud-hosted playback use a separate authorization flow.
 
 Set `cloud.timelapse_upload` to `true` to enable manual uploads. The bridge accepts one transfer at a time and records the Cloud ID only after storage accepts the entire clip. That ID survives bridge restarts and appears in subsequent history replies alongside the local media URL. Live Cloud playback and mobile download for newly uploaded clips still need client verification.
+
+With uploads enabled, a history request can also queue a PNG cover for Cloud hosting after the bridge receives a Cloud session token. The bridge submits the cover digest and printer model to `/api/cxy/v2/device/user/localPrint`, then posts the image with the returned multipart storage policy. The initial history reply uses the local cover URL. A later reply can include the Cloud print ID and the hosted URL in `thumbnail`, `preview`, and `cxy_thumbnail`. Both the local and Cloud print IDs are accepted for clip controls when paired with the exact clip URL.

@@ -1,0 +1,165 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type cloudPreview struct {
+	ID, URL string
+	retry   time.Time
+}
+
+func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token string) cloudPreview {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	cached := u.previews[id]
+	if cached.URL != "" || time.Now().Before(cached.retry) || u.previewDone != nil ||
+		!safeUploadText(token, 8192) || ctx.Err() != nil {
+		return cached
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	done := make(chan struct{})
+	u.previewDone, u.previewCancel = done, cancel
+	go func() {
+		defer close(done)
+		defer cancel()
+		result := u.uploadPreview(ctx, id, source, name, token)
+		if result.URL == "" {
+			result.retry = time.Now().Add(time.Minute)
+		}
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if len(u.previews) >= 128 {
+			for key := range u.previews {
+				delete(u.previews, key)
+				break
+			}
+		}
+		u.previews[id] = result
+		if result.URL != "" {
+			if err := u.saveState("timelapse-previews.json", u.previews); err != nil && u.logger != nil {
+				u.logger.Warn("Could not persist timelapse previews")
+			}
+		}
+		u.previewDone, u.previewCancel = nil, nil
+	}()
+	return cached
+}
+
+func (u *timelapseUploads) previewMatches(id, supplied string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return id == supplied || (supplied != "" && u.previews[id].ID == supplied)
+}
+
+func (u *timelapseUploads) uploadPreview(ctx context.Context, id, source, name, token string) cloudPreview {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return cloudPreview{}
+	}
+	local := *u.local
+	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := local.Do(req)
+	if err != nil {
+		return cloudPreview{}
+	}
+	const limit = 2 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || len(data) > limit || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+		return cloudPreview{}
+	}
+	model := u.cfg.ModelCode()
+	modelName := map[string]string{"F008": "K2 Plus", "F012": "K2 Pro", "F021": "K2"}[model]
+	sum := md5.Sum(data)
+	body, err := json.Marshal(map[string]any{
+		"printer":      map[string]any{"internalName": model, "name": modelName, "type": 1},
+		"localPrintId": id, "fileName": name, "thumbnailMd5": hex.EncodeToString(sum[:]), "type": 1,
+	})
+	if err != nil {
+		return cloudPreview{}
+	}
+	host := "api.crealitycloud.com"
+	if u.cfg.Cloud.Region == "cn" {
+		host = "api.crealitycloud.cn"
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/api/cxy/v2/device/user/localPrint", bytes.NewReader(body))
+	if err != nil {
+		return cloudPreview{}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header["__CXY_JWTOKEN_"] = []string{token}
+	var grant struct {
+		Code   *int
+		Result struct {
+			ID           string
+			UploadPolicy struct{ Host, Key, OSSAccessKeyId, Policy, Signature, Callback string }
+		}
+	}
+	if u.cloudJSON(req, &grant) != nil || grant.Code == nil || *grant.Code != 0 || !videoID.MatchString(grant.Result.ID) {
+		return cloudPreview{}
+	}
+	policy := grant.Result.UploadPolicy
+	target := cloudPreviewURL(policy.Host)
+	if target == nil || (target.Path != "" && target.Path != "/") || !relativeFile(policy.Key) {
+		return cloudPreview{}
+	}
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	for name, value := range map[string]string{
+		"key": policy.Key, "OSSAccessKeyId": policy.OSSAccessKeyId, "policy": policy.Policy,
+		"Signature": policy.Signature, "callback": policy.Callback,
+	} {
+		if !safeUploadText(value, 64*1024) || writer.WriteField(name, value) != nil {
+			return cloudPreview{}
+		}
+	}
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="file"; filename="preview.png"`},
+		"Content-Type":        {"image/png"},
+	})
+	if err != nil {
+		return cloudPreview{}
+	}
+	if _, err := part.Write(data); err != nil || writer.Close() != nil {
+		return cloudPreview{}
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, target.String(), &form)
+	if err != nil {
+		return cloudPreview{}
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err = u.cloud.Do(req)
+	if err != nil {
+		return cloudPreview{}
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return cloudPreview{}
+	}
+	target.Path = "/" + policy.Key
+	target.RawPath = ""
+	return cloudPreview{ID: grant.Result.ID, URL: target.String()}
+}
+
+func cloudPreviewURL(raw string) *url.URL {
+	target, err := url.Parse(raw)
+	if len(raw) > 4096 || err != nil || target.Scheme != "https" || !strings.HasSuffix(target.Hostname(), ".aliyuncs.com") ||
+		target.User != nil || (target.Port() != "" && target.Port() != "443") || target.RawQuery != "" ||
+		target.ForceQuery || target.Fragment != "" {
+		return nil
+	}
+	return target
+}

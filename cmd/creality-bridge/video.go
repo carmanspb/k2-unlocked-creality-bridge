@@ -64,6 +64,12 @@ func cloudVideoURL(region, token string) (string, bool) {
 	return "wss://" + host + "/api/cxy/ws/webrtc/signal/push/" + claims.Sub, true
 }
 
+func (v *cloudVideo) currentToken() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.token
+}
+
 func (v *cloudVideo) deviceName() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()

@@ -34,20 +34,23 @@ var (
 )
 
 type timelapseUploads struct {
-	cfg          registration.Config
-	local, cloud *http.Client
-	logger       *slog.Logger
-	mu           sync.Mutex
-	records      map[string]string
-	done         chan struct{}
-	cancel       context.CancelFunc
+	cfg           registration.Config
+	local, cloud  *http.Client
+	logger        *slog.Logger
+	mu            sync.Mutex
+	records       map[string]string
+	previews      map[string]cloudPreview
+	previewDone   chan struct{}
+	previewCancel context.CancelFunc
+	done          chan struct{}
+	cancel        context.CancelFunc
 }
 
 func newTimelapseUploads(cfg registration.Config, local *http.Client, logger *slog.Logger) *timelapseUploads {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = dialPublicDownload
-	u := &timelapseUploads{cfg: cfg, local: local, logger: logger, records: make(map[string]string), cloud: &http.Client{
+	u := &timelapseUploads{cfg: cfg, local: local, logger: logger, records: make(map[string]string), previews: make(map[string]cloudPreview), cloud: &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -59,6 +62,19 @@ func newTimelapseUploads(cfg registration.Config, local *http.Client, logger *sl
 			for id, value := range saved {
 				if len(id) == 24 && videoID.MatchString(id) && videoID.MatchString(value) {
 					u.records[id] = value
+				}
+			}
+		}
+	}
+	var previews map[string]cloudPreview
+	if file, err := os.Open(filepath.Join(cfg.StateDir, "timelapse-previews.json")); err == nil {
+		const limit = 600 * 1024
+		data, err := io.ReadAll(io.LimitReader(file, limit+1))
+		file.Close()
+		if err == nil && len(data) <= limit && json.Unmarshal(data, &previews) == nil && len(previews) <= 128 {
+			for id, preview := range previews {
+				if len(id) == 24 && videoID.MatchString(id) && videoID.MatchString(preview.ID) && cloudPreviewURL(preview.URL) != nil {
+					u.previews[id] = preview
 				}
 			}
 		}
@@ -113,7 +129,7 @@ func (u *timelapseUploads) submit(ctx context.Context, id, source, name string, 
 			}
 		}
 		u.records[id] = record
-		if err := u.saveRecords(); err != nil && u.logger != nil {
+		if err := u.saveState("timelapse-uploads.json", u.records); err != nil && u.logger != nil {
 			u.logger.Warn("Could not persist timelapse upload history")
 		}
 	}()
@@ -123,21 +139,26 @@ func (u *timelapseUploads) submit(ctx context.Context, id, source, name string, 
 func (u *timelapseUploads) close() {
 	u.mu.Lock()
 	cancel, done := u.cancel, u.done
+	previewCancel, previewDone := u.previewCancel, u.previewDone
 	u.mu.Unlock()
 	if cancel != nil {
 		cancel()
 		<-done
 	}
+	if previewCancel != nil {
+		previewCancel()
+		<-previewDone
+	}
 	u.cloud.CloseIdleConnections()
 }
 
-func (u *timelapseUploads) saveRecords() error {
+func (u *timelapseUploads) saveState(name string, value any) error {
 	file, err := os.CreateTemp(u.cfg.StateDir, ".timelapse-history-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	err = json.NewEncoder(file).Encode(u.records)
+	err = json.NewEncoder(file).Encode(value)
 	if err == nil {
 		err = file.Sync()
 	}
@@ -148,7 +169,7 @@ func (u *timelapseUploads) saveRecords() error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(file.Name(), filepath.Join(u.cfg.StateDir, "timelapse-uploads.json"))
+	return os.Rename(file.Name(), filepath.Join(u.cfg.StateDir, name))
 }
 
 func safeUploadText(value string, limit int) bool {
