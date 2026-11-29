@@ -115,6 +115,40 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 					t.Fatalf("invalid thumbnail for %s: HTTP %d, %v", file.Name, resp.StatusCode, err)
 				}
 			}
+
+			dispatcher.cfg.Cloud.FileRename = true
+			defer func() { dispatcher.cfg.Cloud.FileRename = false }()
+			_, reply, attrs = dispatcher.dispatch(ctx, requestPrefix+"141", false,
+				[]byte(`{"method":"set","params":{"opGcodeFile":"renamebox:/local:fixture_multicolor.gcode:renamed + fixture.gcode"}}`))
+			if string(reply) != `{"code":0}` || len(attrs) != 1 {
+				t.Fatalf("rename returned %s, attributes=%q", reply, attrs)
+			}
+			_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"142", false,
+				[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+			if json.Unmarshal(reply, &catalog) != nil || len(catalog.Files) != 3 || strings.Contains(string(reply), `"name":"fixture_multicolor.gcode"`) {
+				t.Fatalf("catalog did not reflect rename: %s", reply)
+			}
+			for _, file := range catalog.Files {
+				if file.Name != "renamed + fixture.gcode" {
+					continue
+				}
+				if file.Thumbnail != endpoint.Media+"/gcodes/.thumbs/fixture_multicolor-128x128.png" {
+					t.Fatalf("renamed file lost its original image: %+v", file)
+				}
+				route := endpoint.Media + "/downloads/thumbnail/" + percentEncode(cloudStockThumbnailPath(file.Name))
+				response, err := backend.client.Get(route)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer response.Body.Close()
+				var signature [8]byte
+				if _, err := io.ReadFull(response.Body, signature[:]); err != nil || response.StatusCode != http.StatusOK ||
+					response.Header.Get("Content-Type") != "image/png" || string(signature[:]) != "\x89PNG\r\n\x1a\n" {
+					t.Fatalf("renamed mobile thumbnail returned HTTP %d: %v", response.StatusCode, err)
+				}
+				return
+			}
+			t.Fatal("renamed file missing from refreshed catalog")
 		})
 		t.Run("timelapse media", func(t *testing.T) {
 			checkConfig := dispatcher.cfg
