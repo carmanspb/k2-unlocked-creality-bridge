@@ -127,3 +127,26 @@ func TestNativeCFSInventoryOrdersBoxesByAddress(t *testing.T) {
 		t.Fatalf("unexpected box order: %+v", ordered)
 	}
 }
+
+func TestExternalSpoolPreservesExplicitAttachment(t *testing.T) {
+	index, attached, progress := 4, false, 0.8
+	var slot nativeCFSSlot
+	if err := json.Unmarshal([]byte(`{"external":true,"material":"PLA","color":"3366FF","cloud_compatibility":{"rfidState":1,"editStatus":1}}`), &slot); err != nil {
+		t.Fatal(err)
+	}
+	slot.Index = &index
+	slot.Compatibility.Attach = &attached
+	slot.Compatibility.Progress = &progress
+	inventory, err := (nativeCFS{
+		Version: 1, Revision: 6, DataReady: true, DriverReady: true,
+		Refill: &attached, LoadedSlot: &index, Slots: []nativeCFSSlot{slot},
+	}).inventory("MF003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(inventory["rackFilament"])
+	const expected = `{"attach":false,"cId":"R1A","editStatus":1,"filamentProgress":0.8,"filamentType":"PLA","filamentsColor":"#FF3366FF","rfid":"","rfidState":1,"selected":true,"state":0}`
+	if err != nil || string(wire) != expected {
+		t.Fatalf("external spool = %s, error = %v", wire, err)
+	}
+}

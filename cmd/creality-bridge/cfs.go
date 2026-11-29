@@ -87,10 +87,10 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 			}
 			rack = c.port("R1A", slot)
 			// The native rack present flag describes the holder, not a filament sensor.
-			if c.LoadedSlot != nil && *c.LoadedSlot == index {
-				rack["attach"] = true
-			} else {
-				if slot.Compatibility == nil || slot.Compatibility.Attach == nil {
+			if slot.Compatibility == nil || slot.Compatibility.Attach == nil {
+				if c.LoadedSlot != nil && *c.LoadedSlot == index {
+					rack["attach"] = true
+				} else {
 					delete(rack, "attach")
 				}
 			}
