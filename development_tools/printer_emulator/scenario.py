@@ -61,6 +61,8 @@ class PrinterScenario(PCSimulatorTransport):
         self.timelapse_removed=False
         self.timelapse_uploaded=None
         self.material_details={}
+        self.cfs_request = 1
+        self.cfs_profile_revisions = {}
         self.external_spool=dict(c_id='R1A',present=True,material='PLA',color='FFAA00',
                                  name='Fixture external PLA',percent=100,selected=False)
         self.advance(0)
@@ -156,9 +158,9 @@ class PrinterScenario(PCSimulatorTransport):
             box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
-                    color=spool['color'],brand='PC fixture',name=spool['name'],rfid_percent=spool['percent'])
+                    color=spool['color'],brand=self.material_details.get('T1'+'ABCD'[slot['index']], {}).get('brand', 'PC fixture'),name=spool['name'],rfid_percent=spool['percent'])
             box['slots'][4].update(material=self.external_spool['material'],color=self.external_spool['color'],
-                                   name=self.external_spool['name'],brand='PC fixture',loaded=external_selected)
+                                   name=self.external_spool['name'],brand=self.material_details.get('R1A', {}).get('brand', 'PC fixture'),loaded=external_selected)
         else:
             box=self._status['box'];unit=box['T1']
             unit.update(temperature=str(self.cfs_temperature),dry_and_humidity=str(int(self.humidity)),
@@ -227,8 +229,68 @@ class PrinterScenario(PCSimulatorTransport):
             return {'result':deepcopy(list(self.files.values()))}
         return await super().get(path,params)
 
+    def native_cfs_request(self, endpoint, request):
+        if self.schema != 'native-v1' or not isinstance(request, dict) or type(request.get('api_version')) is not int or request['api_version'] != 1:
+            raise BackendError('Unsupported fixture CFS API')
+        topology = 'fixture-cfs-topology'
+        request_id = f'fixture:{self.cfs_request}'
+        result = {'ok': True, 'api_version': 1, 'topology': topology}
+        if endpoint == 'info' and set(request) == {'api_version'}:
+            return {'result': dict(result, backend_ready=True, next_request_id=request_id)}
+        slot = request.get('slot')
+        if slot == 'external':
+            index, label = 4, 'R1A'
+        elif type(slot) is int and 0 <= slot < 4:
+            index, label = slot, 'T1' + 'ABCD'[slot]
+        else:
+            raise BackendError('Unknown fixture CFS slot')
+        if endpoint == 'profile':
+            revision = str(self.cfs_profile_revisions.get(index, 0))
+            if 'changes' in request:
+                changes = request['changes']
+                if (set(request) != {'api_version', 'slot', 'changes', 'if_revision', 'topology'}
+                        or request['if_revision'] != revision or request['topology'] != topology
+                        or not isinstance(changes, dict) or not changes
+                        or not set(changes) <= {'brand', 'name', 'material', 'color'}):
+                    raise BackendError('Invalid fixture profile edit')
+                current = self._status['box']['slots'][index]
+                profile = {key: current[key] for key in ('brand', 'name', 'material', 'color')}
+                profile.update(changes)
+                if (any(not isinstance(value, str) or len(value) > 128 or any(ord(c) < 32 or ord(c) == 127 for c in value)
+                        for value in profile.values()) or re.fullmatch(r'(?:[0-9A-Fa-f]{6})?', profile['color']) is None):
+                    raise BackendError('Invalid fixture profile fields')
+                if index == 4:
+                    self.external_spool.update(profile)
+                else:
+                    self.material_edits[index] = (profile['material'], profile['color'], profile['name'])
+                self.material_details.setdefault(label, {})['brand'] = profile['brand']
+                self.cfs_profile_revisions[index] = int(revision) + 1
+                revision = str(self.cfs_profile_revisions[index])
+                self.advance(self.elapsed)
+            elif set(request) != {'api_version', 'slot'}:
+                raise BackendError('Invalid fixture profile request')
+            current = self._status['box']['slots'][index]
+            profile = {key: current[key] for key in ('brand', 'name', 'material', 'color')}
+            return {'result': dict(result, profile=profile, revision=revision)}
+        if (endpoint != 'submit' or request.get('topology') != topology or request.get('request_id') != request_id
+                or set(request) - {'api_version', 'slot', 'request_id', 'topology', 'operation', 'temperature'}):
+            raise BackendError('Invalid fixture operation request')
+        operation = request.get('operation')
+        if operation == 'rfid_refresh' and index != 4 and 'temperature' not in request:
+            self.application_action({'action': 'rfid', 'value': label})
+        elif operation in ('load', 'unload'):
+            self.application_action({'action': 'feed', 'value': {
+                'feed': int(operation == 'load'), 'cId': label, 'temperature': request.get('temperature', 0),
+            }})
+        else:
+            raise BackendError('Unsupported fixture CFS operation')
+        self.cfs_request += 1
+        return {'result': dict(result, operation={'request_id': request_id, 'state': 'accepted'})}
+
     async def post(self,path,payload):
         if not isinstance(payload,dict):raise BackendError('Expected object payload')
+        if path.startswith('/printer/box/api/') and set(payload) == {'request'}:
+            return self.native_cfs_request(path.removeprefix('/printer/box/api/'), payload['request'])
         job=self._status['print_stats']
         if path=='/emulator/action':return self.application_action(payload)
         if path=='/emulator/material':

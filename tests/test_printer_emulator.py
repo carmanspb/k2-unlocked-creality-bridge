@@ -168,3 +168,35 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await media.close()
                 recorder.close()
+
+    async def test_native_cfs_api_profile_and_operations(self):
+        printer = PrinterScenario()
+
+        async def call(endpoint, **request):
+            return (await printer.post(f'/printer/box/api/{endpoint}', {
+                'request': dict(request, api_version=1),
+            }))['result']
+
+        profile = await call('profile', slot='external')
+        edit = dict(slot='external', if_revision=profile['revision'], topology=profile['topology'],
+                    changes={'brand': 'Fixture maker', 'name': 'Blue PLA', 'color': '3366FF'})
+        changed = await call('profile', **edit)
+        self.assertEqual(changed['profile']['brand'], 'Fixture maker')
+        self.assertEqual((await call('profile', slot='external'))['profile']['name'], 'Blue PLA')
+        with self.assertRaises(BackendError):
+            await call('profile', **edit)
+
+        info = await call('info')
+        submit = dict(topology=info['topology'], request_id=info['next_request_id'])
+        with self.assertRaises(BackendError):
+            await call('submit', operation='load', slot='external', temperature=351, **submit)
+        accepted = await call('submit', operation='load', slot='external', temperature=210, **submit)
+        self.assertEqual(accepted['operation']['state'], 'accepted')
+        printer.advance(4)
+        self.assertEqual(printer.loaded_override, 'R1A')
+        with self.assertRaises(BackendError):
+            await call('submit', operation='rfid_refresh', slot=1, **submit)
+        info = await call('info')
+        await call('submit', operation='rfid_refresh', slot=1, topology=info['topology'],
+                   request_id=info['next_request_id'])
+        self.assertIn('T1B', printer.rfid_deadlines)
