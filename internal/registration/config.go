@@ -23,6 +23,7 @@ type Config struct {
 }
 
 type PrinterConfig struct {
+	CommandsProfile string        `json:"commands_profile"`
 	CameraPort      int           `json:"camera_port"`
 	CameraBaseURL   string        `json:"camera_base_url"`
 	TimelapseRoot   string        `json:"timelapse_root"`
@@ -77,6 +78,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
+	}
+	if cfg.Printer.CommandsProfile != "" {
+		cfg.Printer.Controls.PeripheralProfile = cfg.Printer.CommandsProfile
 	}
 	base := filepath.Dir(path)
 	if !filepath.IsAbs(cfg.Cloud.TKFile) {
@@ -148,6 +152,14 @@ func (cfg Config) validate() error {
 	controls := cfg.Printer.Controls
 	if controls.CFSModel != "" && !validText(controls.CFSModel, 64) {
 		return errors.New("printer.controls.cfs_model must be a printable accessory model")
+	}
+	switch cfg.Printer.CommandsProfile {
+	case "", "stock-k2", "native-k2":
+	default:
+		return errors.New("printer.commands_profile must be stock-k2 or native-k2")
+	}
+	if cfg.Printer.CommandsProfile != "" && controls.PeripheralProfile != "" && cfg.Printer.CommandsProfile != controls.PeripheralProfile {
+		return errors.New("printer.commands_profile conflicts with the legacy printer.controls.peripheral_profile")
 	}
 	switch controls.PeripheralProfile {
 	case "", "stock-k2", "native-k2":

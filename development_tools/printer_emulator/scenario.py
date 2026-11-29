@@ -219,6 +219,7 @@ class PrinterScenario(PCSimulatorTransport):
         if path=='/printer/objects/query' and params in ({'configfile':'settings'},{'configfile':'settings','webhooks':'state'}):
             settings = deepcopy(self.printer_settings)
             settings['cloud_manual_motion'] = {'enabled': True}
+            settings['ptc_power_limiter'] = {'chamber': 'heater_generic chamber_heater'}
             settings['gcode_macro _k2_override_limits'] = {
                 'variable_max_speed_percent': self.speed_max_percent,
                 'variable_max_flow_percent': self.flow_max_percent,

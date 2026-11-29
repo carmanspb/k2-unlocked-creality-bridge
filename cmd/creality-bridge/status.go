@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -32,6 +33,7 @@ func declaration(cfg registration.Config) map[string]any {
 }
 
 type backendLimits struct {
+	Chamber         string
 	MaxTemp         float64 `json:"max_temp"`
 	MaxSpeedPercent int     `json:"variable_max_speed_percent"`
 	MaxFlowPercent  int     `json:"variable_max_flow_percent"`
@@ -49,6 +51,19 @@ func configuredBackendLimits(ctx context.Context, backend *moonraker) map[string
 		return nil
 	}
 	return status.ConfigFile.Settings
+}
+
+var chamberHeaterName = regexp.MustCompile(`^heater_generic [A-Za-z0-9_-]+$`)
+
+func configuredChamber(limits map[string]backendLimits) string {
+	name := limits["ptc_power_limiter"].Chamber
+	if name == "" {
+		name = "heater_generic chamber_heater"
+	}
+	if value := limits[name].MaxTemp; chamberHeaterName.MatchString(name) && value >= 1 && value <= 1000 {
+		return name
+	}
+	return ""
 }
 
 func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {

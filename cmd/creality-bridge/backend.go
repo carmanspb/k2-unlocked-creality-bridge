@@ -76,7 +76,7 @@ func checkMoonraker(ctx context.Context, cfg registration.Config) error {
 		return err
 	}
 	defer m.client.CloseIdleConnections()
-	if _, _, err := snapshot(ctx, m, cfg.ChamberHeater, cfg.Printer.Controls); err != nil {
+	if _, _, err := snapshot(ctx, m, configuredChamber(configuredBackendLimits(ctx, m)), cfg.Printer.Controls); err != nil {
 		return err
 	}
 	if timelapseRoot := cfg.Printer.TimelapseRoot; timelapseRoot != "" {

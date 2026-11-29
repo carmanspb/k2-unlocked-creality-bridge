@@ -59,7 +59,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		t.Fatal("incomplete CFS replay fixture")
 	}
 	box := fixture.Backend.Result.Status["box"]
-	var nozzleTemperature, nozzleTarget, overrideCommands atomic.Int32
+	var nozzleTemperature, nozzleTarget, overrideCommands, chamberCommands atomic.Int32
 	nozzleTemperature.Store(24)
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -74,13 +74,14 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 			} else if r.URL.Query().Has("configfile") {
 				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
 					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120},
-					"gcode_macro _k2_override_limits":{"variable_max_speed_percent":130,"variable_max_flow_percent":110}}}}}}`)
+					"gcode_macro _k2_override_limits":{"variable_max_speed_percent":130,"variable_max_flow_percent":110},
+					"ptc_power_limiter":{"chamber":"heater_generic test_chamber"},"heater_generic test_chamber":{"max_temp":55}}}}}}`)
 			} else if r.URL.Query().Get("box") == nativeCFSFields {
 				fmt.Fprintf(w, `{"result":{"status":{"box":%s}}}`, box)
 			} else {
 				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
 					"state":"standby","filename":"fixture.gcode","print_duration":0},"virtual_sdcard":{"progress":0},
-					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0},"box":%s}}}`,
+					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0},"heater_generic test_chamber":{"temperature":37,"target":40},"box":%s}}}`,
 					nozzleTemperature.Load(), nozzleTarget.Load(), box)
 			}
 		case "/server/files/metadata":
@@ -92,10 +93,17 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
 		case "/printer/gcode/script":
 			var payload struct{ Script string }
-			if json.NewDecoder(r.Body).Decode(&payload) != nil || (payload.Script != "M220 S130" && payload.Script != "M221 S110") {
-				t.Error("unexpected override command reaching Moonraker")
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Error(err)
 			}
-			overrideCommands.Add(1)
+			switch payload.Script {
+			case "M220 S130", "M221 S110":
+				overrideCommands.Add(1)
+			case "SET_HEATER_TEMPERATURE HEATER=test_chamber TARGET=55":
+				chamberCommands.Add(1)
+			default:
+				t.Error("unexpected command reaching Moonraker")
+			}
 			fmt.Fprint(w, `{"result":"ok"}`)
 		case "/printer/print/pause":
 			pauses.Add(1)
@@ -220,19 +228,19 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	}
 	ready.Store(true)
 	packet := readPublication()
-	if packet.TopicName != telemetryTopic || string(packet.Payload) != `[{"bedTemp":25,"nozzleTemp":24,"printJobTime":0,"printProgress":0}]` {
+	if packet.TopicName != telemetryTopic || string(packet.Payload) != `[{"bedTemp":25,"boxTemp":37,"nozzleTemp":24,"printJobTime":0,"printProgress":0}]` {
 		t.Fatalf("expected telemetry before recovered attributes, got %s %s", packet.TopicName, packet.Payload)
 	}
 	packet = readPublication()
 	var status struct {
-		Connect                           *int
-		MaxNozzleTemp, MaxBedTemp         int
-		PrintFileImg                      string
-		CFSConnect, CFSInsert, Multicolor int
-		CFSList                           []struct{ PortList []json.RawMessage }
+		Connect                             *int
+		MaxNozzleTemp, MaxBedTemp, BoxTemp2 int
+		PrintFileImg                        string
+		CFSConnect, CFSInsert, Multicolor   int
+		CFSList                             []struct{ PortList []json.RawMessage }
 	}
 	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &status) != nil ||
-		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 ||
+		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 || status.BoxTemp2 != 40 ||
 		status.PrintFileImg != "http://127.0.0.1:17128/gcodes/.thumbs/fixture.png" ||
 		status.CFSConnect != 1 || status.CFSInsert != 1 || status.Multicolor != 1 ||
 		len(status.CFSList) != 1 || len(status.CFSList[0].PortList) != 4 {
@@ -257,6 +265,8 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 		{`{"setFeedratePct":131}`, false},
 		{`{"setFlowratePct":110}`, true},
 		{`{"setFlowratePct":111}`, false},
+		{`{"boxTemp2":55}`, true},
+		{`{"boxTemp2":56}`, false},
 	} {
 		id := fmt.Sprint(46 + i)
 		sendRequest(uint16(12+i), id, `{"method":"set","params":`+check.params+`}`)
@@ -270,7 +280,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 			}
 		}
 	}
-	if overrideCommands.Load() != 2 {
+	if overrideCommands.Load() != 2 || chamberCommands.Load() != 1 {
 		t.Fatal("Moonraker did not receive exactly the overrides within its limits")
 	}
 

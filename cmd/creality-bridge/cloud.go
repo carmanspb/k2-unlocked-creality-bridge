@@ -288,6 +288,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	controls := registration.ControlConfig{PeripheralProfile: cfg.Printer.Controls.PeripheralProfile}
 	dispatcher.mu.Lock()
 	dispatcher.cfg.Printer.Controls = controls
+	dispatcher.cfg.ChamberHeater = ""
 	dispatcher.mu.Unlock()
 	*readyAt = time.Now()
 	close(subscriptionsReady)
@@ -299,19 +300,21 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 	lastAttributes := make(map[string]any)
 	backendReady := false
+	var chamber string
 	lastTelemetry := make(map[string]int)
 	var previewFile, printImage string
 	var previewUntil time.Time
 	for {
 		probe := controls
 		probe.NativeCFS = true
-		attrs, telemetry, err := snapshot(ctx, backend, cfg.ChamberHeater, probe)
+		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
 		_, controls.NativeCFS = attrs["cfsList"]
 		if errors.Is(err, errMoonrakerUnavailable) {
 			attrs = map[string]any{"connect": 0}
 		}
 		if err != nil {
 			backendReady = false
+			chamber = ""
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
 		} else if !backendReady {
 			limits := configuredBackendLimits(ctx, backend)
@@ -323,9 +326,20 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 			backendReady = limits != nil
+			if found := configuredChamber(limits); found != "" {
+				report, readings, chamberErr := snapshot(ctx, backend, found, probe)
+				if chamberErr == nil {
+					chamber = found
+					attrs, telemetry = report, readings
+					_, controls.NativeCFS = attrs["cfsList"]
+				} else {
+					backendReady = false
+				}
+			}
 		}
 		dispatcher.mu.Lock()
 		dispatcher.cfg.Printer.Controls = controls
+		dispatcher.cfg.ChamberHeater = chamber
 		dispatcher.mu.Unlock()
 		if relative, ok := attrs["printFileImg"].(string); ok {
 			delete(attrs, "printFileImg")
