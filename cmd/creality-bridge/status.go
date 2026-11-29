@@ -151,7 +151,10 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 		if json.Unmarshal(extras["box"], &box) == nil {
 			if inventory, err := box.inventory(controls.CFSModel); err == nil {
 				if box.Operation != nil {
-					var operation struct{ Kind, State string }
+					var operation struct {
+						Kind, State           string
+						Progress, Temperature *int
+					}
 					if json.Unmarshal(box.Operation, &operation) == nil {
 						feed := 0
 						if operation.State == "running" {
@@ -163,6 +166,14 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 							}
 						}
 						attributes["feedState"] = feed
+						if operation.Kind == "load" || operation.Kind == "change" || operation.Kind == "unload" {
+							if operation.Progress != nil && *operation.Progress >= 0 && *operation.Progress <= 100 {
+								attributes["feedStateProgress"] = *operation.Progress
+							}
+							if operation.Temperature != nil && *operation.Temperature >= 0 && *operation.Temperature <= 1000 {
+								attributes["feedStateTemp2"] = *operation.Temperature
+							}
+						}
 					}
 				}
 				attributes["boxsInfo"] = legacyBoxes(inventory["cfsList"].([]map[string]any))

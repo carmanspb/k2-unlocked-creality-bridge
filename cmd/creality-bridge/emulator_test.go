@@ -321,12 +321,13 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 			attrs, _, err := snapshot(operationCtx, backend, "", *controls)
 			if err == nil {
 				state := attrs["feedState"]
-				activeSeen = activeSeen || state == step.active
+				activeSeen = activeSeen || (state == step.active && attrs["feedStateProgress"] == 0 && attrs["feedStateTemp2"] == 210)
 				if activeSeen && state == 0 {
 					boxes, _ := attrs["cfsList"].([]map[string]any)
 					if len(boxes) == 1 {
 						slots, _ := boxes[0]["portList"].([]map[string]any)
-						verified = len(slots) == 4 && slots[1]["cId"] == "T1B" && slots[1]["selected"] == step.selected
+						verified = len(slots) == 4 && slots[1]["cId"] == "T1B" && slots[1]["selected"] == step.selected &&
+							attrs["feedStateProgress"] == 100 && attrs["feedStateTemp2"] == 210
 					}
 					break
 				}

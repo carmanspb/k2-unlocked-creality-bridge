@@ -197,10 +197,10 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
         query = {'box': CFS_FIELDS + ',runout_swap_enabled,operation'}
         printer.advance(1)
         status = (await printer.get('/printer/objects/query', query))['result']['status']
-        self.assertEqual(status['box']['operation'], {'kind': 'load', 'state': 'running'})
+        self.assertEqual(status['box']['operation'], {'kind': 'load', 'state': 'running', 'progress': 0, 'temperature': 210})
         printer.advance(4)
         status = (await printer.get('/printer/objects/query', query))['result']['status']
-        self.assertIsNone(status['box']['operation'])
+        self.assertEqual(status['box']['operation'], {'kind': 'load', 'state': 'succeeded', 'progress': 100, 'temperature': 210})
         self.assertEqual(printer.loaded_override, 'R1A')
         with self.assertRaises(BackendError):
             await call('submit', operation='rfid_refresh', slot=1, **submit)

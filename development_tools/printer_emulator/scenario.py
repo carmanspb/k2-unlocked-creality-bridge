@@ -56,6 +56,7 @@ class PrinterScenario(PCSimulatorTransport):
         self.rfid_deadlines={}
         self.app_status={}
         self.filament_operation=None
+        self.last_filament_operation=None
         self.options={}
         self.material_edits={}
         self.timelapse_removed=False
@@ -99,6 +100,7 @@ class PrinterScenario(PCSimulatorTransport):
             self.manual_print_active=False;self.manual_job='complete';self.progress=1.
         if self.filament_operation and self.elapsed>=self.filament_operation['deadline']:
             operation=self.filament_operation;self.filament_operation=None
+            self.last_filament_operation=operation
             self.app_status.update(feedState=0,feedStateProgress=100)
             selected=operation['cId'] if operation['feed']==1 else ''
             self.loaded_override=selected
@@ -155,9 +157,14 @@ class PrinterScenario(PCSimulatorTransport):
                 percent=max(0,100-index*20-int(self.progress*15)),selected=index==selected))
         if self.schema=='native-v1':
             box=self._status['box'];box['loaded_slot']=4 if external_selected else selected
-            operation = self.filament_operation
-            box['operation'] = ({'kind': 'load' if operation['feed'] else 'unload', 'state': 'running'}
-                                if operation else None)
+            operation = self.filament_operation or self.last_filament_operation
+            active = self.filament_operation is not None
+            box['operation'] = ({
+                'kind': 'load' if operation['feed'] else 'unload',
+                'state': 'running' if active else 'succeeded',
+                'progress': 0 if active else 100,
+                'temperature': operation['temperature'],
+            } if operation else None)
             box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
