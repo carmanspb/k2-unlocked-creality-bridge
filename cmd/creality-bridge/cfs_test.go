@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"testing"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -178,5 +180,48 @@ func TestPCCFSSettingsReplay(t *testing.T) {
 	const expected = `{"autoRefill":1,"cAutoFeed":0,"cAutoUpdateFilament":0,"cSelfTest":1,"cfsName":"MF003","code":0,"result":{"autoRefill":1,"cAutoFeed":0,"cAutoUpdateFilament":0,"cSelfTest":1,"cfsName":"MF003"}}`
 	if topic != responsePrefix+"1" || string(reply) != expected || len(attributes) != 0 {
 		t.Fatalf("unexpected CFS settings reply: %s %s, attributes=%s", topic, reply, attributes)
+	}
+}
+
+func TestPCCFSInventoryReplay(t *testing.T) {
+	data, err := os.ReadFile("../../docs/creality-cloud/fixtures/tk-pc-cfs-inventory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Backend json.RawMessage
+		Steps   []struct {
+			Topic string
+			Body  json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Steps) != 2 {
+		t.Fatalf("expected request and reply, found %d steps", len(fixture.Steps))
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/printer/objects/query" || r.URL.Query().Get("box") != nativeCFSFields {
+			t.Error("unexpected inventory query")
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(fixture.Backend)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, cfg: registration.Config{Printer: registration.PrinterConfig{
+		Controls: registration.ControlConfig{NativeCFS: true, PeripheralProfile: "stock-k2"},
+	}}}
+	request, response := fixture.Steps[0], fixture.Steps[1]
+	topic, reply, attributes := d.dispatch(context.Background(), request.Topic, false, request.Body)
+	var actual, expected any
+	if topic != response.Topic || len(attributes) != 0 || json.Unmarshal(reply, &actual) != nil ||
+		json.Unmarshal(response.Body, &expected) != nil || !reflect.DeepEqual(actual, expected) {
+		t.Fatalf("CFS replay returned %s %s, want %s %s", topic, reply, response.Topic, response.Body)
 	}
 }
