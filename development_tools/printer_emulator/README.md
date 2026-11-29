@@ -70,3 +70,8 @@ With the native CFS profile, `fixture_multicolor.gcode` reports two tools throug
 example source `T1A` to slot `T1B` and source `T1B` to `R1A`. The emulator
 validates the full map before starting the simulated print and shows the first
 tool's destination as the loaded slot. Run this check while the emulator is idle.
+
+The emulator accepts small multipart G-code uploads through Moonraker's
+`/server/files/upload` route. The complete HTTP body must fit within 64 KiB.
+Uploaded files appear in the virtual catalog and can start a simulated print.
+The emulator records file metadata in memory and discards the uploaded bytes.

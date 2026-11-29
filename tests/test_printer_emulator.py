@@ -1,10 +1,12 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
 from development_tools.printer_emulator.media import FixtureMediaServer, preview_png
 from development_tools.printer_emulator.recording import Recorder
+from development_tools.printer_emulator.runtime import EmulatorServer
 from development_tools.printer_emulator.scenario import PrinterScenario
 from development_tools.printer_emulator.support.errors import BackendError
 from development_tools.printer_emulator.support.status_query import CFS_FIELDS
@@ -206,3 +208,39 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
         await call('submit', operation='rfid_refresh', slot=1, topology=info['topology'],
                    request_id=info['next_request_id'])
         self.assertIn('T1B', printer.rfid_deadlines)
+
+    async def test_gcode_upload_is_visible_and_can_start(self):
+        printer = PrinterScenario()
+        payload = (
+            b'--fixture\r\nContent-Disposition: form-data; name="root"\r\n\r\ngcodes\r\n'
+            b'--fixture\r\nContent-Disposition: form-data; name="file"; filename="cloud-part.gcode"\r\n'
+            b'Content-Type: application/octet-stream\r\n\r\nG28\n\r\n--fixture--\r\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = Recorder(Path(directory))
+            server = EmulatorServer(printer, recorder, port=0, profile_enabled=False)
+            try:
+                port = await server.start()
+                for expected in (b'200', b'400'):
+                    reader, writer = await asyncio.open_connection('127.0.0.1', port)
+                    try:
+                        writer.write((f'POST /server/files/upload HTTP/1.1\r\nHost: localhost\r\n'
+                                      f'Content-Type: multipart/form-data; boundary=fixture\r\n'
+                                      f'Content-Length: {len(payload)}\r\n\r\n').encode() + payload)
+                        await writer.drain()
+                        headers, body = (await reader.read()).split(b'\r\n\r\n', 1)
+                        self.assertEqual(headers.split()[1], expected)
+                        if expected == b'200':
+                            self.assertEqual(json.loads(body)['item'],
+                                             {'path': 'cloud-part.gcode', 'root': 'gcodes'})
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+                metadata = await printer.get('/server/files/metadata', {'filename': 'cloud-part.gcode'})
+                self.assertEqual(metadata['result']['size'], 4)
+                self.assertEqual(metadata['result']['thumbnails'], [])
+                await printer.post('/printer/print/start', {'filename': 'cloud-part.gcode'})
+                self.assertEqual(printer.summary()['job']['filename'], 'cloud-part.gcode')
+            finally:
+                await server.close()
+                recorder.close()

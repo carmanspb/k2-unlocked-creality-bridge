@@ -1,5 +1,7 @@
 """Loopback HTTP backend and continuous metrics for the synthetic printer."""
 import asyncio
+from email import policy
+from email.parser import BytesParser
 import ipaddress
 import json
 import resource
@@ -12,6 +14,25 @@ from .support.errors import BackendError
 from .support.json_input import _object, _reject_constant
 
 MAX_BODY=65536
+
+
+def parse_gcode_upload(content_type, body):
+    message = BytesParser(policy=policy.default).parsebytes(
+        b'Content-Type: ' + content_type.encode('ascii') + b'\r\n\r\n' + body
+    )
+    if message.get_content_type() != 'multipart/form-data' or not message.is_multipart() or message.defects:
+        raise ValueError('Invalid upload form')
+    parts = {}
+    for part in message.iter_parts():
+        name = part.get_param('name', header='content-disposition')
+        if (part.is_multipart() or part.get_content_disposition() != 'form-data'
+                or name not in ('root', 'file') or name in parts or part.defects
+                or part.get('Content-Transfer-Encoding') is not None):
+            raise ValueError('Invalid upload field')
+        parts[name] = part
+    if set(parts) != {'root', 'file'} or parts['root'].get_payload(decode=True) != b'gcodes':
+        raise ValueError('Invalid upload root')
+    return {'filename': parts['file'].get_filename(), 'size': len(parts['file'].get_payload(decode=True))}
 
 
 class EmulatorServer:
@@ -113,7 +134,10 @@ class EmulatorServer:
                 path=url.path
                 if method=='POST':
                     if url.query or not body:raise ValueError()
-                    params=json.loads(body.decode('utf-8'),object_pairs_hook=_object,parse_constant=_reject_constant)
+                    if path == '/server/files/upload':
+                        params = parse_gcode_upload(headers.get('content-type', ''), body)
+                    else:
+                        params=json.loads(body.decode('utf-8'),object_pairs_hook=_object,parse_constant=_reject_constant)
                 else:
                     if body:raise ValueError()
                     pairs=parse_qsl(url.query,keep_blank_values=True,max_num_fields=32)
@@ -122,7 +146,8 @@ class EmulatorServer:
                 if not isinstance(params,dict):raise ValueError()
                 self.requests+=1;request_id=self.requests
                 self.recorder.record('traffic','request',side='emulator',request_id=request_id,
-                                     method=method,path=path,params=params)
+                                     method=method,path=path,
+                                     params={'size': params['size']} if path == '/server/files/upload' else params)
                 response=await self.dispatch(method,path,params)
                 status=200
         except asyncio.CancelledError:raise

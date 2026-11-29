@@ -197,6 +197,8 @@ class PrinterScenario(PCSimulatorTransport):
         if path=='/server/files/metadata' and set(params)=={'filename'}:
             name=params['filename']
             if name not in self.files:raise BackendError('Fixture file unavailable')
+            if name not in self.preview_names:
+                return {'result': dict(self.files[name], filename=name, thumbnails=[])}
             asset=self.preview_names[name]
             thumbnail='.thumbs/'+asset.removesuffix('.png')+'-128x128.png'
             from .media import preview_png
@@ -313,6 +315,16 @@ class PrinterScenario(PCSimulatorTransport):
                 self.material_details[detail.c_id]=dict(payload)
             self.advance(self.elapsed)
             return {'result':'ok'}
+        if path == '/server/files/upload' and set(payload) == {'filename', 'size'}:
+            name, size = payload['filename'], payload['size']
+            if (not isinstance(name, str) or len(name) > 255
+                    or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. +#-]*\.gcode', name, re.IGNORECASE) is None
+                    or name in self.files or type(size) is not int or not 0 < size <= 65536
+                    or len(self.files) >= 128):
+                raise BackendError('Invalid or conflicting fixture upload')
+            self.files[name] = {'path': name, 'size': size, 'modified': int(1700000000 + self.elapsed),
+                                'permissions': 'rw'}
+            return {'item': {'path': name, 'root': 'gcodes'}}
         if path=='/server/files/move' and set(payload)=={'source','dest'}:
             from .support.catalog_paths import relative_path
             source,dest=payload['source'],payload['dest']
@@ -321,7 +333,8 @@ class PrinterScenario(PCSimulatorTransport):
             source,dest=relative_path(source[7:]),relative_path(dest[7:])
             if source not in self.files or dest in self.files:raise BackendError('Invalid virtual file move')
             if job['state'] in ('printing','paused') and job['filename']==source:raise BackendError('Virtual file is printing')
-            self.preview_names[dest]=self.preview_names.pop(source)
+            if source in self.preview_names:
+                self.preview_names[dest]=self.preview_names.pop(source)
             self.files[dest]=dict(self.files.pop(source),path=dest)
             if source in self.file_tools:
                 self.file_tools[dest] = self.file_tools.pop(source)
@@ -429,6 +442,7 @@ class PrinterScenario(PCSimulatorTransport):
             raise BackendError('Virtual file is printing')
         del self.files[filename]
         self.file_tools.pop(filename, None)
+        self.preview_names.pop(filename, None)
         return {'result':{'action':'delete_file','item':{'root':'gcodes','path':filename}}}
 
     def application_action(self,payload):
