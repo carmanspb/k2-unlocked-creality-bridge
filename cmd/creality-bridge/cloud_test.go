@@ -90,7 +90,7 @@ func testCloudSession(t *testing.T, rejectRPC bool) {
 	go func() {
 		var readyAt time.Time
 		done <- cloudSession(ctx, cfg, backend, "tcp://"+listener.Addr().String(),
-			"fixture-token", dispatcher, slog.New(slog.NewTextHandler(io.Discard, nil)), &readyAt)
+			"fixture-token", dispatcher, slog.New(slog.NewTextHandler(io.Discard, nil)), 500*time.Millisecond, &readyAt)
 	}()
 
 	conn, err := listener.AcceptTCP()

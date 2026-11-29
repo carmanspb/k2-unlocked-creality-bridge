@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	attributesTopic = "v1/devices/me/attributes"
-	telemetryTopic  = "v1/devices/me/telemetry"
-	requestPrefix   = "v1/devices/me/rpc/request/"
-	responsePrefix  = "v1/devices/me/rpc/response/"
+	attributesTopic     = "v1/devices/me/attributes"
+	telemetryTopic      = "v1/devices/me/telemetry"
+	requestPrefix       = "v1/devices/me/rpc/request/"
+	responsePrefix      = "v1/devices/me/rpc/response/"
+	cloudStatusInterval = 5 * time.Second
 )
 
 var errMQTTTimeout = errors.New("MQTT operation timed out")
@@ -71,7 +72,7 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	delay := 5 * time.Second
 	for ctx.Err() == nil {
 		var readyAt time.Time
-		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, &readyAt)
+		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, cloudStatusInterval, &readyAt)
 		if ctx.Err() != nil {
 			break
 		}
@@ -96,7 +97,7 @@ func cloudReconnectDelay(delay time.Duration, readyAt, now time.Time) (wait, nex
 	return delay, min(2*delay, 30*time.Second)
 }
 
-func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, dispatcher *rpcDispatcher, logger *slog.Logger, readyAt *time.Time) error {
+func cloudSession(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, dispatcher *rpcDispatcher, logger *slog.Logger, statusInterval time.Duration, readyAt *time.Time) error {
 	ctx, cancel := context.WithCancel(ctx)
 	options := mqtt.NewClientOptions().AddBroker(broker).
 		SetClientID("K2Unlocked-" + cfg.Printer.MAC).
@@ -219,8 +220,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		device["camera"] = 1
 	}
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
 	lastAttributes := make(map[string]any)
 	backendReady := false
 	lastTelemetry := make(map[string]int)
@@ -311,7 +310,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-time.After(statusInterval):
 		}
 	}
 }
