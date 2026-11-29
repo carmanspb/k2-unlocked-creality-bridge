@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"testing"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -228,6 +230,51 @@ func TestPCTimelapseHistoryWithoutMedia(t *testing.T) {
 		expected := fmt.Sprintf(`{"cmd":"getElapseInfor","content":[],"pageNo":%d,"sn":"K2U-020000000001","totalPrint":0,"total_pages":0}`, page)
 		if string(reply) != expected || len(attributes) != 0 {
 			t.Fatalf("page %d returned %s, attributes=%s", page, reply, attributes)
+		}
+	}
+}
+
+func TestTKAppTimelapseHistoryReplay(t *testing.T) {
+	data, err := os.ReadFile("../../docs/creality-cloud/fixtures/tk-app-timelapse-history.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Steps []struct {
+			Topic string
+			Body  json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/server/files/list":
+			fmt.Fprint(w, `{"result":[{"path":"fixture_timelapse.mp4","size":128,"modified":1785508800,"permissions":"rw",
+				"media_path":"fixture_timelapse.mp4","print_id":"0123456789abcdef01234567","gcode_file":"fixture_cube.gcode",
+				"gcode_name":"Fixture cube","start":"2026-11-28_12-00-00","end":"2026-11-28_12-02-00","duration":3}]}`)
+		case "/server/files/metadata":
+			fmt.Fprint(w, `{"result":{"filename":"fixture_cube.gcode","thumbnails":[{"relative_path":".thumbs/fixture_cube-128x128.png","width":128,"height":128,"size":128}]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, cfg: registration.Config{Printer: registration.PrinterConfig{
+		MAC: "020000000001", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid",
+	}}}
+	for i := 0; i < len(fixture.Steps); i += 2 {
+		request, response := fixture.Steps[i], fixture.Steps[i+1]
+		topic, reply, attributes := d.dispatch(context.Background(), request.Topic, false, request.Body)
+		var actual, expected any
+		if topic != response.Topic || len(attributes) != 0 || json.Unmarshal(reply, &actual) != nil ||
+			json.Unmarshal(response.Body, &expected) != nil || !reflect.DeepEqual(actual, expected) {
+			t.Fatalf("timelapse replay %d returned %s %s, want %s %s", i/2, topic, reply, response.Topic, response.Body)
 		}
 	}
 }
