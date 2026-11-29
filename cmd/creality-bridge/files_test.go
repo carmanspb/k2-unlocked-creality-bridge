@@ -63,6 +63,22 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 		page.PFileList[0].ThumbnailURL != "http://media.example.invalid:17128/gcodes/sub/.thumbs/bracket%20+%20lid.png" {
 		t.Fatalf("catalog reply=%s attributes=%d", reply, len(attrs))
 	}
+	var tkResult struct {
+		Result struct {
+			Files []struct {
+				CreateTime  int64 `json:"create_time"`
+				CustomTypes int   `json:"custom_types"`
+			} `json:"pFileList"`
+			Native     []json.RawMessage `json:"retGcodeFileInfo2"`
+			PageSize   int               `json:"page_size"`
+			TotalPages int               `json:"total_page"`
+		}
+	}
+	if json.Unmarshal(reply, &tkResult) != nil || len(tkResult.Result.Files) != 1 ||
+		len(tkResult.Result.Native) != 1 || tkResult.Result.PageSize != 1 || tkResult.Result.TotalPages != 1 ||
+		tkResult.Result.Files[0].CreateTime != 1785508800 || tkResult.Result.Files[0].CustomTypes != 1 {
+		t.Fatalf("missing TK structured result: %s", reply)
+	}
 	bridgePreview := "https://fixture.oss-cn-shanghai.aliyuncs.com/part.png"
 	file := gcodeFile{Path: "sub/bracket + lid.gcode", Size: 20480, Modified: 1785508800}
 	d.uploader = &timelapseUploads{previews: map[string]cloudPreview{

@@ -386,6 +386,9 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		}
 		row := map[string]any{"name": file.Path, "path": gcodeRoot + file.Path,
 			"file_size": file.Size, "file_create_time": timestamp, "thumbnail": ""}
+		if app {
+			row["create_time"], row["custom_types"] = timestamp, 1
+		}
 		if app || stock {
 			if reference, image := d.preview(ctx, file.Path); image != "" {
 				if app && legacyPath && !strings.ContainsAny(reference, ":;") {
@@ -439,6 +442,10 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 			reply[key] = value
 		}
 		reply["retGcodeFileInfo2"] = native
+		reply["result"] = map[string]any{
+			"pFileList": rows, "page_size": len(rows), "total_page": catalog["total_page"],
+			"retGcodeFileInfo2": native,
+		}
 		nativeAttrs, err := json.Marshal(catalog)
 		if err != nil || len(nativeAttrs) > maxRPCBody {
 			return controlReply(false), nil
