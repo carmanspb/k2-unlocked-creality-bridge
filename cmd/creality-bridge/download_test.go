@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -232,11 +233,31 @@ func TestStopCancelsActivePrintDownload(t *testing.T) {
 	if transfers.admit(ctx, "https://files.example.test/second.gcode", true, nil) {
 		t.Fatal("second transfer admitted")
 	}
-	transfers.stop()
-	select {
-	case <-transfers.job.done:
-	default:
-		t.Fatal("stop returned before the transfer ended")
+	var cancelled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/printer/print/cancel" {
+			t.Error("unexpected Moonraker operation")
+		}
+		select {
+		case <-transfers.job.done:
+		default:
+			t.Error("Moonraker cancellation arrived before the transfer stopped")
+		}
+		cancelled.Store(true)
+		fmt.Fprint(w, `{"result":"ok"}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := &rpcDispatcher{backend: backend, transfers: transfers, completed: make(map[string]rpcReply)}
+	_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"set","params":{"stop":1}}`))
+	if string(reply) != `{"code":0}` || !cancelled.Load() {
+		t.Fatalf("unexpected stop reply: %s, Moonraker cancelled=%v", reply, cancelled.Load())
+	}
+	if progress, available := transfers.downloadProgress(); !available || progress != 0 {
+		t.Fatalf("cancelled transfer progress = %d, available = %v", progress, available)
 	}
 }
 
