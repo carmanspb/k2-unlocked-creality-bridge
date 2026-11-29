@@ -79,6 +79,11 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 		tkResult.Result.Files[0].CreateTime != 1785508800 || tkResult.Result.Files[0].CustomTypes != 1 {
 		t.Fatalf("missing TK structured result: %s", reply)
 	}
+	_, getReply, getAttributes := d.dispatch(ctx, requestPrefix+"98", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
+	if !bytes.Equal(reply, getReply) || len(getAttributes) != 2 {
+		t.Fatalf("GET catalog omitted the preview-aware reply: %s", getReply)
+	}
+
 	bridgePreview := "https://fixture.oss-cn-shanghai.aliyuncs.com/part.png"
 	file := gcodeFile{Path: "sub/bracket + lid.gcode", Size: 20480, Modified: 1785508800}
 	d.uploader = &timelapseUploads{previews: map[string]cloudPreview{

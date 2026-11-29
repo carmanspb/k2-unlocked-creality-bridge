@@ -148,6 +148,9 @@ func (u *timelapseUploads) uploadPreview(ctx context.Context, id, source, name, 
 		}
 	}
 	if u.cloudJSON(req, &grant) != nil || grant.Code == nil || *grant.Code != 0 || !videoID.MatchString(grant.Result.ID) {
+		if u.logger != nil && ctx.Err() == nil {
+			u.logger.Warn("Creality Cloud preview authorization failed")
+		}
 		return cloudPreview{}
 	}
 	policy := grant.Result.UploadPolicy

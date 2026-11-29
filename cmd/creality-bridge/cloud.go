@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -144,6 +145,18 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
 				if topic == "" {
 					continue
+				}
+				if method, params, ok := decodeRPC(message.Payload()); ok {
+					for _, key := range []string{
+						"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
+						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill",
+						"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
+					} {
+						if _, exists := params[key]; exists {
+							logger.Info("Cloud workflow request", "method", method, "property", key,
+								"rejected", bytes.Equal(reply, controlReply(false)), "attribute_updates", len(attributes))
+						}
+					}
 				}
 				for _, publication := range attributes {
 					if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {

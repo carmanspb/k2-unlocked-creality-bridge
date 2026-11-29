@@ -296,7 +296,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if err != nil {
 			return controlReply(false), nil, true
 		}
-		reply, attributes := d.filePage(ctx, int(page), method == "set", false)
+		reply, attributes := d.filePage(ctx, int(page), method == "set" || d.cfg.Printer.MediaBaseURL != "", false)
 		return reply, attributes, true
 	}
 	key := "queryParseGCode"
