@@ -27,7 +27,7 @@ func TestCloudVideoRoute(t *testing.T) {
 
 func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 	candidates := make(chan string, 2)
-	closed := make(chan struct{}, 3)
+	closed := make(chan struct{}, 4)
 	camera := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/capabilities" {
 			fmt.Fprint(w, `{"version":1,"signaling":"/api/ws","answerer":true,"session_lifetime":"websocket"}`)
@@ -47,9 +47,15 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 		var request cameraMessage
 		if socket.ReadJSON(&request) != nil || request.Type != "webrtc/session" ||
 			socket.WriteJSON(map[string]any{"type": "webrtc/session", "value": map[string]any{"version": 1, "id": 1}}) != nil ||
-			socket.ReadJSON(&request) != nil || request.Type != "webrtc/offer" ||
-			socket.WriteJSON(cameraMessage{"webrtc/answer", "answer-for-" + request.Value}) != nil {
+			socket.ReadJSON(&request) != nil || request.Type != "webrtc/offer" {
 			t.Error("invalid camera signaling exchange")
+			return
+		}
+		if request.Value == "rejected-offer" {
+			socket.WriteJSON(cameraMessage{"error", "unsupported offer"})
+			return
+		}
+		if socket.WriteJSON(cameraMessage{"webrtc/answer", "answer-for-" + request.Value}) != nil {
 			return
 		}
 		if socket.ReadJSON(&request) != nil || request.Type != "webrtc/candidate" {
@@ -141,18 +147,38 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 				}
 			}
 		}
+		if socket.WriteJSON(map[string]any{"action": "ice_msg", "from": "peer-one", "sdpMessage": map[string]any{
+			"type": "offer", "data": map[string]string{"type": "offer", "sdp": "rejected-offer"},
+		}}) != nil {
+			return
+		}
+		var removal struct {
+			Action    string
+			PushState struct{ PCPool []cloudPeerState }
+		}
+		if socket.ReadJSON(&removal) != nil || removal.Action != "push_state" ||
+			len(removal.PushState.PCPool) != 1 || removal.PushState.PCPool[0].ClientID != "peer-two" {
+			t.Errorf("failed replacement left stale peer state: %+v", removal)
+		}
+		for range 2 {
+			select {
+			case <-closed:
+			case <-time.After(2 * time.Second):
+				t.Error("replacement rejection did not close both camera sockets")
+				return
+			}
+		}
+
 	}))
 	defer cloud.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
 	video := newCloudVideo("global", camera.URL)
 	video.relay(ctx, "ws"+strings.TrimPrefix(cloud.URL, "http"), "fake-token")
-	for range 2 {
-		select {
-		case <-closed:
-		case <-ctx.Done():
-			t.Fatal("camera session remained open after signaling disconnected")
-		}
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("camera session remained open after signaling disconnected")
 	}
 }
 

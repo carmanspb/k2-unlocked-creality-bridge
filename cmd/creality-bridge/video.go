@@ -332,6 +332,9 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		if previous := peers[frame.From]; previous != nil {
 			previous.Close()
 			delete(peers, frame.From)
+			if previous.state.ICEState != "" {
+				publishStates()
+			}
 		}
 		full := len(peers) >= 4
 		peerMu.Unlock()
