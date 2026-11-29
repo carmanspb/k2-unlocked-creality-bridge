@@ -114,7 +114,7 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 	restarted := newTimelapseUploads(cfg, local, nil)
 	d.uploader = restarted
 	_, uploaded, _ := d.dispatch(ctx, requestPrefix+"5", false, history)
-	for _, field := range []string{`"upload":1`, `"cloudElapseVideoId":"cloud-record"`, `"cloudElapseVideold":"cloud-record"`} {
+	for _, field := range []string{`"upload":1`, `"videoId":"cloud-record"`, `"cloudElapseVideoId":"cloud-record"`, `"cloudElapseVideold":"cloud-record"`} {
 		if !strings.Contains(string(uploaded), field) {
 			t.Fatalf("history after restart missing %s: %s", field, uploaded)
 		}

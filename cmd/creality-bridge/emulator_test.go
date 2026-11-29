@@ -194,6 +194,27 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		progress != 100 {
 		t.Fatalf("downloaded print did not start: progress=%d error=%v status=%v", progress, err, attrs)
 	}
+	var legacy struct {
+		MaterialBoxs []struct {
+			ID             int
+			Humidity, Temp *float64
+			Materials      []struct {
+				ID      int
+				Color   string
+				Percent *int
+			}
+		}
+	}
+	wire, err := json.Marshal(attrs["boxsInfo"])
+	if err != nil || json.Unmarshal(wire, &legacy) != nil || len(legacy.MaterialBoxs) != 1 {
+		t.Fatalf("missing Cloud material box status: %s", wire)
+	}
+	box := legacy.MaterialBoxs[0]
+	if box.ID != 1 || box.Humidity == nil || box.Temp == nil || len(box.Materials) != 4 ||
+		box.Materials[0].ID != 0 || !strings.HasPrefix(box.Materials[0].Color, "#0") || box.Materials[0].Percent == nil {
+		t.Fatalf("unexpected Cloud material box fields: %s", wire)
+	}
+
 	rack, _ := attrs["rackFilament"].(map[string]any)
 	if rack["selected"] != true {
 		t.Fatal("mapped print did not select the external holder")

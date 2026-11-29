@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"unicode"
@@ -124,6 +125,50 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 		result["cfsName"] = model
 	}
 	return result, nil
+}
+
+// legacyBoxes provides the material-box attributes consumed by the Cloud app.
+func legacyBoxes(boxes []map[string]any) map[string]any {
+	materialBoxes := make([]map[string]any, 0, len(boxes))
+	for _, box := range boxes {
+		ports := box["portList"].([]map[string]any)
+		address := int(ports[0]["cId"].(string)[1] - '0')
+		materials := make([]map[string]any, 0, len(ports))
+		for index, port := range ports {
+			item := map[string]any{"id": index, "rfid": ""}
+			if material, ok := port["filamentType"]; ok {
+				item["type"] = material
+			}
+			if color, ok := port["filamentsColor"].(string); ok {
+				item["color"] = "#0" + color[3:]
+			}
+			if level, ok := port["filamentProgress"].(float64); ok {
+				item["percent"] = int(math.Round(level * 100))
+			}
+			if selected, ok := port["selected"].(bool); ok {
+				item["selected"] = 0
+				if selected {
+					item["selected"] = 1
+				}
+			}
+			if attached, ok := port["attach"].(bool); ok {
+				item["state"], item["editStatus"] = 2, 0
+				if attached {
+					item["state"], item["editStatus"] = 1, 1
+				}
+			}
+			materials = append(materials, item)
+		}
+		entry := map[string]any{"id": address, "state": 1, "type": 0, "materials": materials}
+		if humidity, ok := box["humidity"]; ok {
+			entry["humidity"] = humidity
+		}
+		if temperature, ok := box["cfsTemp"]; ok {
+			entry["temp"] = temperature
+		}
+		materialBoxes = append(materialBoxes, entry)
+	}
+	return map[string]any{"materialBoxs": materialBoxes}
 }
 
 func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {

@@ -165,6 +165,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 						attributes["feedState"] = feed
 					}
 				}
+				attributes["boxsInfo"] = legacyBoxes(inventory["cfsList"].([]map[string]any))
 				for key, value := range inventory {
 					attributes[key] = value
 				}

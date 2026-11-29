@@ -115,7 +115,7 @@ func (d *rpcDispatcher) timelapseItem(ctx context.Context, root string, clip tim
 	if d.cfg.Cloud.TimelapseUpload && d.uploader != nil {
 		if record := d.uploader.record(id); record != "" {
 			media["upload"] = 1
-			media["cloudElapseVideoId"], media["cloudElapseVideold"] = record, record
+			media["videoId"], media["cloudElapseVideoId"], media["cloudElapseVideold"] = record, record, record
 		}
 	}
 	item := map[string]any{"printId": id, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
