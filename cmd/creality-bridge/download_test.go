@@ -39,9 +39,11 @@ func TestCloudDownload(t *testing.T) {
 		name, filename, source                                             string
 		print, badChecksum, attachment, mapped, unknownLength, invalidGzip bool
 		invalidMetadata                                                    string
+		withoutID                                                          bool
 		bytes                                                              []byte
 	}{
 		{name: "TK print", filename: "fixture.gcode", print: true, bytes: []byte(gcode)},
+		{name: "TK print without job ID", filename: "fixture.gcode", print: true, withoutID: true, bytes: []byte(gcode)},
 		{name: "TK opaque URL with attachment", filename: "fixture.gcode.gz", print: true, attachment: true,
 			source: "/object/fixture-key", bytes: zipped.Bytes()},
 		{name: "stock gzip upload", filename: "fixture.gcode.gz", unknownLength: true, bytes: zipped.Bytes()},
@@ -164,9 +166,17 @@ func TestCloudDownload(t *testing.T) {
 				if test.attachment {
 					name, selfTest = "", -1
 				}
-				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":%q,"enableCfs":1,"enableSelfTest":%d,"filamentsList":%s,"printId":"fixture-job"}}`, source, name, selfTest, mapping)
+				printID := `,"printId":"fixture-job"`
+				if test.withoutID {
+					printID = ""
+				}
+				body := fmt.Sprintf(`{"method":"set","params":{"print":%q,"gcodeName":%q,"enableCfs":1,"enableSelfTest":%d,"filamentsList":%s%s}}`, source, name, selfTest, mapping, printID)
 				_, reply, attrs := d.dispatch(ctx, requestPrefix+"2", false, []byte(body))
-				if string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != `{"printId":"fixture-job"}` {
+				validAttrs := len(attrs) == 1 && string(attrs[0]) == `{"printId":"fixture-job"}`
+				if test.withoutID {
+					validAttrs = len(attrs) == 0
+				}
+				if string(reply) != `{"code":0}` || !validAttrs {
 					t.Fatalf("Cloud print reply=%s attrs=%s", reply, attrs)
 				}
 			} else if !transfers.admit(ctx, "https://files.example.test/"+test.filename, false, nil) {

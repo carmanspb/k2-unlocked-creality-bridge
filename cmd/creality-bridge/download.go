@@ -376,7 +376,7 @@ func (d *rpcDispatcher) downloadRPC(ctx context.Context, params map[string]json.
 	if !d.transfers.admit(ctx, source, print, assignments) {
 		return controlReply(false), nil
 	}
-	if !print {
+	if !print || printID == "" {
 		return controlReply(true), nil
 	}
 	// Signed source URLs stay out of status publications and logs.
