@@ -166,6 +166,18 @@ func (d *measuredDownload) Read(buffer []byte) (int, error) {
 	return count, err
 }
 
+type transferReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r transferReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(buffer)
+}
+
 func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, job.url.String(), nil)
 	if err != nil {
@@ -250,7 +262,7 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 			return err
 		}
 		defer reader.Close()
-		written, err = io.Copy(decoded, io.LimitReader(reader, maxPrintBytes+1))
+		written, err = io.Copy(decoded, io.LimitReader(transferReader{ctx: ctx, source: reader}, maxPrintBytes+1))
 		if err != nil || written == 0 || written > maxPrintBytes {
 			return errors.New("invalid or oversized gzip file")
 		}

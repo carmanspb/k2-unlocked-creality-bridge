@@ -31,16 +31,20 @@ func TestCloudDownload(t *testing.T) {
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
+	corrupt := bytes.Clone(zipped.Bytes())
+	corrupt[len(corrupt)-8] ^= 1 // Corrupt the gzip trailer while keeping the outer CRC valid.
+
 	for _, test := range []struct {
-		name, filename                                    string
-		print, badChecksum, opaque, mapped, unknownLength bool
-		bytes                                             []byte
+		name, filename                                                 string
+		print, badChecksum, opaque, mapped, unknownLength, invalidGzip bool
+		bytes                                                          []byte
 	}{
-		{"TK print", "fixture.gcode", true, false, false, false, false, []byte(gcode)},
-		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, false, false, zipped.Bytes()},
-		{"stock gzip upload", "fixture.gcode.gz", false, false, false, false, true, zipped.Bytes()},
-		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, false, false, zipped.Bytes()},
-		{"TK mapped print", "fixture.gcode", true, false, false, true, false, []byte(gcode)},
+		{"TK print", "fixture.gcode", true, false, false, false, false, false, []byte(gcode)},
+		{"TK opaque URL with attachment", "fixture.gcode.gz", true, false, true, false, false, false, zipped.Bytes()},
+		{"stock gzip upload", "fixture.gcode.gz", false, false, false, false, true, false, zipped.Bytes()},
+		{"stock checksum mismatch", "fixture.gcode.gz", false, true, false, false, false, false, zipped.Bytes()},
+		{"TK mapped print", "fixture.gcode", true, false, false, true, false, false, []byte(gcode)},
+		{"stock invalid gzip", "fixture.gcode.gz", false, false, false, false, false, true, corrupt},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			received := make(chan string, 4)
@@ -159,7 +163,7 @@ func TestCloudDownload(t *testing.T) {
 			want := []string{"upload"}
 			wantProgress := 100
 			switch {
-			case test.badChecksum:
+			case test.badChecksum || test.invalidGzip:
 				want, wantProgress = nil, 0
 			case test.mapped:
 				want = append(want, `BOX_PRINT_INFO FILENAME="fixture.gcode"`, `BOX_PRINT_START FILENAME="fixture.gcode" MAP=0:16`)
