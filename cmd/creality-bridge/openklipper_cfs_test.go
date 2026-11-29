@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
@@ -66,5 +68,45 @@ func TestOpenKlipperCFSReadOnly(t *testing.T) {
 	_, reply, _ := d.dispatch(ctx, requestPrefix+"3", false, []byte(`{"method":"set","params":{"feed":1,"cId":"T1A"}}`))
 	if string(reply) != string(controlReply(false)) {
 		t.Fatalf("unexpected OpenKlipper write response: %s", reply)
+	}
+}
+
+func TestOpenKlipperSlotCacheUsesRevisionAndRefreshes(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Query().Get("hark_cfs_slots") != "revision,slots" {
+			t.Error("refresh must fetch the revision and slots together")
+		}
+		io.WriteString(w, `{"result":{"status":{"hark_cfs_slots":{"revision":2,"slots":{"A":{"name":"Updated"}}}}}}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, now := context.Background(), time.Now()
+	var cache openSlotCache
+	if cache.queryFields(now) != "revision,slots" {
+		t.Fatal("initial query must fetch slots")
+	}
+	cache.resolve(ctx, backend, json.RawMessage(`{"revision":1,"slots":{"A":{"name":"Initial"}}}`), now)
+	if cache.queryFields(now.Add(time.Second)) != "revision" {
+		t.Fatal("steady-state query should ask only for the revision")
+	}
+	initial := cache.resolve(ctx, backend, json.RawMessage(`{"revision":1}`), now.Add(time.Second))
+	if initial.Slots["A"].Name != "Initial" || requests.Load() != 0 {
+		t.Fatal("unchanged revision should use the cached slots")
+	}
+	changed := cache.resolve(ctx, backend, json.RawMessage(`{"revision":2}`), now.Add(2*time.Second))
+	if changed.Slots["A"].Name != "Updated" || requests.Load() != 1 {
+		t.Fatal("a changed revision should refresh once")
+	}
+	if cache.queryFields(now.Add(32*time.Second)) != "revision,slots" {
+		t.Fatal("periodic refresh should fetch the full slots")
+	}
+	cache.resolve(ctx, backend, json.RawMessage(`{"slots":{"A":{"name":"Legacy"}}}`), now)
+	if cache.queryFields(now.Add(time.Second)) != "revision,slots" {
+		t.Fatal("backends without revision should keep fetching the full slots")
 	}
 }

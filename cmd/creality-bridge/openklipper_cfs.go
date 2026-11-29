@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 const openCFSFields = "fitted,online,humidity,temperature,active_slot"
@@ -23,11 +24,51 @@ type openCFSSlot struct {
 	PressureAdvance          *float64 `json:"pressure_advance"`
 }
 
+type openSlotProfiles struct {
+	Slots    map[string]openCFSSlot
+	Revision *int
+}
+
 type openCFS struct {
-	Box     openCFSStatus `json:"k2_cfs"`
-	Profile struct {
-		Slots map[string]openCFSSlot
-	} `json:"hark_cfs_slots"`
+	Box     openCFSStatus    `json:"k2_cfs"`
+	Profile openSlotProfiles `json:"hark_cfs_slots"`
+}
+
+type openSlotCache struct {
+	profile openSlotProfiles
+	readAt  time.Time
+}
+
+func (c *openSlotCache) queryFields(now time.Time) string {
+	if c == nil {
+		return "slots"
+	}
+	if c.profile.Revision == nil || now.Sub(c.readAt) >= 30*time.Second {
+		return "revision,slots"
+	}
+	return "revision"
+}
+
+func (c *openSlotCache) resolve(ctx context.Context, backend *moonraker, raw json.RawMessage, now time.Time) openSlotProfiles {
+	var report openSlotProfiles
+	if json.Unmarshal(raw, &report) != nil {
+		return openSlotProfiles{}
+	}
+	if c == nil {
+		return report
+	}
+	if report.Slots != nil {
+		c.profile, c.readAt = report, now
+	} else if report.Revision != nil && c.profile.Revision != nil && *report.Revision != *c.profile.Revision {
+		var refreshed struct {
+			Profile openSlotProfiles `json:"hark_cfs_slots"`
+		}
+		if backend.query(ctx, url.Values{"hark_cfs_slots": {"revision,slots"}}, &refreshed) == nil &&
+			refreshed.Profile.Slots != nil {
+			c.profile, c.readAt = refreshed.Profile, now
+		}
+	}
+	return c.profile
 }
 
 func (s openCFS) inventory() (map[string]any, map[string]any) {

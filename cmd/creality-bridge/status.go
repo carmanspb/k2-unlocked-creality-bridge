@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
@@ -94,6 +95,11 @@ type heaterReading struct {
 var jobStates = map[string]int{"standby": 0, "printing": 1, "complete": 2, "error": 3, "cancelled": 4, "paused": 5}
 
 func snapshot(ctx context.Context, backend *moonraker, chamber string, controls registration.ControlConfig) (map[string]any, map[string]int, error) {
+	return snapshotWithOpenSlots(ctx, backend, chamber, controls, nil)
+}
+
+func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber string, controls registration.ControlConfig, slots *openSlotCache) (map[string]any, map[string]int, error) {
+	now := time.Now()
 	profile := selectedBackend(controls)
 	objects := url.Values{
 		"webhooks": {"state"}, "print_stats": {"state,filename,print_duration,info"},
@@ -113,7 +119,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 			objects.Set("box", stockCFSFields)
 		case controls.BackendProfile == "k2-openklipper":
 			objects.Set("k2_cfs", openCFSFields)
-			objects.Set("hark_cfs_slots", "slots")
+			objects.Set("hark_cfs_slots", slots.queryFields(now))
 		default:
 			fields := nativeCFSFields + ",operation"
 			if controls.PeripheralProfile == "stock-k2" {
@@ -297,8 +303,8 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	if _, nativeBox := attributes["autoRefill"]; !nativeBox && (controls.BackendProfile == "k2-openklipper" ||
 		controls.BackendProfile == "" && controls.NativeCFS && controls.PeripheralProfile == "native-k2") {
 		var open openCFS
-		if json.Unmarshal(extras["k2_cfs"], &open.Box) == nil &&
-			json.Unmarshal(extras["hark_cfs_slots"], &open.Profile) == nil {
+		if json.Unmarshal(extras["k2_cfs"], &open.Box) == nil {
+			open.Profile = slots.resolve(ctx, backend, extras["hark_cfs_slots"], now)
 			if inventory, boxes := open.inventory(); inventory != nil {
 				publishLegacyCFS(attributes, inventory, boxes)
 			}

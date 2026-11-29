@@ -46,8 +46,9 @@ def valid_status_query(params):
             continue
         if name in ('k2_cfs', 'hark_cfs_slots'):
             expected = ('fitted,online,humidity,temperature,active_slot'
-                        if name == 'k2_cfs' else 'slots')
-            if fields != expected: return False
+                        if name == 'k2_cfs' else None)
+            if (fields != expected if expected else fields not in ('slots', 'revision', 'revision,slots')):
+                return False
             continue
         if name == 'box':
             if fields not in ('cloud_cfs_settings', CFS_FIELDS, STOCK_FIELDS, AUTO_FIELDS, CFS_SETTINGS_QUERY, CFS_PRINT_FIELDS,

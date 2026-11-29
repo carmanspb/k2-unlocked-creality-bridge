@@ -107,9 +107,12 @@ func (p backendProfile) matches(status map[string]json.RawMessage) bool {
 		return box.Version != nil && *box.Version == 1
 	case "openklipper":
 		var cfs openCFSStatus
-		var slots struct{ Slots map[string]openCFSSlot }
+		var slots struct {
+			Slots    json.RawMessage
+			Revision *int
+		}
 		return box.Version == nil && json.Unmarshal(status["k2_cfs"], &cfs) == nil && cfs.Fitted != nil &&
-			json.Unmarshal(status["hark_cfs_slots"], &slots) == nil && slots.Slots != nil
+			json.Unmarshal(status["hark_cfs_slots"], &slots) == nil && (slots.Revision != nil || len(slots.Slots) > 0 && string(slots.Slots) != "null")
 	default:
 		return false
 	}

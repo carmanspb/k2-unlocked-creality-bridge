@@ -313,6 +313,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	lastAttributes := make(map[string]any)
 	backendReady := false
 	var chamber string
+	var openSlots openSlotCache
 	var compatible bool
 	lastTelemetry := make(map[string]int)
 	var previewFile, printImage string
@@ -322,7 +323,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		fanReadbacks := dispatcher.fanReadbacks.Swap(0)
 		probe := controls
 		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
-		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
+		attrs, telemetry, err := snapshotWithOpenSlots(ctx, backend, chamber, probe, &openSlots)
 		if errors.Is(err, errBackendProfileMismatch) {
 			return err
 		}
@@ -335,6 +336,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if err != nil {
 			backendReady = false
 			chamber = ""
+			openSlots = openSlotCache{}
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
 		} else if !backendReady {
 			limits := configuredBackendLimits(ctx, backend)
@@ -349,7 +351,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			backendReady = limits != nil
 			if found := configuredChamber(limits, profile.Heaters["chamber"]); found != "" {
-				report, readings, chamberErr := snapshot(ctx, backend, found, probe)
+				report, readings, chamberErr := snapshotWithOpenSlots(ctx, backend, found, probe, &openSlots)
 				if chamberErr == nil {
 					chamber = found
 					attrs, telemetry = report, readings
