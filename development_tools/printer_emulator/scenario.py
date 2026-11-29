@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 
 from .support.errors import BackendError
 from .support.pc_simulator import PCSimulatorTransport
+from .support.status_query import valid_status_query
 
 STAGES=(('idle',60),('heating',30),('printing',90),('paused',20),
         ('printing_final',30),('complete',20),('cooling',30))
@@ -13,13 +14,28 @@ MATERIALS=(('PLA','FF0000','Fixture PLA'),('PETG','00FF00','Fixture PETG'),
            ('ABS','0000FF','Fixture ABS'),('PLA','FF0000','Refill PLA'))
 
 
+STOCK_FANS = ('output_pin fan0', 'output_pin fan1', 'output_pin fan2')
+NATIVE_FANS = ('fan', 'temperature_fan chamber_exhaust_fans', 'fan_generic auxiliary_fan')
+STOCK_LED, NATIVE_LED = 'output_pin LED', 'output_pin chamber_led'
+
+
 class PrinterScenario(PCSimulatorTransport):
-    def __init__(self, *, stage_seconds=None, cfs_schema='native-v1', printer_settings=None):
+    def __init__(self, *, stage_seconds=None, cfs_schema='native-v1', printer_settings=None, commands_profile='stock-k2'):
         if stage_seconds is not None and (type(stage_seconds) is not int or not 1<=stage_seconds<=120):
             raise ValueError('Stage duration must be 1..120 seconds')
-        super().__init__(cfs_schema=cfs_schema,peripheral_profile='stock-k2',
+        if commands_profile not in ('stock-k2', 'native-k2'):
+            raise ValueError('Expected a stock-k2 or native-k2 commands profile')
+        super().__init__(cfs_schema=cfs_schema,peripheral_profile=commands_profile,
                          speed_max_percent=300,flow_max_percent=200,
                          enable_cfs_settings=cfs_schema=='native-v1',enable_homing=True)
+        if commands_profile == 'stock-k2':
+            self.fan_objects, self.fan_field, self.led_object = STOCK_FANS, 'value', STOCK_LED
+            self.inactive_peripherals = {*NATIVE_FANS, NATIVE_LED}
+        else:
+            self.fan_objects, self.fan_field, self.led_object = NATIVE_FANS, 'speed', NATIVE_LED
+            self.inactive_peripherals = {*STOCK_FANS, STOCK_LED, 'gcode_macro PRINTER_PARAM'}
+        for name in self.inactive_peripherals:
+            del self._status[name]
         # The stock settings UI hides its Auto action when this policy is off.
         # Enable it in the demonstration fixture; real adapters report backend state.
         self._status['box']['runout_swap_enabled' if cfs_schema=='native-v1' else 'auto_refill']=(
@@ -133,10 +149,13 @@ class PrinterScenario(PCSimulatorTransport):
             if key not in self.peripheral_overrides:
                 percent=int(40+index*10+10*math.sin(elapsed/(6+index))) if state=='printing' else 0
                 duty=int(percent/100*255)
-                minimum=self._status['gcode_macro PRINTER_PARAM'][f'fan{index}_min']
-                self._status[f'output_pin fan{index}']['value']=((minimum+(255-minimum)*duty/255)/255 if duty else 0.)
+                ratio = duty / 255 if index == 0 else percent / 100
+                if self.peripheral_profile == 'stock-k2':
+                    minimum = self._status['gcode_macro PRINTER_PARAM'][f'fan{index}_min']
+                    ratio = (minimum + (255-minimum)*duty/255)/255 if duty else 0.
+                self._status[self.fan_objects[index]][self.fan_field] = ratio
         if 'led' not in self.peripheral_overrides:
-            self._status['output_pin LED']['value']=float(name!='idle' or int(local//15)%2==0)
+            self._status[self.led_object]['value']=float(name!='idle' or int(local//15)%2==0)
         for field,base,amplitude in (('speed_factor',1.,.1),('extrude_factor',1.,.02)):
             if field not in self.motion_overrides:
                 self._status['gcode_move'][field]=round(base+amplitude*math.sin(elapsed/9),3) if state=='printing' else 1.
@@ -196,8 +215,8 @@ class PrinterScenario(PCSimulatorTransport):
                     heaters={name:deepcopy(self._status[name]) for name in
                         ('extruder','heater_bed','heater_generic chamber_heater')},
                     motion=deepcopy(self._status['gcode_move']),
-                    fans={f'fan{index}':self._status[f'output_pin fan{index}']['value'] for index in range(3)},
-                    led=self._status['output_pin LED']['value'],
+                    fans={f'fan{index}':self._status[name][self.fan_field] for index, name in enumerate(self.fan_objects)},
+                    led=self._status[self.led_object]['value'],
                     auto_refill=int(self._status['box'].get('runout_swap_enabled',self._status['box'].get('auto_refill',0))),
                     material_details=deepcopy(self.material_details),
                     external_spool=deepcopy(self.external_spool),
@@ -274,6 +293,10 @@ class PrinterScenario(PCSimulatorTransport):
             }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
+        if path == '/printer/objects/query' and valid_status_query(params) and self.inactive_peripherals.intersection(params):
+            params = {key: value for key, value in params.items() if key not in self.inactive_peripherals}
+            if not params:
+                return {'result': {'status': {}}}
         return await super().get(path,params)
 
     def native_cfs_request(self, endpoint, request):

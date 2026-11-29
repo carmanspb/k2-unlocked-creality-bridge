@@ -13,6 +13,38 @@ from development_tools.printer_emulator.support.status_query import CFS_FIELDS
 
 
 class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_command_profiles_accept_only_their_own_fans_and_light(self):
+        profiles = {
+            'stock-k2': (
+                ('M106 P0 S127 F1', 'M106 P1 S127 F1', 'M106 P2 S127 F1', 'SET_PIN PIN=LED VALUE=0.00'),
+                {'output_pin fan0': 'value', 'output_pin fan1': 'value',
+                 'output_pin fan2': 'value', 'output_pin LED': 'value'},
+            ),
+            'native-k2': (
+                ('M106 S127', 'SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.50',
+                 'SET_FAN_SPEED FAN=auxiliary_fan SPEED=0.50', 'SET_PIN PIN=chamber_led VALUE=0.00'),
+                {'fan': 'speed', 'temperature_fan chamber_exhaust_fans': 'speed',
+                 'fan_generic auxiliary_fan': 'speed', 'output_pin chamber_led': 'value'},
+            ),
+        }
+        for profile, (commands, objects) in profiles.items():
+            with self.subTest(profile=profile):
+                printer = PrinterScenario(commands_profile=profile)
+                for command in commands:
+                    await printer.post('/printer/gcode/script', {'script': command})
+                printer.advance(1)
+                before = printer.summary()
+                self.assertEqual(before['led'], 0)
+                self.assertTrue(all(speed > 0 for speed in before['fans'].values()))
+                other = next(name for name in profiles if name != profile)
+                incompatible_commands, incompatible_objects = profiles[other]
+                for command in incompatible_commands:
+                    with self.assertRaises(BackendError):
+                        await printer.post('/printer/gcode/script', {'script': command})
+                self.assertEqual(printer.summary(), before)
+                query = await printer.get('/printer/objects/query', objects | incompatible_objects)
+                self.assertEqual(set(query['result']['status']), set(objects))
+
     async def test_manual_print_only_completes_after_resuming(self):
         printer = PrinterScenario(stage_seconds=1)
         await printer.post('/printer/print/start', {'filename': 'fixture_cube.gcode'})

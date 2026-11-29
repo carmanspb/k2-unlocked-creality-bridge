@@ -26,6 +26,8 @@ editing, RFID refresh, load/unload timing and file thumbnails are simulated.
 Physical CFS mechanics are not executed.
 `--cfs-schema stock-t1` selects the legacy query layout; default is native-v1.
 
+Use `--commands-profile stock-k2` (default) or `--commands-profile native-k2` to select the emulator’s fan and light commands. You can also set `commands_profile` in the emulator JSON config. Set the bridge’s `printer.commands_profile` to match. Each run supports only the selected command set. CFS schema selection is independent.
+
 ```sh
 curl http://127.0.0.1:17127/emulator/status
 curl 'http://127.0.0.1:17127/printer/objects/query?extruder=temperature,target&print_stats=state,filename,print_duration,info'

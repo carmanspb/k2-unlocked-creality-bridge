@@ -19,7 +19,9 @@ async def run(args):
     recorder=Recorder(directory)
     config=json.loads(args.config.read_text()) if args.config else {}
     settings=config.get('printer_settings')
-    model=PrinterScenario(stage_seconds=args.stage_seconds,cfs_schema=args.cfs_schema,printer_settings=settings)
+    commands_profile = args.commands_profile or config.get('commands_profile', 'stock-k2')
+    model = PrinterScenario(stage_seconds=args.stage_seconds, cfs_schema=args.cfs_schema,
+                            printer_settings=settings, commands_profile=commands_profile)
     media=None
     from .media import FixtureMediaServer, prepare_assets
     assets = await asyncio.to_thread(prepare_assets, directory / 'fixtures')
@@ -41,7 +43,7 @@ async def run(args):
         metadata=dict(synthetic=True,moonraker_url=f'http://{url_host}:{port}',
             log_directory=str(directory.resolve()),stages=model.stages,
             cycle_seconds=model.cycle_seconds,profile_interval=args.profile_interval,
-            cfs_schema=args.cfs_schema,cloud_connected=False)
+            cfs_schema=args.cfs_schema,commands_profile=commands_profile,cloud_connected=False)
         if media:
             metadata['media_base_url'] = media.url
         (directory/'run.json').write_text(json.dumps(metadata,indent=2)+'\n')
@@ -72,6 +74,8 @@ def main():
     parser.add_argument('--tick-seconds',type=float,default=1.)
     parser.add_argument('--profile-interval',type=float,default=10.)
     parser.add_argument('--duration',type=float,default=0,help='Stop after N seconds; 0 runs until Ctrl+C')
+    parser.add_argument('--commands-profile',choices=('stock-k2','native-k2'),
+                        help='Fan and light command set (default: stock-k2)')
     parser.add_argument('--cfs-schema',choices=('native-v1','stock-t1'),default='native-v1')
     parser.add_argument('--cpu-profile',action='store_true',help='Continuously update cumulative cpu.prof')
     parser.add_argument('--log-directory',type=Path,default=Path('local-reports/printer-emulator'))
