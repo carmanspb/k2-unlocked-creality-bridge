@@ -117,6 +117,9 @@ func TestCloudVideoRelayOwnsNoMedia(t *testing.T) {
 				t.Errorf("answer not routed to %s", id)
 				return
 			}
+			if socket.WriteMessage(websocket.TextMessage, []byte(`{"action":`)) != nil {
+				return
+			}
 			candidate := "candidate:" + id + " 1 UDP 123 192.0.2.4 5000 typ host"
 			for _, value := range []string{
 				"candidate:tcp 1 TCP 123 192.0.2.4 9 typ host tcptype active",

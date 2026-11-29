@@ -349,9 +349,13 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		peerReaders.Wait()
 	}()
 	for ctx.Err() == nil {
-		var frame videoSignal
-		if conn.ReadJSON(&frame) != nil {
+		kind, payload, err := conn.ReadMessage()
+		if err != nil {
 			return
+		}
+		var frame videoSignal
+		if kind != websocket.TextMessage || json.Unmarshal(payload, &frame) != nil {
+			continue
 		}
 		if frame.Action != "ice_msg" || len(frame.From) == 0 || len(frame.From) > 256 || strings.IndexFunc(frame.From, func(c rune) bool { return c < 33 || c == 127 }) >= 0 {
 			continue
