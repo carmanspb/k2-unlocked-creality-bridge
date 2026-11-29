@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -30,6 +31,9 @@ func decodePrintAssignments(raw json.RawMessage) ([]printAssignment, bool) {
 	var assignments []printAssignment
 	for _, item := range items {
 		a := printAssignment{item["filamentId"], item["cId"], item["filamentsColor"], item["filamentType"]}
+		if number, err := strconv.Atoi(a.source); err == nil && number >= 1 && number <= 16 && strconv.Itoa(number) == a.source {
+			a.source = printSourceID(number - 1)
+		}
 		if !printToolID.MatchString(a.slot) && a.slot != "R1A" {
 			return nil, false
 		}

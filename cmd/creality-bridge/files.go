@@ -320,7 +320,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 				tools := make([]map[string]string, 0, len(box.Info.Tools))
 				usage := make([]float64, 0, len(box.Info.Tools))
 				for _, tool := range box.Info.Tools {
-					entry := map[string]string{"filamentId": printSourceID(*tool.Tool)}
+					entry := map[string]string{"filamentId": strconv.Itoa(*tool.Tool + 1), "cId": printSourceID(*tool.Tool)}
 					if printColor.MatchString(tool.Color) {
 						entry["filamentsColor"] = "#FF" + strings.ToUpper(tool.Color[len(tool.Color)-6:])
 					}

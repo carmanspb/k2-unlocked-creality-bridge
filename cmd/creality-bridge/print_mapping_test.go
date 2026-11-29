@@ -54,7 +54,7 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 		Code   *int
 		Result json.RawMessage
 	}
-	const expected = `{"filamentColorUsedList":[1200,600],"filamentsList":[{"filamentId":"T1A","filamentType":"PLA","filamentsColor":"#FF123456"},{"filamentId":"T1B","filamentType":"PETG","filamentsColor":"#FFFFFFFF"}],"progress":100,"state":2,"url":"/local/part.gcode"}`
+	const expected = `{"filamentColorUsedList":[1200,600],"filamentsList":[{"cId":"T1A","filamentId":"1","filamentType":"PLA","filamentsColor":"#FF123456"},{"cId":"T1B","filamentId":"2","filamentType":"PETG","filamentsColor":"#FFFFFFFF"}],"progress":100,"state":2,"url":"/local/part.gcode"}`
 	if json.Unmarshal(detail, &details) != nil || details.Code == nil || *details.Code != 0 || string(details.Result) != expected {
 		t.Fatalf("unexpected file detail: %s", detail)
 	}

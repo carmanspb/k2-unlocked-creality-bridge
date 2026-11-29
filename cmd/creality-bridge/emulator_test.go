@@ -205,9 +205,21 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		})
 	}
 
+	_, details, _ := dispatcher.dispatch(ctx, requestPrefix+"41", false, []byte(`{"method":"get","params":{"queryParseGCode":"/local/fixture_benchy.gcode"}}`))
+	var preparation struct {
+		Code                  int
+		FilamentsList         json.RawMessage
+		FilamentColorUsedList json.RawMessage
+	}
+	if json.Unmarshal(details, &preparation) != nil || preparation.Code != 0 ||
+		string(preparation.FilamentsList) != `[{"cId":"T1A","filamentId":"1","filamentType":"PLA","filamentsColor":"#FFFF0000"}]` ||
+		string(preparation.FilamentColorUsedList) != `[1200]` {
+		t.Fatalf("unexpected preparation mapping: %s", details)
+	}
+
 	_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"42", false, []byte(`{
 		"method":"set","params":{"print":"https://files.example.invalid/downloaded.gcode","enableCfs":1,
-		"filamentsList":[{"filamentId":"T1A","cId":"R1A"},{"filamentId":"T1B","cId":"T1B"}]}}`))
+		"filamentsList":[{"filamentId":"1","cId":"R1A"},{"filamentId":"T1B","cId":"T1B"}]}}`))
 	if string(reply) != `{"code":0}` {
 		t.Fatalf("download was not admitted: %s", reply)
 	}
