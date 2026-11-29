@@ -506,6 +506,7 @@ class PrinterScenario(PCSimulatorTransport):
             self.timelapse_removed = True
             assets.pop('timelapse/fixture_timelapse.mp4')
             assets.pop('fixture_timelapse.mp4', None)
+            assets.pop('downloads/video/fixture_timelapse.mp4', None)
             return {'result': {'action': 'delete_file', 'item': {
                 'root': 'timelapse', 'path': 'fixture_timelapse.mp4',
             }}}

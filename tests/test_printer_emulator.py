@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
-from development_tools.printer_emulator.media import FixtureMediaServer, preview_png
+from development_tools.printer_emulator.media import FixtureMediaServer, prepare_assets, preview_png
 from development_tools.printer_emulator.recording import Recorder
 from development_tools.printer_emulator.runtime import EmulatorServer
 from development_tools.printer_emulator.scenario import PrinterScenario
@@ -148,9 +148,11 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
         clip = b'fixture mp4 bytes'
         with tempfile.TemporaryDirectory() as directory:
             recorder = Recorder(Path(directory))
-            media = FixtureMediaServer('http://127.0.0.1:0', {
-                'timelapse/sample.mp4': ('video/mp4', clip),
-            }, recorder)
+            fixtures = Path(directory) / 'fixtures'
+            fixtures.mkdir()
+            (fixtures / 'fixture_timelapse.mp4').write_bytes(clip)
+            assets = prepare_assets(fixtures)
+            media = FixtureMediaServer('http://127.0.0.1:0', assets, recorder)
             try:
                 await media.start()
                 port = media.server.sockets[0].getsockname()[1]
@@ -167,7 +169,7 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                         reader, writer = await asyncio.open_connection('127.0.0.1', port)
                         try:
                             header = f'Range: {byte_range}\r\n' if byte_range else ''
-                            writer.write((f'{method} /timelapse/sample.mp4 HTTP/1.1\r\n'
+                            writer.write((f'{method} /downloads/video/fixture_timelapse.mp4 HTTP/1.1\r\n'
                                           f'Host: localhost\r\n{header}\r\n').encode())
                             await writer.drain()
                             headers, body = (await reader.read()).split(b'\r\n\r\n', 1)

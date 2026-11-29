@@ -44,6 +44,7 @@ def prepare_assets(directory):
             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=20)
     assets['fixture_timelapse.mp4']=('video/mp4',clip.read_bytes())
     assets['timelapse/fixture_timelapse.mp4'] = assets['fixture_timelapse.mp4']
+    assets['downloads/video/fixture_timelapse.mp4'] = assets['fixture_timelapse.mp4']
     return assets
 
 
