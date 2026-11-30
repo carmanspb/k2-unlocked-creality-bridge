@@ -312,10 +312,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	if lan := backend.lan; lan != nil {
 		lan.mu.Lock()
 		lan.cloud = true
+		lan.cloudRefresh = dispatcher.statusRefresh
 		lan.mu.Unlock()
 		defer func() {
 			lan.mu.Lock()
 			lan.cloud = false
+			lan.cloudRefresh = nil
 			lan.sampled = time.Time{}
 			lan.mu.Unlock()
 		}()

@@ -170,7 +170,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	if err != nil {
 		t.Skip("Python 3 is required for the printer emulator")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, python, "-m", "development_tools.printer_emulator",
 		"--port", "0", "--stage-seconds", "120", "--commands-profile", commands,
@@ -196,6 +196,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	}
 	cfg := registration.Config{Printer: registration.PrinterConfig{
 		Model: "K2 Plus", MAC: "020000000008", FirmwareVersion: "1.1.3.13", BackendProfile: profile, TimelapseRoot: "timelapse",
+		Controls: registration.ControlConfig{BackendProfile: profile},
 	}}
 	l := &lanService{ctx: ctx, cfg: cfg, backend: backend}
 	backend.lan = l
@@ -246,7 +247,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(25 * time.Second))
 	read := func() []byte {
 		t.Helper()
 		_, reply, err := conn.ReadMessage()
@@ -292,6 +293,33 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	if thumbnail := fetch("/downloads/humbnail/fixture_cube.png", 200); !bytes.HasPrefix(thumbnail, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("invalid LAN timelapse thumbnail")
 	}
+	expectControl := func(name, want string) {
+		t.Helper()
+		send(name)
+		for range 5 {
+			reply := read()
+			if bytes.Contains(reply, []byte(want)) {
+				return
+			}
+			if bytes.Contains(reply, []byte(`"err"`)) {
+				t.Fatalf("%s rejected: %s", name, reply)
+			}
+		}
+		t.Fatalf("%s did not update %s", name, want)
+	}
+	expectControl("invalidHeat", `"errcode":400`)
+	expectControl("heatNozzle", `"targetNozzleTemp":205`)
+	expectControl("heatBed", `"targetBedTemp0":60`)
+	expectControl("heatChamber", `"targetBoxTemp":40`)
+	expectControl("light", `"lightSw":1`)
+	expectControl("home", `"curPosition":"X:0.00 Y:0.00`)
+	expectControl("move", `"curPosition":"X:10.00 Y:0.00`)
+	if profile == "k2-unlocked" {
+		expectControl("editMaterial", "#01234AB")
+		expectControl("loadFilament", `"feedState":1`)
+	} else {
+		expectControl("loadFilament", `"errcode":400`)
+	}
 	upload := func(partName string, status int) {
 		t.Helper()
 		var body bytes.Buffer
@@ -321,6 +349,9 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		send(transition.command)
 		if frame := read(); !bytes.Contains(frame, []byte(transition.state)) {
 			t.Fatalf("%s produced %s, want %s", transition.command, frame, transition.state)
+		}
+		if transition.command == "start" || transition.command == "pause" {
+			expectControl("move", `"errcode":400`)
 		}
 	}
 	_ = cmd.Process.Kill()

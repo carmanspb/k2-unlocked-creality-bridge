@@ -23,16 +23,17 @@ import (
 const lanReadTimeout = 45 * time.Second
 
 type lanService struct {
-	ctx     context.Context
-	cfg     registration.Config
-	backend *moonraker
-	mu      sync.Mutex
-	cloud   bool
-	status  map[string]any
-	sampled time.Time
-	slots   openSlotCache
-	limits  map[string]backendLimits
-	covers  map[string]lanTimelapseCover
+	ctx          context.Context
+	cfg          registration.Config
+	backend      *moonraker
+	mu           sync.Mutex
+	cloud        bool
+	cloudRefresh chan struct{}
+	status       map[string]any
+	sampled      time.Time
+	slots        openSlotCache
+	limits       map[string]backendLimits
+	covers       map[string]lanTimelapseCover
 }
 
 func startLAN(ctx context.Context, cfg registration.Config, backend *moonraker) (func(), error) {
@@ -311,6 +312,11 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 				}
 			}
 		}
+		if l.cfg.Printer.BackendProfile == "k2-openklipper" && string(req.Params["boxConfig"]) == "1" {
+			if config, _ := l.openRefillConfig(ctx); config != nil {
+				reply["boxConfig"] = config
+			}
+		}
 		if len(reply) != 0 {
 			return reply
 		}
@@ -318,6 +324,24 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 	case "set":
 		if l.cfg.LAN.ReadOnly {
 			return failure(403, "LAN printer controls are disabled")
+		}
+		if len(req.Params) == 1 {
+			for key, raw := range req.Params {
+				switch key {
+				case "pause", "stop", "opGcodeFile":
+				default:
+					if l.control(ctx, key, raw) {
+						l.requestStatusRefresh()
+						if key == "boxConfig" && l.cfg.Printer.BackendProfile == "k2-openklipper" {
+							if config, _ := l.openRefillConfig(ctx); config != nil {
+								return map[string]any{"boxConfig": config}
+							}
+						}
+						return nil
+					}
+					return failure(400, "LAN control rejected or unsupported by this backend")
+				}
+			}
 		}
 		var err error
 		switch {
@@ -347,12 +371,21 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 		if err != nil {
 			return failure(503, "Moonraker did not accept the print command")
 		}
-		l.mu.Lock()
-		l.sampled = time.Time{}
-		l.mu.Unlock()
+		l.requestStatusRefresh()
 		return nil
 	default:
 		return failure(400, "Unsupported LAN request")
+	}
+}
+
+func (l *lanService) requestStatusRefresh() {
+	l.mu.Lock()
+	l.sampled = time.Time{}
+	refresh := l.cloudRefresh
+	l.mu.Unlock()
+	select {
+	case refresh <- struct{}{}:
+	default:
 	}
 }
 
@@ -533,8 +566,10 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 	if len(boxConfig) != 0 {
 		frame["boxConfig"] = boxConfig
 	}
-	if value, ok := attrs["cfsConnect"]; ok {
-		frame["cfsConnect"] = value
+	for _, key := range []string{"cfsConnect", "curPosition", "feedState", "feedStateProgress", "feedStateTemp2"} {
+		if value, ok := attrs[key]; ok {
+			frame[key] = value
+		}
 	}
 	if value, ok := telemetry["curFeedratePct"]; ok {
 		frame["curFeedratePct"] = value

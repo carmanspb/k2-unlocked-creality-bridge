@@ -36,7 +36,8 @@ def valid_status_query(params):
             continue
         if name == 'gcode_move':
             if fields not in ('speed_factor,gcode_position','extrude_factor',
-                              'speed_factor,gcode_position,extrude_factor'):return False
+                              'speed_factor,gcode_position,extrude_factor',
+                              'gcode_position,absolute_coordinates'):return False
             continue
         if isinstance(name,str) and re.fullmatch(r'output_pin [A-Za-z0-9_\-]{1,64}',name):
             if fields != 'value':return False
@@ -58,7 +59,7 @@ def valid_status_query(params):
                 return False
             continue
         if name in JOB_QUERY:
-            if fields != JOB_QUERY[name]:
+            if fields != JOB_QUERY[name] and (name, fields) != ('print_stats', 'state'):
                 return False
             continue
         if (name not in BASE_HEATERS
