@@ -55,12 +55,13 @@ type PrinterConfig struct {
 }
 
 type ControlConfig struct {
-	BackendProfile    string `json:"-"`
-	NativeCFS         bool   `json:"native_cfs"`
-	CFSModel          string `json:"cfs_model"`
-	PeripheralProfile string `json:"peripheral_profile"`
-	MaxSpeedPercent   int    `json:"max_speed_percent"`
-	MaxFlowPercent    int    `json:"max_flow_percent"`
+	OpenChamberSupervisor bool   `json:"-"`
+	BackendProfile        string `json:"-"`
+	NativeCFS             bool   `json:"native_cfs"`
+	CFSModel              string `json:"cfs_model"`
+	PeripheralProfile     string `json:"peripheral_profile"`
+	MaxSpeedPercent       int    `json:"max_speed_percent"`
+	MaxFlowPercent        int    `json:"max_flow_percent"`
 }
 
 type CloudConfig struct {

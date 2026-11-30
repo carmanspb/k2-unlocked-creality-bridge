@@ -512,6 +512,7 @@ func (l *lanService) sample(ctx context.Context) map[string]any {
 		if chamber == "" {
 			chamber = configuredChamber(l.limits, profile.Heaters["chamber"])
 		}
+		controls.OpenChamberSupervisor = controls.BackendProfile == "k2-openklipper" && openChamberLimit(l.limits, chamber) > 0
 		attrs, telemetry, err := snapshotWithOpenSlots(ctx, l.backend, chamber, controls, &l.slots)
 		l.recordStatus(chamber, attrs, telemetry, err)
 	}
@@ -530,6 +531,12 @@ func (l *lanService) recordStatus(chamber string, attrs map[string]any, telemetr
 		for field, object := range map[string]string{
 			"maxNozzleTemp": profile.Heaters["nozzle"], "maxBedTemp": profile.Heaters["bed"], "maxBoxTemp": chamber,
 		} {
+			if field == "maxBoxTemp" && l.cfg.Printer.BackendProfile == "k2-openklipper" {
+				if limit := openChamberLimit(l.limits, object); limit > 0 {
+					l.status[field] = limit
+				}
+				continue
+			}
 			if value := l.limits[object].MaxTemp; value >= 1 && value <= 1000 {
 				l.status[field] = int(value)
 			}

@@ -368,6 +368,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if err != nil {
 			backendReady = false
 			limits = nil
+			controls.OpenChamberSupervisor = false
 			chamber = ""
 			openSlots = openSlotCache{}
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
@@ -388,9 +389,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			backendReady = limits != nil
 			if found := configuredChamber(limits, profile.Heaters["chamber"]); found != "" {
+				probe.OpenChamberSupervisor = controls.BackendProfile == "k2-openklipper" && openChamberLimit(limits, found) > 0
 				report, readings, chamberErr := snapshotWithOpenSlots(ctx, backend, found, probe, &openSlots)
 				if chamberErr == nil {
 					chamber = found
+					controls.OpenChamberSupervisor = probe.OpenChamberSupervisor
 					attrs, telemetry = report, readings
 					_, controls.NativeCFS = attrs["autoRefill"]
 					controls.NativeCFS = probe.NativeCFS && controls.NativeCFS

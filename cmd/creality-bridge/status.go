@@ -35,6 +35,8 @@ func declaration(cfg registration.Config) map[string]any {
 }
 
 type backendLimits struct {
+	MaxTarget       json.RawMessage `json:"max_target"`
+	Enable          json.RawMessage `json:"enable"`
 	Chamber         string
 	MaxTemp         float64 `json:"max_temp"`
 	MaxSpeedPercent int     `json:"variable_max_speed_percent"`
@@ -66,6 +68,24 @@ func configuredChamber(limits map[string]backendLimits, fallback string) string 
 		return name
 	}
 	return ""
+}
+
+func openChamberLimit(limits map[string]backendLimits, chamber string) int {
+	supervisor := limits["hark_chamber"]
+	var target float64
+	if json.Unmarshal(supervisor.MaxTarget, &target) != nil {
+		return 0
+	}
+	switch string(supervisor.Enable) {
+	case "", "true", "1":
+	default:
+		return 0
+	}
+	maximum := min(target, limits[chamber].MaxTemp)
+	if maximum < 1 || maximum > 1000 {
+		return 0
+	}
+	return int(maximum)
 }
 
 func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {
@@ -106,7 +126,10 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 		"webhooks": {"state"}, "print_stats": {"state,filename,print_duration,info"},
 		"virtual_sdcard": {"progress"}, profile.Heaters["nozzle"]: {"temperature,target"}, profile.Heaters["bed"]: {"temperature,target"},
 	}
-	if chamber != "" {
+	if controls.OpenChamberSupervisor {
+		objects.Set("hark_chamber", "requested")
+		objects.Set("temperature_sensor chamber_temperature", "temperature")
+	} else if chamber != "" {
 		objects.Set(chamber, "temperature,target")
 	}
 	pins := profile.queryPeripherals(objects)
@@ -232,7 +255,18 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	if err := addHeater(attributes, telemetry, "bedTemp", status.Bed); err != nil {
 		return nil, nil, err
 	}
-	if chamber != "" {
+	if controls.OpenChamberSupervisor {
+		var sensor heaterReading
+		var supervisor struct{ Requested *float64 }
+		if json.Unmarshal(extras["temperature_sensor chamber_temperature"], &sensor) != nil ||
+			json.Unmarshal(extras["hark_chamber"], &supervisor) != nil {
+			return nil, nil, errors.New("invalid OpenKlipper chamber status")
+		}
+		sensor.Target = supervisor.Requested
+		if err := addHeater(attributes, telemetry, "boxTemp", sensor); err != nil {
+			return nil, nil, err
+		}
+	} else if chamber != "" {
 		var reading heaterReading
 		if json.Unmarshal(extras[chamber], &reading) != nil {
 			return nil, nil, errors.New("invalid Moonraker chamber status")
