@@ -50,7 +50,7 @@ Use the [verification handoff](docs/creality-cloud/verification.md) for client c
 
 ## Development
 
-The example selects `k2-unlocked`. For emulator testing with it, start the emulator with `--commands-profile native-k2 --cfs-schema native-v1`. To test `stock-k2`, use `--commands-profile stock-k2 --cfs-schema stock-t1`. Legacy configs using `printer.commands_profile` retain their existing behavior during migration.
+The example selects `k2-unlocked`. For emulator testing with it, start the emulator with `--commands-profile native-k2 --cfs-schema native-v1`. To test `stock-k2`, use `--commands-profile stock-k2 --cfs-schema stock-t1`. Legacy configs using `printer.commands_profile` retain their existing behavior during migration. When no `printer.backend_profile` is selected and Moonraker has no override limits macro, the bridge uses the legacy `printer.controls.max_speed_percent` and `max_flow_percent` settings.
 
 Run the [printer emulator](development_tools/printer_emulator/README.md) for a local synthetic Moonraker backend with repeatable printer states, CFS data, and profiling. Use the [replay fixtures](docs/creality-cloud/fixtures/README.md) to check selected Cloud message exchanges.
 

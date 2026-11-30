@@ -353,6 +353,10 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			if limits != nil {
 				controls.MaxSpeedPercent, controls.MaxFlowPercent = profile.overrideLimits(limits)
 			}
+			if _, discovered := limits["gcode_macro _k2_override_limits"]; !discovered && controls.BackendProfile == "" {
+				controls.MaxSpeedPercent = cfg.Printer.Controls.MaxSpeedPercent
+				controls.MaxFlowPercent = cfg.Printer.Controls.MaxFlowPercent
+			}
 			for object, field := range map[string]string{profile.Heaters["nozzle"]: "maxNozzleTemp", profile.Heaters["bed"]: "maxBedTemp"} {
 				delete(device, field)
 				if value := limits[object].MaxTemp; value >= 1 && value <= 1000 {
