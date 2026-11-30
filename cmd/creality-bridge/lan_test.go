@@ -1,0 +1,230 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+	"github.com/gorilla/websocket"
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+func TestLANDiscoveryOnlyServesIdentity(t *testing.T) {
+	service := &lanService{cfg: registration.Config{
+		LAN:     registration.LANConfig{DiscoveryOnly: true},
+		Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "020000000008"},
+	}}
+	handler := service.httpHandler()
+	for _, route := range []struct {
+		method, path string
+		status       int
+	}{
+		{http.MethodGet, "/info", http.StatusOK},
+		{http.MethodGet, "/downloads/thumbnail/sample.png", http.StatusNotFound},
+		{http.MethodPost, "/upload/sample.gcode", http.StatusNotFound},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(route.method, route.path, nil))
+		if response.Code != route.status {
+			t.Errorf("%s %s returned HTTP %d, want %d", route.method, route.path, response.Code, route.status)
+		}
+	}
+}
+
+func TestLANDiscoveryReply(t *testing.T) {
+	query := dnsmessage.Message{Questions: []dnsmessage.Question{{
+		Name: lanDNSService, Type: dnsmessage.TypePTR, Class: dnsmessage.Class(0x8001),
+	}}}
+	packet, err := query.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, ok := lanDiscoveryReply(packet)
+	if !ok {
+		t.Fatal("Creality Print discovery query received no answer")
+	}
+	var reply dnsmessage.Message
+	if reply.Unpack(wire) != nil || !reply.Response || len(reply.Answers) != 1 ||
+		reply.Answers[0].Header.Name != lanDNSService ||
+		reply.Answers[0].Body.(*dnsmessage.PTRResource).PTR.String() != "_creality._tcp.local." {
+		t.Fatalf("invalid discovery reply: %+v", reply)
+	}
+}
+
+func TestLANAgainstPrinterEmulator(t *testing.T) {
+	profiles := []struct{ backend, commands, cfs string }{
+		{"k2-unlocked", "native-k2", "native-v1"},
+		{"stock-k2", "stock-k2", "stock-t1"},
+	}
+	for _, profile := range profiles {
+		t.Run(profile.backend, func(t *testing.T) {
+			testLANAgainstPrinterEmulator(t, profile.backend, profile.commands, profile.cfs)
+		})
+	}
+}
+
+func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python 3 is required for the printer emulator")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-m", "development_tools.printer_emulator",
+		"--port", "0", "--stage-seconds", "120", "--commands-profile", commands,
+		"--cfs-schema", cfs, "--log-directory", t.TempDir())
+	cmd.Dir = "../.."
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); _ = cmd.Wait() }()
+	var endpoint struct {
+		URL string `json:"moonraker_url"`
+	}
+	if err := json.NewDecoder(output).Decode(&endpoint); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := newMoonraker(endpoint.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := registration.Config{Printer: registration.PrinterConfig{
+		Model: "K2 Plus", MAC: "020000000008", FirmwareVersion: "1.1.3.13", BackendProfile: profile,
+	}}
+	l := &lanService{ctx: ctx, cfg: cfg, backend: backend}
+	backend.lan = l
+	httpServer := httptest.NewServer(l.httpHandler())
+	defer httpServer.Close()
+	wsServer := httptest.NewServer(http.HandlerFunc(l.websocket))
+	defer wsServer.Close()
+
+	data, err := os.ReadFile("testdata/creality-print-lan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	assertEqualJSON := func(expected []byte, actual []byte) {
+		t.Helper()
+		var expectedCompact, actualCompact bytes.Buffer
+		if json.Compact(&expectedCompact, expected) != nil || json.Compact(&actualCompact, actual) != nil {
+			t.Fatalf("invalid JSON: %s", actual)
+		}
+		var left, right any
+		_ = json.Unmarshal(expectedCompact.Bytes(), &left)
+		_ = json.Unmarshal(actualCompact.Bytes(), &right)
+		leftJSON, _ := json.Marshal(left)
+		rightJSON, _ := json.Marshal(right)
+		if !bytes.Equal(leftJSON, rightJSON) {
+			t.Fatalf("expected %s, got %s", leftJSON, rightJSON)
+		}
+	}
+	fetch := func(suffix string, status int) []byte {
+		t.Helper()
+		resp, err := httpServer.Client().Get(httpServer.URL + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status {
+			t.Fatalf("%s returned %d, %v", suffix, resp.StatusCode, err)
+		}
+		return data
+	}
+	assertEqualJSON(fixture["info"], fetch("/info", 200))
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(wsServer.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	read := func() []byte {
+		t.Helper()
+		_, reply, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	send := func(name string) {
+		t.Helper()
+		if err := conn.WriteMessage(websocket.TextMessage, fixture[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertEqualJSON(fixture["info"], read())
+	send("cfs")
+	if reply := read(); !bytes.Contains(reply, []byte("materialBoxs")) {
+		t.Fatalf("CFS inventory missing: %s", reply)
+	}
+	// The next reply must be the command error, even after a CFS request.
+	send("unsupported")
+	assertEqualJSON(fixture["unsupportedReply"], read())
+	send("init")
+	idle := read()
+	for _, key := range []string{`"deviceState":0`, `"nozzleTemp":`, `"targetBedTemp0":`, `"modelFanPct":`, `"lightSw":`, `"boxsInfo":`} {
+		if !bytes.Contains(idle, []byte(key)) {
+			t.Fatalf("idle status missing %s: %s", key, idle)
+		}
+	}
+	if catalog := read(); !bytes.Contains(catalog, []byte(`"thumbnail":"/downloads/thumbnail/lan/fixture_cube.gcode.png"`)) {
+		t.Fatalf("local G-code catalog missing thumbnail: %s", catalog)
+	}
+	if thumbnail := fetch("/downloads/humbnail/lan/fixture_cube.gcode.png", 200); !bytes.HasPrefix(thumbnail, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatal("invalid LAN thumbnail")
+	}
+	upload := func(partName string, status int) {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		part, err := form.CreateFormFile("file", partName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(part, "; synthetic upload fixture\nG28\n")
+		_ = form.Close()
+		resp, err := httpServer.Client().Post(httpServer.URL+"/upload/fixture-upload.gcode", form.FormDataContentType(), &body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		reply, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != status || status == 200 && string(reply) != "OK" {
+			t.Fatalf("upload returned %d: %s", resp.StatusCode, reply)
+		}
+	}
+	upload("mismatch.gcode", 400)
+	upload("fixture-upload.gcode", 200)
+	for _, transition := range []struct{ command, state string }{
+		{"start", `"state":1`}, {"pause", `"state":5`},
+		{"resume", `"state":1`}, {"cancel", `"state":4`},
+	} {
+		send(transition.command)
+		if frame := read(); !bytes.Contains(frame, []byte(transition.state)) {
+			t.Fatalf("%s produced %s, want %s", transition.command, frame, transition.state)
+		}
+	}
+	_ = cmd.Process.Kill()
+	l.mu.Lock()
+	l.sampled = time.Time{}
+	l.mu.Unlock()
+	assertEqualJSON(fixture["unavailable"], read())
+	upload("fixture-upload.gcode", 502)
+}

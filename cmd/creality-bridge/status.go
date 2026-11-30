@@ -187,6 +187,14 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	if job.Info.Layer != nil {
 		attributes["layer"] = *job.Info.Layer
 	}
+	if backend.lan != nil {
+		if fraction := *status.VirtualSD.Progress; (state == 1 || state == 5) && fraction > 0 {
+			telemetry["_lanRemaining"] = int(min(*job.Duration*(1/fraction-1), float64(1<<31-1)))
+		}
+		if job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total <= 1<<31-1 {
+			telemetry["_lanTotalLayer"] = *job.Info.Total
+		}
+	}
 	if controls.BackendProfile == "k2-openklipper" {
 		// Workbench uses this flag for active jobs without a Cloud print ID.
 		active := 0

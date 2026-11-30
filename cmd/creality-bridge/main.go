@@ -18,6 +18,7 @@ func main() {
 	configPath := flag.String("config", "", "path to bridge configuration JSON")
 	register := flag.Bool("register", false, "register with Creality Cloud or verify saved credentials")
 	run := flag.Bool("run", false, "run the Creality Cloud status service using saved credentials")
+	lanOnly := flag.Bool("lan-only", false, "run Creality Print LAN service without connecting to Creality Cloud")
 	checkBackend := flag.Bool("check-backend", false, "verify the configured Moonraker backend is ready")
 	checkCamera := flag.Bool("check-camera", false, "verify the configured camera signaling API")
 	flag.Parse()
@@ -32,7 +33,7 @@ func main() {
 		logger.Error("configuration rejected", "error", err)
 		os.Exit(2)
 	}
-	if !*register && !*checkBackend && !*checkCamera && !*run {
+	if !*register && !*checkBackend && !*checkCamera && !*run && !*lanOnly {
 		logger.Info("configuration valid")
 		return
 	}
@@ -67,6 +68,25 @@ func main() {
 			os.Exit(1)
 		}
 		logger.Info("registration ready", "result", result, "model", cfg.Printer.Model, "region", cfg.Cloud.Region)
+	}
+	if *lanOnly {
+		if *run || cfg.LAN.Bind == "" {
+			logger.Error("-lan-only requires lan.bind and cannot be combined with -run")
+			os.Exit(2)
+		}
+		backend, err := newMoonraker(cfg.MoonrakerURL)
+		if err != nil {
+			logger.Error("Moonraker configuration rejected", "error", err)
+			os.Exit(1)
+		}
+		defer backend.client.CloseIdleConnections()
+		stop, err := startLAN(ctx, cfg, backend)
+		if err != nil {
+			logger.Error("LAN service stopped", "error", err)
+			os.Exit(1)
+		}
+		defer stop()
+		<-ctx.Done()
 	}
 	if *run {
 		if err := runCloud(ctx, cfg, logger); err != nil {

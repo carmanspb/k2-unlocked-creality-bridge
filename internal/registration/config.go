@@ -15,11 +15,26 @@ import (
 
 // Config describes the device identity and the local paths used for registration.
 type Config struct {
+	LAN           LANConfig     `json:"lan"`
 	Printer       PrinterConfig `json:"printer"`
 	Cloud         CloudConfig   `json:"cloud"`
 	StateDir      string        `json:"state_directory"`
 	MoonrakerURL  string        `json:"moonraker_url"`
 	ChamberHeater string        `json:"chamber_heater"`
+}
+
+type LANConfig struct {
+	Bind          string `json:"bind"`
+	Discovery     bool   `json:"discovery"`
+	DiscoveryOnly bool   `json:"discovery_only"`
+	HTTPPort      int    `json:"http_port"`
+}
+
+func (lan LANConfig) InfoPort() int {
+	if lan.HTTPPort == 0 {
+		return 80
+	}
+	return lan.HTTPPort
 }
 
 type PrinterConfig struct {
@@ -96,6 +111,21 @@ func LoadConfig(path string) (Config, error) {
 }
 
 func (cfg Config) validate() error {
+	if cfg.LAN.Bind != "" {
+		ip, err := netip.ParseAddr(cfg.LAN.Bind)
+		if err != nil || !ip.Is4() || (!ip.IsPrivate() && !ip.IsLoopback()) {
+			return errors.New("lan.bind must be a private or loopback IPv4 address")
+		}
+		if cfg.LAN.HTTPPort < 0 || cfg.LAN.HTTPPort > 65535 {
+			return errors.New("lan.http_port must be 1..65535 when set")
+		}
+		if cfg.Printer.MediaPort == cfg.LAN.InfoPort() || (!cfg.LAN.DiscoveryOnly && cfg.Printer.MediaPort == 9999) {
+			return errors.New("printer.media_port conflicts with a Creality Print LAN listener")
+		}
+	} else if cfg.LAN.Discovery || cfg.LAN.DiscoveryOnly || cfg.LAN.HTTPPort != 0 {
+		return errors.New("LAN settings require lan.bind")
+	}
+
 	if modelCode(cfg.Printer.Model) == "" {
 		return errors.New("printer.model must be K2 Plus, K2 Pro, K2, or the corresponding model code")
 	}

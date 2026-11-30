@@ -48,6 +48,11 @@ The bridge discovers the chamber heater from Moonraker’s heater configuration,
 
 Use the [verification handoff](docs/creality-cloud/verification.md) for client checks and current protocol gaps.
 
+## Creality Print LAN
+
+Enable the LAN listener with `lan.bind` and optionally `lan.discovery`. See the
+[Creality Print LAN setup and protocol notes](docs/creality-print/lan.md).
+
 ## Development
 
 The example selects `k2-unlocked`. For emulator testing with it, start the emulator with `--commands-profile native-k2 --cfs-schema native-v1`. To test `stock-k2`, use `--commands-profile stock-k2 --cfs-schema stock-t1`. Legacy configs using `printer.commands_profile` retain their existing behavior during migration. When no `printer.backend_profile` is selected and Moonraker has no override limits macro, the bridge uses the legacy `printer.controls.max_speed_percent` and `max_flow_percent` settings.

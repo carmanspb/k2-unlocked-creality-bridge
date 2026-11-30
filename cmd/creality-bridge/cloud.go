@@ -59,6 +59,11 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 		return err
 	}
 	defer backend.client.CloseIdleConnections()
+	stopLAN, err := startLAN(ctx, cfg, backend)
+	if err != nil {
+		return err
+	}
+	defer stopLAN()
 	if cfg.Printer.MediaPort != 0 {
 		listener, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.Printer.MediaPort))
 		if err != nil {
@@ -306,6 +311,17 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	dispatcher.cfg.ChamberHeater = ""
 	dispatcher.backendCompatible = false
 	dispatcher.mu.Unlock()
+	if lan := backend.lan; lan != nil {
+		lan.mu.Lock()
+		lan.cloud = true
+		lan.mu.Unlock()
+		defer func() {
+			lan.mu.Lock()
+			lan.cloud = false
+			lan.sampled = time.Time{}
+			lan.mu.Unlock()
+		}()
+	}
 	*readyAt = time.Now()
 	close(subscriptionsReady)
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
@@ -335,6 +351,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
 		attrs, telemetry, err := snapshotWithOpenSlots(ctx, backend, chamber, probe, &openSlots)
 		if errors.Is(err, errBackendProfileMismatch) {
+			if lan := backend.lan; lan != nil {
+				lan.mu.Lock()
+				lan.recordStatus(chamber, nil, nil, err)
+				lan.mu.Unlock()
+			}
 			return err
 		}
 		compatible = err == nil
@@ -376,6 +397,13 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		}
+		if lan := backend.lan; lan != nil {
+			lan.mu.Lock()
+			lan.recordStatus(chamber, attrs, telemetry, err)
+			lan.mu.Unlock()
+		}
+		delete(telemetry, "_lanRemaining")
+		delete(telemetry, "_lanTotalLayer")
 		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls
