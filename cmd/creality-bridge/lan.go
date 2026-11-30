@@ -31,7 +31,8 @@ type lanService struct {
 	status  map[string]any
 	sampled time.Time
 	slots   openSlotCache
-	chamber string
+	limits  map[string]backendLimits
+	covers  map[string]lanTimelapseCover
 }
 
 func startLAN(ctx context.Context, cfg registration.Config, backend *moonraker) (func(), error) {
@@ -108,7 +109,7 @@ func (l *lanService) httpHandler() http.Handler {
 	if !l.cfg.LAN.ReadOnly {
 		mux.HandleFunc("POST /upload/{name}", l.upload)
 	}
-	media := l.backend.serveMedia("")
+	media := l.backend.serveMedia(l.cfg.Printer.TimelapseRoot)
 	for _, prefix := range []string{"/downloads/humbnail/", "/downloads/thumbnail/"} {
 		mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
 			if encoded, ok := strings.CutPrefix(r.URL.Path, prefix+"lan-"); ok {
@@ -124,6 +125,8 @@ func (l *lanService) httpHandler() http.Handler {
 					return
 				}
 				r.URL.Path = prefix + thumb
+			} else if coverPath := l.timelapseCover(r.Context(), strings.TrimPrefix(r.URL.Path, prefix)); coverPath != "" {
+				r.URL.Path = coverPath
 			}
 			media.ServeHTTP(w, r)
 		})
@@ -300,10 +303,12 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 			}
 			reply["elapseVideoList"] = clips
 		}
-		if string(req.Params["boxsInfo"]) == "1" {
+		if string(req.Params["boxsInfo"]) == "1" || string(req.Params["boxConfig"]) == "1" {
 			status := l.sample(ctx)
-			if boxes, ok := status["boxsInfo"]; ok {
-				reply["boxsInfo"] = boxes
+			for _, key := range []string{"boxsInfo", "boxConfig"} {
+				if value, ok := status[key]; ok && string(req.Params[key]) == "1" {
+					reply[key] = value
+				}
 			}
 		}
 		if len(reply) != 0 {
@@ -369,6 +374,27 @@ func (l *lanService) listFiles(ctx context.Context) ([]map[string]any, error) {
 	return reply, nil
 }
 
+type lanTimelapseCover struct {
+	path     string
+	gcode    string
+	modified float64
+}
+
+func (l *lanService) timelapseCover(ctx context.Context, alias string) string {
+	l.mu.Lock()
+	cover := l.covers[alias]
+	l.mu.Unlock()
+	if cover.path != "" {
+		return cover.path
+	}
+	if cover.gcode != "" {
+		if thumb := l.backend.thumbnailPath(ctx, cover.gcode); thumb != "" {
+			return "/gcodes/" + thumb
+		}
+	}
+	return ""
+}
+
 func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool) {
 	reply := make([]map[string]any, 0)
 	root := l.cfg.Printer.TimelapseRoot
@@ -379,24 +405,50 @@ func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool
 	if !ok {
 		return nil, false
 	}
+	covers := make(map[string]lanTimelapseCover, len(files))
 	for _, file := range files {
 		name := file.Gcode
 		if !relativeFile(name) {
 			name = strings.TrimSuffix(file.Path, path.Ext(file.Path))
 		}
 		start := int64(file.Modified)
-		if timestamp, err := time.Parse(time.RFC3339, file.Start); err == nil {
-			start = timestamp.Unix()
+		for _, layout := range []string{time.RFC3339, "2006-01-02_15-04-05"} {
+			if timestamp, err := time.Parse(layout, file.Start); err == nil {
+				start = timestamp.Unix()
+				break
+			}
 		}
 		duration := float64(0)
 		if file.Duration != nil && *file.Duration > 0 {
 			duration = *file.Duration
+		}
+		// Creality Print derives the image URL by replacing the G-code
+		// suffix of the displayed job name with .png.
+		stem := name
+		if gcode, _, found := strings.Cut(name, ".gcode"); found {
+			stem = gcode
+		}
+		alias := stem + ".png"
+		cover := lanTimelapseCover{modified: file.Modified}
+		switch {
+		case file.cover != "":
+			cover.path = "/" + root + "/" + file.cover
+		case relativeFile(file.HistoryThumbnail) && strings.HasPrefix(file.HistoryThumbnail, "gcodes/"):
+			cover.path = "/" + file.HistoryThumbnail
+		case relativeFile(file.Gcode):
+			cover.gcode = file.Gcode
+		}
+		if previous, exists := covers[alias]; !exists || cover.modified > previous.modified {
+			covers[alias] = cover
 		}
 		reply = append(reply, map[string]any{
 			"id": mediaRecordID(root, file.gcodeFile), "video": file.Path,
 			"name": gcodeRoot + name, "starttime": start, "duration": duration,
 		})
 	}
+	l.mu.Lock()
+	l.covers = covers
+	l.mu.Unlock()
 	return reply, true
 }
 
@@ -410,10 +462,11 @@ func (l *lanService) sample(ctx context.Context) map[string]any {
 		controls.PeripheralProfile = profile.CommandsProfile
 		controls.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
 		chamber := l.cfg.ChamberHeater
-		if chamber == "" && (l.status == nil || l.status["connect"] == 0) {
-			chamber = configuredChamber(configuredBackendLimits(ctx, l.backend), profile.Heaters["chamber"])
-		} else if chamber == "" {
-			chamber = l.chamber
+		if l.limits == nil || l.status["connect"] == 0 {
+			l.limits = configuredBackendLimits(ctx, l.backend)
+		}
+		if chamber == "" {
+			chamber = configuredChamber(l.limits, profile.Heaters["chamber"])
 		}
 		attrs, telemetry, err := snapshotWithOpenSlots(ctx, l.backend, chamber, controls, &l.slots)
 		l.recordStatus(chamber, attrs, telemetry, err)
@@ -428,8 +481,17 @@ func (l *lanService) sample(ctx context.Context) map[string]any {
 // it after releasing the lock.
 func (l *lanService) recordStatus(chamber string, attrs map[string]any, telemetry map[string]int, err error) {
 	l.status = lanStatus(attrs, telemetry, err)
+	if err == nil {
+		profile := selectedBackend(l.cfg.Printer.Controls)
+		for field, object := range map[string]string{
+			"maxNozzleTemp": profile.Heaters["nozzle"], "maxBedTemp": profile.Heaters["bed"], "maxBoxTemp": chamber,
+		} {
+			if value := l.limits[object].MaxTemp; value >= 1 && value <= 1000 {
+				l.status[field] = int(value)
+			}
+		}
+	}
 	l.sampled = time.Now()
-	l.chamber = chamber
 }
 
 func unavailableLANStatus() map[string]any {
@@ -461,6 +523,15 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 		if current, ok := telemetry[edge[0]]; ok {
 			frame[edge[1]], frame[edge[2]] = current, attrs[edge[0]+"2"]
 		}
+	}
+	boxConfig := make(map[string]int)
+	for _, key := range []string{"autoRefill", "cAutoFeed", "cSelfTest", "cAutoUpdateFilament", "ignoreColorAutoFeed"} {
+		if value, ok := attrs[key].(int); ok && (value == 0 || value == 1) {
+			boxConfig[key] = value
+		}
+	}
+	if len(boxConfig) != 0 {
+		frame["boxConfig"] = boxConfig
 	}
 	if value, ok := attrs["cfsConnect"]; ok {
 		frame["cfsConnect"] = value

@@ -331,6 +331,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	lastAttributes := make(map[string]any)
 	backendReady := false
 	var chamber string
+	var limits map[string]backendLimits
 	var openSlots openSlotCache
 	var compatible bool
 	lastTelemetry := make(map[string]int)
@@ -364,11 +365,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		if err != nil {
 			backendReady = false
+			limits = nil
 			chamber = ""
 			openSlots = openSlotCache{}
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
 		} else if !backendReady {
-			limits := configuredBackendLimits(ctx, backend)
+			limits = configuredBackendLimits(ctx, backend)
 			if limits != nil {
 				controls.MaxSpeedPercent, controls.MaxFlowPercent = profile.overrideLimits(limits)
 			}
@@ -397,6 +399,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		if lan := backend.lan; lan != nil {
 			lan.mu.Lock()
+			lan.limits = limits
 			lan.recordStatus(chamber, attrs, telemetry, err)
 			lan.mu.Unlock()
 		}

@@ -116,6 +116,23 @@ func TestLANCFSSwatchPreservesKnownRemainingAmount(t *testing.T) {
 	}
 }
 
+func TestLANHeaterLimitsAndCFSConfiguration(t *testing.T) {
+	service := &lanService{limits: map[string]backendLimits{
+		"extruder": {MaxTemp: 300}, "heater_bed": {MaxTemp: 120},
+		"heater_generic chamber_heater": {MaxTemp: 60},
+	}}
+	service.recordStatus("heater_generic chamber_heater", map[string]any{"autoRefill": 1}, nil, nil)
+	for field, want := range map[string]int{"maxNozzleTemp": 300, "maxBedTemp": 120, "maxBoxTemp": 60} {
+		if service.status[field] != want {
+			t.Errorf("%s = %v, want %d", field, service.status[field], want)
+		}
+	}
+	config, _ := service.status["boxConfig"].(map[string]int)
+	if config["autoRefill"] != 1 {
+		t.Fatalf("CFS configuration = %v", config)
+	}
+}
+
 func TestLANDiscoveryReply(t *testing.T) {
 	query := dnsmessage.Message{Questions: []dnsmessage.Question{{
 		Name: lanDNSService, Type: dnsmessage.TypePTR, Class: dnsmessage.Class(0x8001),
@@ -271,6 +288,9 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	if reply := read(); !bytes.Contains(reply, []byte(`"elapseVideoList":[{`)) ||
 		!bytes.Contains(reply, []byte(`"video":`)) {
 		t.Fatalf("timelapse catalog missing entries: %s", reply)
+	}
+	if thumbnail := fetch("/downloads/humbnail/fixture_cube.png", 200); !bytes.HasPrefix(thumbnail, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatal("invalid LAN timelapse thumbnail")
 	}
 	upload := func(partName string, status int) {
 		t.Helper()
