@@ -23,22 +23,26 @@ import (
 )
 
 func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
-	testCloudSession(t, "", false)
+	testCloudSession(t, "", false, false)
 }
 
 func TestCloudSessionRejectsMissingSubscription(t *testing.T) {
 	for _, topic := range []string{attributesTopic, attributesTopic + "/response/+", requestPrefix + "+", responsePrefix + "+"} {
 		t.Run(topic, func(t *testing.T) {
-			testCloudSession(t, topic, false)
+			testCloudSession(t, topic, false, false)
 		})
 	}
 }
 
 func TestCloudSessionRejectsOversizedIngress(t *testing.T) {
-	testCloudSession(t, "", true)
+	testCloudSession(t, "", true, false)
 }
 
-func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
+func TestCloudSessionPreservesLegacyOverrideLimits(t *testing.T) {
+	testCloudSession(t, "", false, true)
+}
+
+func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimits bool) {
 	t.Helper()
 	var pauses atomic.Int32
 	var ready, invalidateNextSnapshot atomic.Bool
@@ -73,10 +77,13 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 					http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
 				}
 			} else if r.URL.Query().Has("configfile") {
-				fmt.Fprint(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
-					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120},
-					"gcode_macro _k2_override_limits":{"variable_max_speed_percent":130,"variable_max_flow_percent":110},
-					"ptc_power_limiter":{"chamber":"heater_generic test_chamber"},"heater_generic test_chamber":{"max_temp":55}}}}}}`)
+				macro := `"gcode_macro _k2_override_limits":{"variable_max_speed_percent":130,"variable_max_flow_percent":110},`
+				if legacyLimits {
+					macro = ""
+				}
+				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
+					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120},%s
+					"ptc_power_limiter":{"chamber":"heater_generic test_chamber"},"heater_generic test_chamber":{"max_temp":55}}}}}}`, macro)
 			} else if r.URL.Query().Get("box") == nativeCFSFields {
 				fmt.Fprintf(w, `{"result":{"status":{"box":%s}}}`, box)
 			} else {
@@ -127,6 +134,10 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, CameraPort: 1984, IP: "192.0.2.55"}}
+	if legacyLimits {
+		cfg.Printer.Controls.MaxSpeedPercent = 130
+		cfg.Printer.Controls.MaxFlowPercent = 110
+	}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, video: newCloudVideo("global", ""), completed: make(map[string]rpcReply)}
 	// Seed a completed request from the previous transport.
 	// The TK catalog belongs to the bridge session across broker reconnects.
