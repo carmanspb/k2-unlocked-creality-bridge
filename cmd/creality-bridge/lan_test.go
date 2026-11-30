@@ -96,6 +96,26 @@ func TestLANEmptyCFSSlotHasDetailViewFields(t *testing.T) {
 	}
 }
 
+func TestLANCFSSwatchPreservesKnownRemainingAmount(t *testing.T) {
+	for _, check := range []struct {
+		name  string
+		input map[string]any
+		want  int
+	}{
+		{"configured color", map[string]any{"color": "#FF0000"}, 100},
+		{"known remaining", map[string]any{"color": "#FF0000", "percent": 45}, 45},
+		{"known depleted", map[string]any{"color": "#FF0000", "percent": 0}, 0},
+		{"unknown color", map[string]any{}, 0},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			addLANMaterialDetails(check.input, nil)
+			if got := check.input["percent"]; got != check.want {
+				t.Errorf("swatch size input = %v, want %d", got, check.want)
+			}
+		})
+	}
+}
+
 func TestLANDiscoveryReply(t *testing.T) {
 	query := dnsmessage.Message{Questions: []dnsmessage.Question{{
 		Name: lanDNSService, Type: dnsmessage.TypePTR, Class: dnsmessage.Class(0x8001),

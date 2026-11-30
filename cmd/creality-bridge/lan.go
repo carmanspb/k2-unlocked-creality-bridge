@@ -536,7 +536,15 @@ func addLANMaterialDetails(slot, port map[string]any) {
 			slot[key] = ""
 		}
 	}
-	for _, key := range []string{"percent", "state", "selected", "editStatus"} {
+	// Stock uses a full-size swatch for a configured color without a
+	// remaining amount. The remaining-filament feature is not advertised.
+	if slot["percent"] == nil {
+		slot["percent"] = 0
+		if slot["color"] != "" {
+			slot["percent"] = 100
+		}
+	}
+	for _, key := range []string{"state", "selected", "editStatus"} {
 		if slot[key] == nil {
 			slot[key] = 0
 		}
