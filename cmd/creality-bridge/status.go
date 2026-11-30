@@ -142,7 +142,11 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 		case controls.BackendProfile == "stock-k2":
 			objects.Set("box", stockCFSFields)
 		case controls.BackendProfile == "k2-openklipper":
-			objects.Set("k2_cfs", openCFSFields)
+			fields := openCFSFields
+			if backend.lan != nil {
+				fields += ",filament_activity"
+			}
+			objects.Set("k2_cfs", fields)
 			objects.Set("hark_cfs_slots", slots.queryFields(now))
 		default:
 			fields := nativeCFSFields + ",operation"
@@ -353,6 +357,20 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 						}
 					}
 				}
+			}
+		}
+	}
+	if backend.lan != nil && controls.BackendProfile == "k2-openklipper" {
+		var cfs struct {
+			Activity struct{ Action string } `json:"filament_activity"`
+		}
+		if json.Unmarshal(extras["k2_cfs"], &cfs) == nil {
+			telemetry["_lanCFSFeedState"] = 0
+			switch cfs.Activity.Action {
+			case "load":
+				telemetry["_lanCFSFeedState"] = 1
+			case "unload":
+				telemetry["_lanCFSFeedState"] = 11
 			}
 		}
 	}

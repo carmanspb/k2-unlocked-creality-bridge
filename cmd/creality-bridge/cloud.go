@@ -410,6 +410,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		delete(telemetry, "_lanRemaining")
 		delete(telemetry, "_lanTotalLayer")
+		delete(telemetry, "_lanCFSFeedState")
 		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls
@@ -502,7 +503,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if first && len(changed) != 0 {
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
-		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, statusInterval); err != nil {
+		interval := statusInterval
+		if lan := backend.lan; lan != nil {
+			interval = lan.statusInterval(interval)
+		}
+		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, interval); err != nil {
 			return err
 		}
 	}

@@ -170,7 +170,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	if err != nil {
 		t.Skip("Python 3 is required for the printer emulator")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, python, "-m", "development_tools.printer_emulator",
 		"--port", "0", "--stage-seconds", "120", "--commands-profile", commands,
@@ -247,9 +247,9 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(25 * time.Second))
 	read := func() []byte {
 		t.Helper()
+		_ = conn.SetReadDeadline(time.Now().Add(8 * time.Second))
 		_, reply, err := conn.ReadMessage()
 		if err != nil {
 			t.Fatal(err)
@@ -355,9 +355,48 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		}
 	}
 	_ = cmd.Process.Kill()
-	l.mu.Lock()
-	l.sampled = time.Time{}
-	l.mu.Unlock()
+	l.requestStatusRefresh(false)
 	assertEqualJSON(fixture["unavailable"], read())
 	upload("fixture-upload.gcode", 502)
+}
+
+func TestLANViewersShareStatusNotifications(t *testing.T) {
+	service := &lanService{cloud: true, cloudRefresh: make(chan struct{}, 1)}
+	ctx := context.Background()
+	_, before, viewerA := service.sampleAndWatch(ctx)
+	_, _, viewerB := service.sampleAndWatch(ctx)
+	if viewerA != viewerB {
+		t.Fatal("viewers did not share the update notification")
+	}
+	service.requestStatusRefresh(true)
+	select {
+	case <-service.cloudRefresh:
+	default:
+		t.Fatal("CFS request did not wake Cloud-owned status polling")
+	}
+	if sample := service.statusInterval(4 * time.Second); sample != time.Second {
+		t.Fatalf("CFS status interval = %v", sample)
+	}
+	_, during, next := service.sampleAndWatch(ctx)
+	if during != before {
+		t.Fatal("a refresh request was reported as a new snapshot")
+	}
+	service.mu.Lock()
+	service.recordStatus("", nil, map[string]int{"_lanCFSFeedState": 11}, nil)
+	service.mu.Unlock()
+	select {
+	case <-next:
+	default:
+		t.Fatal("the new snapshot did not wake LAN viewers")
+	}
+	status, revision, _ := service.sampleAndWatch(ctx)
+	if revision != before+1 || status["feedState"] != 11 {
+		t.Fatalf("got revision %d and feed state %v", revision, status["feedState"])
+	}
+	service.mu.Lock()
+	service.fastUntil = time.Now().Add(-time.Second)
+	service.mu.Unlock()
+	if sample := service.statusInterval(4 * time.Second); sample != 4*time.Second {
+		t.Fatalf("normal status interval = %v", sample)
+	}
 }

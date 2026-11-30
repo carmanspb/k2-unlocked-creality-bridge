@@ -241,21 +241,31 @@ func (l *lanService) openCFSFeed(ctx context.Context, key string, raw json.RawMe
 	default:
 		return false
 	}
-	if *request.IsFeed == 0 {
-		if state.Box.ActiveSlot != "" {
-			return l.backend.script(ctx, "CFS_UNLOAD_ACTIVE CONFIRM=1") == nil
+	var command string
+	switch {
+	case *request.IsFeed == 0 && state.Box.ActiveSlot != "":
+		command = "CFS_UNLOAD_ACTIVE CONFIRM=1"
+	case *request.IsFeed == 0 && *state.Sensor.Detected:
+		command = "UNLOAD_FILAMENT"
+	case *request.IsFeed == 1 && *request.BoxID == 0:
+		if state.Box.ActiveSlot == "" && *state.Sensor.Detected && state.Profile.Slots["E"].Type != "" {
+			command = "LOAD_FILAMENT"
 		}
-		return *state.Sensor.Detected && l.backend.script(ctx, "UNLOAD_FILAMENT") == nil
+	case *request.IsFeed == 1:
+		slot := string(rune('A' + *request.MaterialID))
+		loaded := state.Profile.Slots[slot].Loaded
+		if state.Box.Online != nil && *state.Box.Online && loaded != nil && *loaded &&
+			(!*state.Sensor.Detected || state.Box.ActiveSlot != "") {
+			command = "CFS_LOAD_SLOT SLOT=" + slot + " CONFIRM=1"
+		}
 	}
-	if *request.BoxID == 0 {
-		return state.Box.ActiveSlot == "" && *state.Sensor.Detected && state.Profile.Slots["E"].Type != "" &&
-			l.backend.script(ctx, "LOAD_FILAMENT") == nil
+	if command == "" {
+		return false
 	}
-	slot := string(rune('A' + *request.MaterialID))
-	loaded := state.Profile.Slots[slot].Loaded
-	return state.Box.Online != nil && *state.Box.Online && loaded != nil && *loaded &&
-		(!*state.Sensor.Detected || state.Box.ActiveSlot != "") &&
-		l.backend.script(ctx, "CFS_LOAD_SLOT SLOT="+slot+" CONFIRM=1") == nil
+	// Start readbacks even if Moonraker is still waiting for the command
+	// response. A timeout leaves the outcome unknown, so never resend it.
+	l.requestStatusRefresh(true)
+	return l.backend.script(ctx, command) == nil
 }
 
 func (l *lanService) openRefillConfig(ctx context.Context) (map[string]int, bool) {

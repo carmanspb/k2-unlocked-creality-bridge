@@ -23,17 +23,21 @@ import (
 const lanReadTimeout = 45 * time.Second
 
 type lanService struct {
-	ctx          context.Context
-	cfg          registration.Config
-	backend      *moonraker
-	mu           sync.Mutex
-	cloud        bool
-	cloudRefresh chan struct{}
-	status       map[string]any
-	sampled      time.Time
-	slots        openSlotCache
-	limits       map[string]backendLimits
-	covers       map[string]lanTimelapseCover
+	ctx            context.Context
+	cfg            registration.Config
+	backend        *moonraker
+	mu             sync.Mutex
+	cloud          bool
+	cloudRefresh   chan struct{}
+	status         map[string]any
+	sampled        time.Time
+	revision       uint64
+	updates        chan struct{}
+	refreshPending bool
+	fastUntil      time.Time
+	slots          openSlotCache
+	limits         map[string]backendLimits
+	covers         map[string]lanTimelapseCover
 }
 
 func startLAN(ctx context.Context, cfg registration.Config, backend *moonraker) (func(), error) {
@@ -259,15 +263,24 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	defer ping.Stop()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	statusConsumer := false
+	var updates <-chan struct{}
+	var revision uint64
+	sendStatus := func(force bool) error {
+		status, nextRevision, nextUpdates := l.sampleAndWatch(ctx)
+		updates = nextUpdates
+		if !force && nextRevision == revision {
+			return nil
+		}
+		revision = nextRevision
+		return write(status)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case req := <-requests:
 			if req.Method == "get" && string(req.Params["reqGcodeFile"]) == "1" {
-				statusConsumer = true
-				if write(l.sample(ctx)) != nil {
+				if sendStatus(true) != nil {
 					return
 				}
 			}
@@ -279,8 +292,12 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 			if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(3*time.Second)) != nil {
 				return
 			}
+		case <-updates:
+			if sendStatus(false) != nil {
+				return
+			}
 		case <-ticker.C:
-			if statusConsumer && write(l.sample(ctx)) != nil {
+			if updates != nil && sendStatus(false) != nil {
 				return
 			}
 		}
@@ -342,7 +359,7 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 				case "pause", "stop", "opGcodeFile":
 				default:
 					if l.control(ctx, key, raw) {
-						l.requestStatusRefresh()
+						l.requestStatusRefresh(key == "feedInOrOut")
 						if key == "boxConfig" && l.cfg.Printer.BackendProfile == "k2-openklipper" {
 							if config, _ := l.openRefillConfig(ctx); config != nil {
 								return map[string]any{"boxConfig": config}
@@ -382,16 +399,20 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 		if err != nil {
 			return failure(503, "Moonraker did not accept the print command")
 		}
-		l.requestStatusRefresh()
+		l.requestStatusRefresh(false)
 		return nil
 	default:
 		return failure(400, "Unsupported LAN request")
 	}
 }
 
-func (l *lanService) requestStatusRefresh() {
+func (l *lanService) requestStatusRefresh(filament bool) {
 	l.mu.Lock()
-	l.sampled = time.Time{}
+	l.refreshPending = true
+	if filament {
+		l.fastUntil = time.Now().Add(15 * time.Second)
+	}
+	l.signalStatusLocked()
 	refresh := l.cloudRefresh
 	l.mu.Unlock()
 	select {
@@ -496,10 +517,35 @@ func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool
 	return reply, true
 }
 
-func (l *lanService) sample(ctx context.Context) map[string]any {
+func (l *lanService) signalStatusLocked() {
+	if l.updates != nil {
+		close(l.updates)
+	}
+	l.updates = make(chan struct{})
+}
+
+func (l *lanService) statusInterval(base time.Duration) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.cloud && time.Since(l.sampled) >= printerStatusInterval {
+	if time.Now().Before(l.fastUntil) {
+		return min(base, time.Second)
+	}
+	return base
+}
+
+func (l *lanService) sample(ctx context.Context) map[string]any {
+	status, _, _ := l.sampleAndWatch(ctx)
+	return status
+}
+
+func (l *lanService) sampleAndWatch(ctx context.Context) (map[string]any, uint64, <-chan struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	interval := printerStatusInterval
+	if l.refreshPending || time.Now().Before(l.fastUntil) {
+		interval = time.Second
+	}
+	if !l.cloud && time.Since(l.sampled) >= interval {
 		controls := l.cfg.Printer.Controls
 		controls.BackendProfile = l.cfg.Printer.BackendProfile
 		profile := selectedBackend(controls)
@@ -516,10 +562,13 @@ func (l *lanService) sample(ctx context.Context) map[string]any {
 		attrs, telemetry, err := snapshotWithOpenSlots(ctx, l.backend, chamber, controls, &l.slots)
 		l.recordStatus(chamber, attrs, telemetry, err)
 	}
-	if l.status == nil {
-		return unavailableLANStatus()
+	if l.updates == nil {
+		l.updates = make(chan struct{})
 	}
-	return l.status
+	if l.status == nil {
+		return unavailableLANStatus(), l.revision, l.updates
+	}
+	return l.status, l.revision, l.updates
 }
 
 // Caller holds mu. Build a new immutable frame so concurrent viewers can encode
@@ -543,6 +592,9 @@ func (l *lanService) recordStatus(chamber string, attrs map[string]any, telemetr
 		}
 	}
 	l.sampled = time.Now()
+	l.refreshPending = false
+	l.revision++
+	l.signalStatusLocked()
 }
 
 func unavailableLANStatus() map[string]any {
@@ -574,6 +626,9 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 		if current, ok := telemetry[edge[0]]; ok {
 			frame[edge[1]], frame[edge[2]] = current, attrs[edge[0]+"2"]
 		}
+	}
+	if activity, ok := telemetry["_lanCFSFeedState"]; ok {
+		frame["feedState"] = activity
 	}
 	boxConfig := make(map[string]int)
 	for _, key := range []string{"autoRefill", "cAutoFeed", "cSelfTest", "cAutoUpdateFilament", "ignoreColorAutoFeed"} {
