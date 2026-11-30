@@ -27,6 +27,7 @@ type LANConfig struct {
 	Bind          string `json:"bind"`
 	Discovery     bool   `json:"discovery"`
 	DiscoveryOnly bool   `json:"discovery_only"`
+	Camera        bool   `json:"camera"`
 	ReadOnly      bool   `json:"read_only"`
 	HTTPPort      int    `json:"http_port"`
 }
@@ -123,10 +124,15 @@ func (cfg Config) validate() error {
 		if cfg.Printer.MediaPort == cfg.LAN.InfoPort() || (!cfg.LAN.DiscoveryOnly && cfg.Printer.MediaPort == 9999) {
 			return errors.New("printer.media_port conflicts with a Creality Print LAN listener")
 		}
-	} else if cfg.LAN.Discovery || cfg.LAN.DiscoveryOnly || cfg.LAN.ReadOnly || cfg.LAN.HTTPPort != 0 {
+	} else if cfg.LAN.Camera || cfg.LAN.Discovery || cfg.LAN.DiscoveryOnly || cfg.LAN.ReadOnly || cfg.LAN.HTTPPort != 0 {
 		return errors.New("LAN settings require lan.bind")
 	}
 
+	if cfg.LAN.Camera && (cfg.LAN.DiscoveryOnly ||
+		(cfg.Printer.CameraBaseURL == "" && cfg.Printer.CameraPort == 0) ||
+		cfg.LAN.InfoPort() == 8000 || cfg.Printer.CameraPort == 8000 || cfg.Printer.MediaPort == 8000) {
+		return errors.New("lan.camera requires an enabled Device view, a camera service, and an available TCP port 8000")
+	}
 	if modelCode(cfg.Printer.Model) == "" {
 		return errors.New("printer.model must be K2 Plus, K2 Pro, K2, or the corresponding model code")
 	}

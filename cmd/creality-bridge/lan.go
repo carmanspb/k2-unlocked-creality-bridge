@@ -70,22 +70,33 @@ func startLAN(ctx context.Context, cfg registration.Config, backend *moonraker) 
 		stop()
 		return nil, err
 	}
+	stopCamera, err := lan.startCamera()
+	if err != nil {
+		ws.Close()
+		stop()
+		return nil, err
+	}
 	backend.lan = lan
 	wsServer := &http.Server{Handler: http.HandlerFunc(lan.websocket), ReadHeaderTimeout: 5 * time.Second}
 	go wsServer.Serve(ws)
 	go httpServer.Serve(httpListener)
 	return func() {
 		stop()
+		stopCamera()
 		wsServer.Close()
 		ws.Close()
 	}, nil
 }
 
 func (l *lanService) identity() map[string]any {
-	return map[string]any{
+	info := map[string]any{
 		"model": l.cfg.ModelCode(), "mac": strings.ToUpper(l.cfg.Printer.MAC),
 		"hostname": "K2 Unlocked", "modelVersion": l.cfg.Printer.FirmwareVersion,
 	}
+	if l.cfg.LAN.Camera {
+		info["webrtcSupport"] = 1
+	}
+	return info
 }
 
 func (l *lanService) httpHandler() http.Handler {
