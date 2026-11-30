@@ -14,6 +14,8 @@ port on a typical Linux host. Enable discovery on a multicast-capable interface.
 Use the same service and backend profile for Creality Print and Creality Cloud.
 Start it with the usual `-run` flag. For a PC emulator without Cloud credentials,
 use `-lan-only`. Set `lan.discovery_only` to `true` to expose only discovery and `/info`.
+For a Device view rollout, remove `lan.discovery_only` and set `lan.read_only` to
+`true` to expose status and file reads with control and upload disabled.
 If a local forwarder owns TCP 80, set `lan.http_port` to its upstream port.
 The LAN endpoints accept native clients on the configured
 interface. Keep that interface on a trusted network. Use a test printer identity

@@ -41,6 +41,32 @@ func TestLANDiscoveryOnlyServesIdentity(t *testing.T) {
 	}
 }
 
+func TestLANReadOnlyRejectsMutations(t *testing.T) {
+	service := &lanService{
+		cfg: registration.Config{LAN: registration.LANConfig{ReadOnly: true}},
+		backend: &moonraker{baseURL: "http://backend.example.test", client: &http.Client{
+			Transport: downloadTransport(func(*http.Request) (*http.Response, error) {
+				t.Fatal("read-only request called Moonraker")
+				return nil, nil
+			}),
+		}},
+	}
+	response := httptest.NewRecorder()
+	service.httpHandler().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/upload/sample.gcode", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("read-only upload returned HTTP %d", response.Code)
+	}
+	for _, params := range []map[string]json.RawMessage{
+		{"pause": json.RawMessage("1")},
+		{"opGcodeFile": json.RawMessage(`"printprt:/mnt/UDISK/printer_data/gcodes/sample.gcode"`)},
+	} {
+		reply := service.request(context.Background(), lanRequest{Method: "set", Params: params})
+		if failure, ok := reply["err"].(map[string]any); !ok || failure["errcode"] != 403 {
+			t.Fatalf("read-only control returned %+v", reply)
+		}
+	}
+}
+
 func TestLANDiscoveryReply(t *testing.T) {
 	query := dnsmessage.Message{Questions: []dnsmessage.Question{{
 		Name: lanDNSService, Type: dnsmessage.TypePTR, Class: dnsmessage.Class(0x8001),

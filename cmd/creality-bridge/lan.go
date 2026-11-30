@@ -96,7 +96,9 @@ func (l *lanService) httpHandler() http.Handler {
 	if l.cfg.LAN.DiscoveryOnly {
 		return mux
 	}
-	mux.HandleFunc("POST /upload/{name}", l.upload)
+	if !l.cfg.LAN.ReadOnly {
+		mux.HandleFunc("POST /upload/{name}", l.upload)
+	}
 	media := l.backend.serveMedia("")
 	for _, prefix := range []string{"/downloads/humbnail/", "/downloads/thumbnail/"} {
 		mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
@@ -292,6 +294,9 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 		}
 		return nil
 	case "set":
+		if l.cfg.LAN.ReadOnly {
+			return failure(403, "LAN printer controls are disabled")
+		}
 		var err error
 		switch {
 		case len(req.Params) == 1 && string(req.Params["pause"]) == "1":

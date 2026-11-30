@@ -27,6 +27,7 @@ type LANConfig struct {
 	Bind          string `json:"bind"`
 	Discovery     bool   `json:"discovery"`
 	DiscoveryOnly bool   `json:"discovery_only"`
+	ReadOnly      bool   `json:"read_only"`
 	HTTPPort      int    `json:"http_port"`
 }
 
@@ -122,7 +123,7 @@ func (cfg Config) validate() error {
 		if cfg.Printer.MediaPort == cfg.LAN.InfoPort() || (!cfg.LAN.DiscoveryOnly && cfg.Printer.MediaPort == 9999) {
 			return errors.New("printer.media_port conflicts with a Creality Print LAN listener")
 		}
-	} else if cfg.LAN.Discovery || cfg.LAN.DiscoveryOnly || cfg.LAN.HTTPPort != 0 {
+	} else if cfg.LAN.Discovery || cfg.LAN.DiscoveryOnly || cfg.LAN.ReadOnly || cfg.LAN.HTTPPort != 0 {
 		return errors.New("LAN settings require lan.bind")
 	}
 
