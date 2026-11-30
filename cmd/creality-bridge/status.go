@@ -200,7 +200,7 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 			// Project remaining seconds from Moonraker's fractional file progress.
 			telemetry["printLeftTime"] = int(min(*job.Duration*(1/fraction-1), float64(1<<31-1)))
 		}
-		if job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total < 1<<31 {
+		if job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total <= 1<<31-1 {
 			attributes["TotalLayer"] = *job.Info.Total
 		}
 	}
