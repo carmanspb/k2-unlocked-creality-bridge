@@ -421,6 +421,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				delta[key] = value
 			}
 		}
+		if active, ok := telemetry["mcu_is_print"]; ok && len(delta) != 0 {
+			// Keep the print flag and metrics together on the live telemetry path.
+			delta["mcu_is_print"] = active
+			delta["printProgress"] = telemetry["printProgress"]
+			delta["printJobTime"] = telemetry["printJobTime"]
+		}
 		if len(delta) != 0 {
 			body, err := json.Marshal([]map[string]int{delta})
 			if err != nil {

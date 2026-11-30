@@ -189,10 +189,12 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	}
 	if controls.BackendProfile == "k2-openklipper" {
 		// Workbench uses this flag for active jobs without a Cloud print ID.
-		attributes["mcu_is_print"] = 0
+		active := 0
 		if job.State == "printing" || job.State == "paused" {
-			attributes["mcu_is_print"] = 1
+			active = 1
 		}
+		attributes["mcu_is_print"] = active
+		telemetry["mcu_is_print"] = active
 		if job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total < 1<<31 {
 			attributes["TotalLayer"] = *job.Info.Total
 		}

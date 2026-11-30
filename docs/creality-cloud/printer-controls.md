@@ -20,7 +20,7 @@ The TK job profile sends job identity and state as attributes, and percentage an
 | 4 | Cancelled |
 | 5 | Paused |
 
-For OpenKlipper, the bridge reports `mcu_is_print: 1` when Moonraker reports printing or paused and `0` otherwise. Workbench uses this flag for jobs without a Cloud print ID. The bridge also sends `TotalLayer` when Moonraker reports a total and `printStartTime` as Unix seconds when an active history entry matches the current file. The bridge caches the start time for the active job.
+For OpenKlipper, the bridge reports `mcu_is_print: 1` when Moonraker reports printing or paused and `0` otherwise. Workbench uses this flag for jobs without a Cloud print ID. The bridge sends it as an attribute and alongside progress and elapsed time in live telemetry. The bridge also sends `TotalLayer` when Moonraker reports a total and `printStartTime` as Unix seconds when an active history entry matches the current file. The bridge caches the start time for the active job.
 
 `connect` is a separate availability attribute. `connect:0` has been exercised for an unavailable backend. Remaining-time and full printer fault payloads need more validation.
 

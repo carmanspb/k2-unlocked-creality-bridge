@@ -170,9 +170,10 @@ func TestOpenKlipperSnapshotReportsLocalPrintActivity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			attrs, _, err := snapshot(context.Background(), backend, "", registration.ControlConfig{BackendProfile: "k2-openklipper"})
-			if err != nil || attrs["mcu_is_print"] != scenario.want {
-				t.Fatalf("mcu_is_print=%v, want %v; snapshot error: %v", attrs["mcu_is_print"], scenario.want, err)
+			attrs, telemetry, err := snapshot(context.Background(), backend, "", registration.ControlConfig{BackendProfile: "k2-openklipper"})
+			flag, present := telemetry["mcu_is_print"]
+			if err != nil || attrs["mcu_is_print"] != scenario.want || !present || flag != scenario.want {
+				t.Fatalf("mcu_is_print attribute=%v, telemetry=%v, want %v; snapshot error: %v", attrs["mcu_is_print"], telemetry, scenario.want, err)
 			}
 		})
 	}
