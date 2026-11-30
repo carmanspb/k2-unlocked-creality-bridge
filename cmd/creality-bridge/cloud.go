@@ -24,12 +24,10 @@ import (
 )
 
 const (
-	attributesTopic       = "v1/devices/me/attributes"
-	telemetryTopic        = "v1/devices/me/telemetry"
-	requestPrefix         = "v1/devices/me/rpc/request/"
-	responsePrefix        = "v1/devices/me/rpc/response/"
-	cloudStatusInterval   = 5 * time.Second
-	cloudPrintingInterval = 3 * time.Second
+	attributesTopic = "v1/devices/me/attributes"
+	telemetryTopic  = "v1/devices/me/telemetry"
+	requestPrefix   = "v1/devices/me/rpc/request/"
+	responsePrefix  = "v1/devices/me/rpc/response/"
 )
 
 var errMQTTTimeout = errors.New("MQTT operation timed out")
@@ -98,7 +96,7 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	delay := 5 * time.Second
 	for ctx.Err() == nil {
 		var readyAt time.Time
-		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, cloudStatusInterval, &readyAt)
+		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, printerStatusInterval, &readyAt)
 		if ctx.Err() != nil {
 			break
 		}
@@ -496,7 +494,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if first && len(changed) != 0 {
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
-		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, statusPollInterval(statusInterval, controls.BackendProfile, attrs)); err != nil {
+		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, statusInterval); err != nil {
 			return err
 		}
 	}
@@ -565,14 +563,6 @@ func waitStatusPoll(ctx context.Context, refresh <-chan struct{}, started time.T
 			return nil
 		}
 	}
-}
-
-func statusPollInterval(idle time.Duration, backendProfile string, attributes map[string]any) time.Duration {
-	// The OpenKlipper hot path checks the CFS revision instead of rereading the full slot profiles.
-	if backendProfile == "k2-openklipper" && attributes["state"] == 1 {
-		return min(idle, cloudPrintingInterval)
-	}
-	return idle
 }
 
 func equalAttribute(a, b any) bool {

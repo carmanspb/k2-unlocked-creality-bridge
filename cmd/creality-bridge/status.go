@@ -13,6 +13,7 @@ import (
 )
 
 const bridgeVersion = "0.0.1"
+const printerStatusInterval = 4 * time.Second
 
 func declaration(cfg registration.Config) map[string]any {
 	mac := strings.ToUpper(cfg.Printer.MAC)

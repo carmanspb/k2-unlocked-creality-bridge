@@ -493,25 +493,6 @@ func TestCloudReconnectDelay(t *testing.T) {
 	}
 }
 
-func TestStatusPollInterval(t *testing.T) {
-	for _, check := range []struct {
-		profile string
-		attrs   map[string]any
-		want    time.Duration
-	}{
-		{"k2-openklipper", map[string]any{"state": 1}, 3 * time.Second},
-		{"k2-openklipper", map[string]any{"state": 5}, 5 * time.Second},
-		{"k2-openklipper", map[string]any{"state": 0}, 5 * time.Second},
-		{"k2-openklipper", map[string]any{"connect": 0}, 5 * time.Second},
-		{"k2-unlocked", map[string]any{"state": 1}, 5 * time.Second},
-		{"stock-k2", map[string]any{"state": 1}, 5 * time.Second},
-	} {
-		if got := statusPollInterval(cloudStatusInterval, check.profile, check.attrs); got != check.want {
-			t.Errorf("%s %v: interval %v, want %v", check.profile, check.attrs, got, check.want)
-		}
-	}
-}
-
 func TestStatusPollCanWakeForAnAcceptedControl(t *testing.T) {
 	refresh := make(chan struct{}, 1)
 	refresh <- struct{}{}

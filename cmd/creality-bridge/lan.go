@@ -20,10 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const (
-	lanStatusInterval = 3 * time.Second
-	lanReadTimeout    = 45 * time.Second
-)
+const lanReadTimeout = 45 * time.Second
 
 type lanService struct {
 	ctx     context.Context
@@ -406,7 +403,7 @@ func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool
 func (l *lanService) sample(ctx context.Context) map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.cloud && time.Since(l.sampled) >= lanStatusInterval {
+	if !l.cloud && time.Since(l.sampled) >= printerStatusInterval {
 		controls := l.cfg.Printer.Controls
 		controls.BackendProfile = l.cfg.Printer.BackendProfile
 		profile := selectedBackend(controls)

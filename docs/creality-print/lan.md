@@ -46,7 +46,8 @@ source and bridge behavior.
 The same process uses one Moonraker client. When Cloud MQTT subscriptions are
 acknowledged, the existing Cloud status loop feeds both transports. When Cloud
 disconnects, a LAN status consumer can refresh the shared snapshot. Closing
-the last LAN viewer ends LAN-driven refreshes. Discovery and file access don't
+the last LAN viewer ends LAN-driven refreshes. The nominal status read interval is four seconds for idle and active
+printers, with a one-second LAN send tick. Discovery and file access don't
 start status polling.
 
 ## PC verification
