@@ -195,6 +195,11 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 		}
 		attributes["mcu_is_print"] = active
 		telemetry["mcu_is_print"] = active
+		telemetry["printLeftTime"] = 0
+		if fraction := *status.VirtualSD.Progress; active == 1 && fraction > 0 && *job.Duration > 0 {
+			// Project remaining seconds from Moonraker's fractional file progress.
+			telemetry["printLeftTime"] = int(min(*job.Duration*(1/fraction-1), float64(1<<31-1)))
+		}
 		if job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total < 1<<31 {
 			attributes["TotalLayer"] = *job.Info.Total
 		}

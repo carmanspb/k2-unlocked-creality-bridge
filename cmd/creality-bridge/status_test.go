@@ -171,6 +171,10 @@ func TestOpenKlipperSnapshotReportsLocalPrintActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			attrs, telemetry, err := snapshot(context.Background(), backend, "", registration.ControlConfig{BackendProfile: "k2-openklipper"})
+			remaining, present := telemetry["printLeftTime"]
+			if !present || remaining != scenario.want*80 {
+				t.Fatalf("printLeftTime=%d, want %d", remaining, scenario.want*80)
+			}
 			flag, present := telemetry["mcu_is_print"]
 			if err != nil || attrs["mcu_is_print"] != scenario.want || !present || flag != scenario.want {
 				t.Fatalf("mcu_is_print attribute=%v, telemetry=%v, want %v; snapshot error: %v", attrs["mcu_is_print"], telemetry, scenario.want, err)

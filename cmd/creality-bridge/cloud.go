@@ -426,6 +426,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			delta["mcu_is_print"] = active
 			delta["printProgress"] = telemetry["printProgress"]
 			delta["printJobTime"] = telemetry["printJobTime"]
+			delta["printLeftTime"] = telemetry["printLeftTime"]
 		}
 		if len(delta) != 0 {
 			body, err := json.Marshal([]map[string]int{delta})
