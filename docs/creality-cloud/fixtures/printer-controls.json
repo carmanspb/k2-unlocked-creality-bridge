@@ -104,10 +104,12 @@
     },
     {
       "side": "device",
-      "topic": "v1/devices/me/attributes",
-      "body": {
-        "curFeedratePct": 110
-      },
+      "topic": "v1/devices/me/telemetry",
+      "body": [
+        {
+          "curFeedratePct": 110
+        }
+      ],
       "match": "subset"
     },
     {

@@ -4,10 +4,10 @@ import base64
 import ipaddress
 import re
 import struct
-import subprocess
+from pathlib import Path
 import zlib
 import hashlib
-from urllib.parse import urlsplit,unquote
+from urllib.parse import urlsplit,urlunsplit,unquote
 
 
 def preview_png(color=(230,90,45)):
@@ -36,26 +36,56 @@ def prepare_assets(directory):
         encoded=base64.b64encode(png).decode()
         text='; thumbnail begin 128x128 '+str(len(encoded))+'\n'+''.join('; '+encoded[i:i+78]+'\n' for i in range(0,len(encoded),78))+'; thumbnail end\nG28\n'
         (directory/(name+'.gcode')).write_text(text)
-    clip=directory/'fixture_timelapse.mp4'
-    if not clip.exists():
-        subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-f','lavfi',
-            '-i','testsrc2=size=320x240:rate=5','-t','3','-c:v','libx264','-threads','1',
-            '-pix_fmt','yuv420p','-movflags','+faststart','-y',str(clip)],
-            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=20)
+        assets['gcodes/'+name+'.gcode'] = ('application/octet-stream', text.encode())
+    clip = Path(__file__).with_name('fixtures') / 'fixture_timelapse.mp4'
     assets['fixture_timelapse.mp4']=('video/mp4',clip.read_bytes())
+    assets['timelapse/fixture_timelapse.mp4'] = assets['fixture_timelapse.mp4']
+    assets['downloads/video/fixture_timelapse.mp4'] = assets['fixture_timelapse.mp4']
     return assets
+
+
+def asset_response(method, headers, asset):
+    mime, data = asset
+    size = len(data)
+    start, end = 0, size - 1
+    if method == 'GET' and 'range' in headers:
+        match = re.fullmatch(r'bytes=([0-9]{0,19})-([0-9]{0,19})', headers['range'])
+        if match and match[1]:
+            start = int(match[1])
+            end = min(int(match[2]), end) if match[2] else end
+        elif match and match[2]:
+            start = max(0, size - int(match[2]))
+        else:
+            start = size
+        if not 0 <= start <= end < size:
+            return 416, (mime, b'', f'bytes */{size}')
+        return 206, (mime, data[start:end + 1], f'bytes {start}-{end}/{size}')
+    return 200, (mime, data, '')
+
+
+def asset_http_response(method, status, asset):
+    mime, body, content_range = asset
+    reason = {200: 'OK', 206: 'Partial Content', 416: 'Range Not Satisfiable'}[status]
+    extra = f'Content-Range: {content_range}\r\n' if content_range else ''
+    head = (f'HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\n'
+            f'Content-Length: {len(body)}\r\nAccept-Ranges: bytes\r\n'
+            f'Access-Control-Allow-Origin: *\r\n{extra}Connection: close\r\n\r\n')
+    return head.encode() + (body if method == 'GET' else b'')
 
 
 class FixtureMediaServer:
     def __init__(self,url,assets,recorder):
         parsed=urlsplit(url)
         address=ipaddress.ip_address(parsed.hostname)
-        if parsed.scheme!='http' or parsed.path not in ('','/') or parsed.query or parsed.fragment or parsed.username or parsed.password or not parsed.port or address.is_multicast:
+        if parsed.scheme!='http' or parsed.path not in ('','/') or parsed.query or parsed.fragment or parsed.username or parsed.password or parsed.port is None or (parsed.port == 0 and not address.is_loopback) or address.is_multicast:
             raise ValueError('Expected explicit PC media listener URL')
         self.host=str(address);self.port=parsed.port;self.url=url.rstrip('/')
         self.assets=assets;self.recorder=recorder;self.server=None;self.tasks=set()
     async def start(self):
         self.server=await asyncio.start_server(self.handle,self.host,self.port,limit=16384)
+        self.port = self.server.sockets[0].getsockname()[1]
+        host = f'[{self.host}]' if ':' in self.host else self.host
+        self.url = urlunsplit(('http', f'{host}:{self.port}', '', '', ''))
     async def close(self):
         if self.server:self.server.close();await self.server.wait_closed()
         for task in tuple(self.tasks):task.cancel()
@@ -90,18 +120,10 @@ class FixtureMediaServer:
                     name,sep,value=line.partition(':')
                     if not sep or name.lower() in headers:raise ValueError()
                     headers[name.lower()]=value.strip()
-                mime,data=self.assets[key];size=len(data);start=0;end=size-1;status='200 OK';extra=''
-                if 'range' in headers:
-                    match=re.fullmatch(r'bytes=(\d+)-(\d*)',headers['range'])
-                    if not match:raise ValueError()
-                    start=int(match[1]);end=min(int(match[2]) if match[2] else size-1,size-1)
-                    if not 0<=start<=end<size:raise ValueError()
-                    status='206 Partial Content';extra=f'Content-Range: bytes {start}-{end}/{size}\r\n'
-                body=data[start:end+1]
-                writer.write((f'HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {len(body)}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\n{extra}Connection: close\r\n\r\n').encode())
-                if method=='GET':writer.write(body)
+                status, body = asset_response(method, headers, self.assets[key])
+                writer.write(asset_http_response(method, status, body))
                 await writer.drain()
-                self.recorder.record('traffic','fixture_media',asset=key,bytes=len(body),partial=status.startswith('206'))
+                self.recorder.record('traffic','fixture_media',asset=key,bytes=len(body[1]),partial=status==206)
         except (OSError,ValueError,TimeoutError,UnicodeError,asyncio.IncompleteReadError,asyncio.LimitOverrunError) as error:
             self.recorder.record('traffic','fixture_media_error',local_client=local,error_type=type(error).__name__)
         finally:writer.close();self.tasks.discard(task)

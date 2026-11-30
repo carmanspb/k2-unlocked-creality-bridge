@@ -45,10 +45,10 @@ The PC workflow uses a PNG print preview as the cover and an MP4 clip for playba
 The request carries a job reference and the clip reference supplied in the list. Upload may also carry a video-operation token. The example intentionally omits credentials.
 
 ```json
-{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":"example-job","file":"https://media.example.invalid/bracket.mp4"}}}
+{"method":"set","params":{"ctrlVideoFiles":{"cmd":"upload","printId":"example-job","file":"https://media.example.invalid/bracket.mp4","token":"<REDACTED>"}}}
 ```
 
-Use `cmd: "remove"` for the remove variant. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
+Use `cmd: "remove"` for removal. The token is optional for removal and required for upload. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
 
 The tested Cloud upload flow sends JSON to `/api/cxy/v2/device/preSubmitTimelapse`. This example shows the request body. The digest and device identity are placeholders.
 
@@ -82,3 +82,19 @@ The clip URL and the cover URL identify different objects. The history reply car
 Cloud testing confirmed timelapse covers and playback. PC tests covered history and upload, plus a removal followed by a history response that no longer listed the clip.
 
 For upload, `ctrlVideoFiles` acknowledges the request before the transfer finishes. Query history again to observe an uploaded clip with `upload:1` and a Cloud video record identifier. The original local clip reference and the Cloud record identifier carry different information. Web playback or upload acceptance does not establish the mobile app's separate save/download request.
+
+## Local media from Moonraker
+
+Set `printer.timelapse_root` to a registered Moonraker file root and set `printer.media_port` to serve that root through the bridge. The history lists readable MP4 files. Playback and download use the returned file URL, including byte ranges when the media server supports them. A readable PNG or JPEG beside the MP4 with the same basename is used as its local cover. If no such PNG exists and catalog metadata includes `gcode_file`, the bridge looks up that G-code file’s PNG cover. Duration is included when the catalog provides it. When catalog metadata supplies `gcode_name` or a valid pair of `start` and `end` strings in the format above, history preserves those values. Unknown job timestamps and Cloud upload IDs stay absent.
+
+A remove request must match both the clip URL and the record ID in the current history. Moonraker handles deletion for writable entries. Cloud upload and Cloud-hosted playback use a separate authorization flow.
+
+Set `cloud.timelapse_upload` to `true` to enable manual uploads. The bridge accepts one transfer at a time and records the Cloud ID only after storage accepts the entire clip. That ID survives bridge restarts and appears in subsequent history replies alongside the local media URL. Live Cloud playback and mobile download for newly uploaded clips still need client verification.
+
+With uploads enabled, a history request can also queue a PNG cover for Cloud hosting after the bridge receives a Cloud session token. The bridge submits the cover digest and printer model to `/api/cxy/v2/device/user/localPrint`, then posts the image with the returned multipart storage policy. The initial history reply uses the local cover URL. A later reply can include the Cloud print ID and the hosted URL in `thumbnail`, `preview`, and `cxy_thumbnail`. Both the local and Cloud print IDs are accepted for clip controls when paired with the exact clip URL.
+
+A clip cannot be removed while its upload is running. After Moonraker confirms local removal, the bridge drops the local upload-history reference. The Cloud-hosted video has its own lifecycle.
+
+The bridge queues missing covers and file previews from a catalog page in one bounded queue. A single worker uploads them in sequence. Duplicate requests for a queued image reuse the pending work, and an MQTT disconnect cancels the queue.
+
+Run `./creality-bridge -config config.local.json -check-backend` to confirm that Moonraker can list the configured root. Register a directory containing finished clips. The Moonraker list reports file metadata and has no render-completion flag. Keep files that are still being rendered outside the published catalog or give them an extension other than MP4 until they are ready.

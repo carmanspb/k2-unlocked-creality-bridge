@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+)
+
+func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 || strconv.Itoa(value) != raw {
+		return false
+	}
+	controls := d.cfg.Printer.Controls
+	profile := selectedBackend(controls)
+	var script string
+	switch key {
+	case "cAutoFeed", "cSelfTest":
+		if !controls.NativeCFS || controls.PeripheralProfile != "stock-k2" || value > 1 {
+			return false
+		}
+		if _, supported := d.backend.cfsPreloadSettings(ctx)[key]; !supported {
+			return false
+		}
+		if key == "cAutoFeed" {
+			script = [2]string{"BOX_SET_PRE_LOADING ACTION=CLOSE", "BOX_SET_PRE_LOADING ACTION=OPEN"}[value]
+		} else {
+			script = [2]string{"BOX_SET_PRE_LOADING POWER_ON=DISABLE", "BOX_SET_PRE_LOADING POWER_ON=ENABLE"}[value]
+		}
+	case "autoRefill":
+		if !d.cfg.Printer.Controls.NativeCFS || value > 1 {
+			return false
+		}
+		// Confirm the versioned box object is ready before forwarding the setting.
+		if _, err := d.backend.cfsInventory(ctx, d.cfg.Printer.Controls.CFSModel); err != nil {
+			return false
+		}
+		script = fmt.Sprintf("_BOX_SET_RUNOUT_SWAP ENABLE=%d", value)
+	case "nozzleTemp2", "bedTemp2", "boxTemp2":
+		object, format := profile.Heaters["nozzle"], profile.HeaterCommands["nozzle"]
+		switch key {
+		case "bedTemp2":
+			object, format = profile.Heaters["bed"], profile.HeaterCommands["bed"]
+		case "boxTemp2":
+			object, format = d.cfg.ChamberHeater, profile.HeaterCommands["chamber"]
+			if object == "" {
+				return false
+			}
+		}
+		maximum, known := configuredHeaterLimits(ctx, d.backend)[object]
+		if !known || value > maximum {
+			return false
+		}
+		if key == "boxTemp2" {
+			script = fmt.Sprintf(format, strings.TrimPrefix(object, "heater_generic "), value)
+		} else {
+			script = fmt.Sprintf(format, value)
+		}
+	case "setFeedratePct":
+		if value == 0 || value > controls.MaxSpeedPercent {
+			return false
+		}
+		script = fmt.Sprintf(profile.SpeedCommand, value)
+	case "setFlowratePct":
+		if value == 0 || value > controls.MaxFlowPercent {
+			return false
+		}
+		script = fmt.Sprintf(profile.FlowCommand, value)
+	default:
+		script = profile.peripheralCommand(key, value)
+	}
+	if script == "" || d.backend.script(ctx, script) != nil {
+		return false
+	}
+	d.requestFanReadback(profile.fanStatusKey(key))
+	select {
+	case d.statusRefresh <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func peripheralCommand(profile, key string, value int) string {
+	return selectedBackend(registration.ControlConfig{PeripheralProfile: profile}).peripheralCommand(key, value)
+}

@@ -1,17 +1,62 @@
 """Loopback HTTP backend and continuous metrics for the synthetic printer."""
 import asyncio
+from email import policy
+from email.parser import BytesParser
 import ipaddress
 import json
 import resource
+import re
 import os
 from pathlib import Path
 import time
-from urllib.parse import urlsplit,parse_qsl
+from urllib.parse import urlsplit,parse_qsl,unquote
 
 from .support.errors import BackendError
 from .support.json_input import _object, _reject_constant
 
 MAX_BODY=65536
+
+
+def parse_gcode_upload(content_type, body):
+    message = BytesParser(policy=policy.default).parsebytes(
+        b'Content-Type: ' + content_type.encode('ascii') + b'\r\n\r\n' + body
+    )
+    if message.get_content_type() != 'multipart/form-data' or not message.is_multipart() or message.defects:
+        raise ValueError('Invalid upload form')
+    parts = {}
+    for part in message.iter_parts():
+        name = part.get_param('name', header='content-disposition')
+        if (part.is_multipart() or part.get_content_disposition() != 'form-data'
+                or name not in ('root', 'file') or name in parts or part.defects
+                or part.get('Content-Transfer-Encoding') is not None):
+            raise ValueError('Invalid upload field')
+        parts[name] = part
+    if set(parts) != {'root', 'file'} or parts['root'].get_payload(decode=True) != b'gcodes':
+        raise ValueError('Invalid upload root')
+    data = parts['file'].get_payload(decode=True)
+    fields = {}
+    for match in re.finditer(
+        rb'^;[ \t]*(filament used \[mm\]|filament_colour|filament_type)[ \t]*=[ \t]*([^\r\n]*)',
+        data, re.MULTILINE,
+    ):
+        fields[match[1]] = match[2].strip()
+    lengths = fields.get(b'filament used [mm]', b'').split(b',', 16)
+    colors = fields.get(b'filament_colour', b'').split(b';', 16)
+    materials = fields.get(b'filament_type', b'').split(b';', 16)
+    tools = []
+    if len(lengths) <= 16:
+        for tool, length in enumerate(lengths):
+            length = length.strip()
+            if re.fullmatch(rb'[0-9]{1,12}(?:\.[0-9]{1,8})?', length) is None or float(length) == 0:
+                continue
+            color = colors[tool].strip(b' "').decode('ascii', 'ignore') if tool < len(colors) else ''
+            material = materials[tool].strip(b' "').decode('ascii', 'ignore') if tool < len(materials) else ''
+            tools.append({
+                'tool': tool,
+                'color': color if re.fullmatch(r'#[0-9A-Fa-f]{6}', color) else '',
+                'material': material if re.fullmatch(r'[A-Za-z0-9 _+./:-]{1,64}', material) else '',
+            })
+    return {'filename': parts['file'].get_filename(), 'size': len(data), 'tools': tools, 'data': data}
 
 
 class EmulatorServer:
@@ -89,6 +134,7 @@ class EmulatorServer:
         if len(self.peers)>=16:
             writer.close();await writer.wait_closed();return
         self.peers.add(writer);self.tasks.add(task)
+        media_response=None
         started=time.perf_counter();status=400;path='[invalid]';method='[invalid]';request_id=None
         try:
             async with asyncio.timeout(5):
@@ -96,7 +142,7 @@ class EmulatorServer:
                 if len(head)>16384:raise ValueError()
                 lines=head.decode('ascii').split('\r\n')
                 method,target,version=lines[0].split(' ')
-                if method not in ('GET','POST','DELETE') or version not in ('HTTP/1.0','HTTP/1.1'):
+                if method not in ('GET','HEAD','POST','DELETE') or version not in ('HTTP/1.0','HTTP/1.1'):
                     raise ValueError()
                 url=urlsplit(target)
                 if url.scheme or url.netloc or url.fragment or not url.path.startswith('/'):raise ValueError()
@@ -113,7 +159,10 @@ class EmulatorServer:
                 path=url.path
                 if method=='POST':
                     if url.query or not body:raise ValueError()
-                    params=json.loads(body.decode('utf-8'),object_pairs_hook=_object,parse_constant=_reject_constant)
+                    if path == '/server/files/upload':
+                        params = parse_gcode_upload(headers.get('content-type', ''), body)
+                    else:
+                        params=json.loads(body.decode('utf-8'),object_pairs_hook=_object,parse_constant=_reject_constant)
                 else:
                     if body:raise ValueError()
                     pairs=parse_qsl(url.query,keep_blank_values=True,max_num_fields=32)
@@ -122,9 +171,25 @@ class EmulatorServer:
                 if not isinstance(params,dict):raise ValueError()
                 self.requests+=1;request_id=self.requests
                 self.recorder.record('traffic','request',side='emulator',request_id=request_id,
-                                     method=method,path=path,params=params)
-                response=await self.dispatch(method,path,params)
-                status=200
+                                     method=method,path=path,
+                                     params={'size': params['size']} if path == '/server/files/upload' else params)
+                asset_key = unquote(path.removeprefix('/server/files/'))
+                asset = getattr(self.model, 'media_assets', {}).get(asset_key)
+                if asset_key.startswith('gcodes/') and asset_key.lower().endswith(('.gcode', '.gco', '.g')):
+                    if asset_key.removeprefix('gcodes/') not in self.model.files:
+                        asset = None
+                if (method in ('GET', 'HEAD') and not params and path.startswith('/server/files/')
+                        and asset_key.startswith(('gcodes/', 'timelapse/'))):
+                    if asset is None:
+                        status, response = 404, {'error': {'code': 404, 'message': 'Fixture file unavailable'}}
+                    else:
+                        from .media import asset_http_response, asset_response
+                        status, media = asset_response(method, headers, asset)
+                        media_response = asset_http_response(method, status, media)
+                        response = {'media_bytes': len(media[1])}
+                else:
+                    response=await self.dispatch(method,path,params)
+                    status=200
         except asyncio.CancelledError:raise
         except BackendError:
             status=400;response={'error':{'code':400,'message':'Unsupported or unavailable simulated operation'}}
@@ -142,9 +207,9 @@ class EmulatorServer:
                     method=method,path=path,status=status,payload=response,
                     elapsed_ms=1000*(time.perf_counter()-started))
                 try:
-                    writer.write(f'HTTP/1.1 {status} Emulator\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\nConnection: close\r\n\r\n'.encode()+raw)
+                    writer.write(media_response if media_response is not None else f'HTTP/1.1 {status} Emulator\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\nConnection: close\r\n\r\n'.encode()+(raw if method != 'HEAD' else b''))
                     await asyncio.wait_for(writer.drain(),2)
-                    self.output_bytes+=len(raw)
+                    self.output_bytes+=len(media_response if media_response is not None else raw)
                 except (OSError,TimeoutError):pass
             self.latency_total+=time.perf_counter()-started
             self.latency_max=max(self.latency_max,time.perf_counter()-started)

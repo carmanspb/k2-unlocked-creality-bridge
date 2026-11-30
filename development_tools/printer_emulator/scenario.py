@@ -6,20 +6,37 @@ from pathlib import PurePosixPath
 
 from .support.errors import BackendError
 from .support.pc_simulator import PCSimulatorTransport
+from .support.status_query import valid_status_query
 
 STAGES=(('idle',60),('heating',30),('printing',90),('paused',20),
         ('printing_final',30),('complete',20),('cooling',30))
+FAST_PRINT_STAGES = (('idle', 3), ('heating', 2), ('printing', 115), ('complete', 3))
 MATERIALS=(('PLA','FF0000','Fixture PLA'),('PETG','00FF00','Fixture PETG'),
            ('ABS','0000FF','Fixture ABS'),('PLA','FF0000','Refill PLA'))
 
 
+STOCK_FANS = ('output_pin fan0', 'output_pin fan1', 'output_pin fan2')
+NATIVE_FANS = ('fan', 'temperature_fan chamber_exhaust_fans', 'fan_generic auxiliary_fan')
+STOCK_LED, NATIVE_LED = 'output_pin LED', 'output_pin chamber_led'
+
+
 class PrinterScenario(PCSimulatorTransport):
-    def __init__(self, *, stage_seconds=None, cfs_schema='native-v1', printer_settings=None):
+    def __init__(self, *, stage_seconds=None, cfs_schema='native-v1', printer_settings=None, commands_profile='stock-k2', workload='normal'):
         if stage_seconds is not None and (type(stage_seconds) is not int or not 1<=stage_seconds<=120):
             raise ValueError('Stage duration must be 1..120 seconds')
-        super().__init__(cfs_schema=cfs_schema,peripheral_profile='stock-k2',
+        if commands_profile not in ('stock-k2', 'native-k2'):
+            raise ValueError('Expected a stock-k2 or native-k2 commands profile')
+        super().__init__(cfs_schema=cfs_schema,peripheral_profile=commands_profile,
                          speed_max_percent=300,flow_max_percent=200,
                          enable_cfs_settings=cfs_schema=='native-v1',enable_homing=True)
+        if commands_profile == 'stock-k2':
+            self.fan_objects, self.fan_field, self.led_object = STOCK_FANS, 'value', STOCK_LED
+            self.inactive_peripherals = {*NATIVE_FANS, NATIVE_LED}
+        else:
+            self.fan_objects, self.fan_field, self.led_object = NATIVE_FANS, 'speed', NATIVE_LED
+            self.inactive_peripherals = {*STOCK_FANS, STOCK_LED, 'gcode_macro PRINTER_PARAM'}
+        for name in self.inactive_peripherals:
+            del self._status[name]
         # The stock settings UI hides its Auto action when this policy is off.
         # Enable it in the demonstration fixture; real adapters report backend state.
         self._status['box']['runout_swap_enabled' if cfs_schema=='native-v1' else 'auto_refill']=(
@@ -33,7 +50,11 @@ class PrinterScenario(PCSimulatorTransport):
             if type(maximum) not in (int,float) or not math.isfinite(maximum) or not 0<maximum<=1000:
                 raise ValueError('Invalid fixture heater limit')
         self.schema=cfs_schema
-        self.stages=tuple((name,stage_seconds or duration) for name,duration in STAGES)
+        if workload not in ('normal', 'fast-print'):
+            raise ValueError('Expected a normal or fast-print workload')
+        self.workload = workload
+        stages = FAST_PRINT_STAGES if workload == 'fast-print' else STAGES
+        self.stages = tuple((name, stage_seconds or duration) for name, duration in stages)
         self.cycle_seconds=sum(duration for _,duration in self.stages)
         self.stage=None;self.cycle=0;self.elapsed=0.;self.manual_job=None
         self.timeline=0.;self.manual_until=0.;self.manual_print_active=False
@@ -43,16 +64,29 @@ class PrinterScenario(PCSimulatorTransport):
         self.files={name:dict(path=name,size=size,modified=1700000000+index,permissions='rw')
                     for index,(name,size) in enumerate((('fixture_cube.gcode',12000),
                         ('fixture_multicolor.gcode',24000),('fixture_benchy.gcode',36000)))}
+        self.file_tools = {
+            name: [
+                {'tool': tool, 'color': '#' + MATERIALS[tool][1], 'material': MATERIALS[tool][0], 'used_mm': 1200.0 if tool == 0 else 600.0}
+                for tool in range(2 if name == 'fixture_multicolor.gcode' else 1)
+            ] for name in self.files
+        }
+        if cfs_schema == 'native-v1':
+            self._status['box'].update(print_mapping_version=1, print_info=None)
         self.preview_names={name:name.removesuffix('.gcode')+'.png' for name in self.files}
         self.thumbnail_exports={}
         self.rfid_deadlines={}
         self.app_status={}
+        if cfs_schema == 'native-v1':
+            self._status['box']['cloud_cfs_settings'] = dict(cAutoFeed=0, cSelfTest=0, cAutoUpdateFilament=0)
         self.filament_operation=None
+        self.last_filament_operation=None
         self.options={}
         self.material_edits={}
         self.timelapse_removed=False
         self.timelapse_uploaded=None
         self.material_details={}
+        self.cfs_request = 1
+        self.cfs_profile_revisions = {}
         self.external_spool=dict(c_id='R1A',present=True,material='PLA',color='FFAA00',
                                  name='Fixture external PLA',percent=100,selected=False)
         self.advance(0)
@@ -89,6 +123,7 @@ class PrinterScenario(PCSimulatorTransport):
             self.manual_print_active=False;self.manual_job='complete';self.progress=1.
         if self.filament_operation and self.elapsed>=self.filament_operation['deadline']:
             operation=self.filament_operation;self.filament_operation=None
+            self.last_filament_operation=operation
             self.app_status.update(feedState=0,feedStateProgress=100)
             selected=operation['cId'] if operation['feed']==1 else ''
             self.loaded_override=selected
@@ -101,8 +136,9 @@ class PrinterScenario(PCSimulatorTransport):
         if state=='printing':
             self.progress=min(.999,self.progress+step/120)
             job['print_duration']+=step
-            self._status['gcode_move']['gcode_position']=[round(110+80*math.sin(elapsed/5),2),
-                round(110+80*math.cos(elapsed/7),2),round(20*self.progress,2),
+            x_period, y_period = (.35, .43) if self.workload == 'fast-print' else (5, 7)
+            self._status['gcode_move']['gcode_position']=[round(110+80*math.sin(elapsed/x_period),2),
+                round(110+80*math.cos(elapsed/y_period),2),round(20*self.progress,2),
                 round(1000*self.progress,2)]
         for axis in 'XYZ':
             limits=self.printer_settings.get('stepper_'+axis.lower())
@@ -119,10 +155,13 @@ class PrinterScenario(PCSimulatorTransport):
             if key not in self.peripheral_overrides:
                 percent=int(40+index*10+10*math.sin(elapsed/(6+index))) if state=='printing' else 0
                 duty=int(percent/100*255)
-                minimum=self._status['gcode_macro PRINTER_PARAM'][f'fan{index}_min']
-                self._status[f'output_pin fan{index}']['value']=((minimum+(255-minimum)*duty/255)/255 if duty else 0.)
+                ratio = duty / 255 if index == 0 else percent / 100
+                if self.peripheral_profile == 'stock-k2':
+                    minimum = self._status['gcode_macro PRINTER_PARAM'][f'fan{index}_min']
+                    ratio = (minimum + (255-minimum)*duty/255)/255 if duty else 0.
+                self._status[self.fan_objects[index]][self.fan_field] = ratio
         if 'led' not in self.peripheral_overrides:
-            self._status['output_pin LED']['value']=float(name!='idle' or int(local//15)%2==0)
+            self._status[self.led_object]['value']=float(name!='idle' or int(local//15)%2==0)
         for field,base,amplitude in (('speed_factor',1.,.1),('extrude_factor',1.,.02)):
             if field not in self.motion_overrides:
                 self._status['gcode_move'][field]=round(base+amplitude*math.sin(elapsed/9),3) if state=='printing' else 1.
@@ -145,12 +184,29 @@ class PrinterScenario(PCSimulatorTransport):
                 percent=max(0,100-index*20-int(self.progress*15)),selected=index==selected))
         if self.schema=='native-v1':
             box=self._status['box'];box['loaded_slot']=4 if external_selected else selected
-            box['boxes'][0].update(temp_c=self.cfs_temperature,humidity_pct=self.humidity)
+            operation = self.filament_operation or self.last_filament_operation
+            active = self.filament_operation is not None
+            box['operation'] = ({
+                'kind': 'load' if operation['feed'] else 'unload',
+                'state': 'running' if active else 'succeeded',
+                'progress': 0 if active else 100,
+                'temperature': operation['temperature'],
+            } if operation else None)
+            box['boxes'][0].update(temp_c=self.cfs_temperature, humidity_pct=self.humidity,
+                cloud_compatibility=dict(type='MF003', sn='', drierState=0, ac=0, materialBinStatus=[
+                    dict(addr=1, num=0, targetTemp=0, temperature=int(self.cfs_temperature),
+                         dryAndHumidity=int(self.humidity), totalTime=0, leftTime=0, mode=0,
+                         autoDryEnable=0, autoHumidityEnable=0, progress=0, humidityFanOn=0)]))
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
-                    color=spool['color'],brand='PC fixture',name=spool['name'],rfid_percent=spool['percent'])
+                    color=spool['color'],brand=self.material_details.get('T1'+'ABCD'[slot['index']], {}).get('brand', 'PC fixture'),name=spool['name'],rfid_percent=spool['percent'],
+                    rfid_refresh_active=self.rfid_deadlines.get('T1'+'ABCD'[slot['index']], 0) > self.elapsed,
+                    cloud_compatibility=dict(rfid='', rfidState=1 if spool['present'] else 2,
+                                             editStatus=int(spool['present']), state=0, scrap=0))
             box['slots'][4].update(material=self.external_spool['material'],color=self.external_spool['color'],
-                                   name=self.external_spool['name'],brand='PC fixture',loaded=external_selected)
+                                   name=self.external_spool['name'],brand=self.material_details.get('R1A', {}).get('brand', 'PC fixture'),loaded=external_selected,
+                                   cloud_compatibility=dict(rfid='', rfidState=1, editStatus=1, state=0,
+                                       attach=self.external_spool['present'], progress=self.external_spool['percent']/100))
         else:
             box=self._status['box'];unit=box['T1']
             unit.update(temperature=str(self.cfs_temperature),dry_and_humidity=str(int(self.humidity)),
@@ -165,8 +221,8 @@ class PrinterScenario(PCSimulatorTransport):
                     heaters={name:deepcopy(self._status[name]) for name in
                         ('extruder','heater_bed','heater_generic chamber_heater')},
                     motion=deepcopy(self._status['gcode_move']),
-                    fans={f'fan{index}':self._status[f'output_pin fan{index}']['value'] for index in range(3)},
-                    led=self._status['output_pin LED']['value'],
+                    fans={f'fan{index}':self._status[name][self.fan_field] for index, name in enumerate(self.fan_objects)},
+                    led=self._status[self.led_object]['value'],
                     auto_refill=int(self._status['box'].get('runout_swap_enabled',self._status['box'].get('auto_refill',0))),
                     material_details=deepcopy(self.material_details),
                     external_spool=deepcopy(self.external_spool),
@@ -177,13 +233,30 @@ class PrinterScenario(PCSimulatorTransport):
                     timelapse_removed=self.timelapse_removed)
 
     async def get(self,path,params):
+        if path == '/printer/print/preparation_options' and not params:
+            result = {key: self.app_status[key] for key in
+                      ('enableSelfTest', 'autoLeveling', 'chatteringOpt', 'opGcodeFile', 'printId')
+                      if key in self.app_status}
+            if getattr(self, 'media_assets', None):
+                filename = self._status['print_stats']['filename'] or 'fixture_cube.gcode'
+                result['printFileImg'] = self.preview_names.get(filename, 'fixture_cube.png')
+            return {'result': result}
         if path=='/printer/objects/query' and params in ({'configfile':'settings'},{'configfile':'settings','webhooks':'state'}):
-            return {'result':{'status':{'configfile':{'settings':deepcopy(self.printer_settings)},
+            settings = deepcopy(self.printer_settings)
+            settings['cloud_manual_motion'] = {'enabled': True}
+            settings['ptc_power_limiter'] = {'chamber': 'heater_generic chamber_heater'}
+            settings['gcode_macro _k2_override_limits'] = {
+                'variable_max_speed_percent': self.speed_max_percent,
+                'variable_max_flow_percent': self.flow_max_percent,
+            }
+            return {'result':{'status':{'configfile':{'settings':settings},
                                       **({'webhooks':{'state':'ready'}} if 'webhooks' in params else {})}}}
 
         if path=='/server/files/metadata' and set(params)=={'filename'}:
             name=params['filename']
             if name not in self.files:raise BackendError('Fixture file unavailable')
+            if name not in self.preview_names:
+                return {'result': dict(self.files[name], filename=name, thumbnails=[])}
             asset=self.preview_names[name]
             thumbnail='.thumbs/'+asset.removesuffix('.png')+'-128x128.png'
             from .media import preview_png
@@ -192,8 +265,14 @@ class PrinterScenario(PCSimulatorTransport):
             if hasattr(self,'media_assets'):
                 from .support.catalog_paths import stock_thumbnail_path
                 reference=stock_thumbnail_path(name)
-                routes = ['downloads/thumbnail/' + reference, 'downloads/humbnail/' + reference]
+                routes = [
+                    'downloads/' + prefix + '/' + alias
+                    for prefix in ('thumbnail', 'humbnail')
+                    for alias in (reference, 'humbnail/' + reference)
+                ]
                 parent = PurePosixPath(name).parent
+                legacy = str(PurePosixPath('humbnail') / parent / thumbnail)
+                routes.extend('downloads/' + prefix + '/' + legacy for prefix in ('thumbnail', 'humbnail'))
                 if parent.parts:
                     routes.append(str(PurePosixPath('gcodes') / parent / thumbnail))
                 for route in routes:
@@ -206,13 +285,115 @@ class PrinterScenario(PCSimulatorTransport):
                     self.media_assets.pop(expired, None)
             return {'result':dict(self.files[name],filename=name,thumbnails=[
                 {'relative_path':thumbnail,'width':128,'height':128,'size':len(image)}])}
+        if path == '/server/files/list' and params == {'root': 'timelapse'}:
+            clip = getattr(self, 'media_assets', {}).get('fixture_timelapse.mp4')
+            if not clip or self.timelapse_removed:
+                return {'result': []}
+            return {'result': [{
+                'path': 'fixture_timelapse.mp4', 'media_path': 'fixture_timelapse.mp4', 'size': len(clip[1]),
+                'modified': 1785508800, 'permissions': 'rw',
+                'print_id': '0123456789abcdef01234567',
+                'history_thumbnail': 'gcodes/.thumbs/fixture_cube-128x128.png',
+                'gcode_file': 'fixture_cube.gcode', 'gcode_name': 'Fixture cube', 'duration': 3,
+                'start': '2026-11-28_12-00-00', 'end': '2026-11-28_12-02-00',
+            }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
+        unavailable = self.inactive_peripherals | {'k2_cfs', 'hark_cfs_slots', 'fan_generic exhaust_fan'}
+        if path == '/printer/objects/query' and valid_status_query(params) and unavailable.intersection(params):
+            params = {key: value for key, value in params.items() if key not in unavailable}
+            if not params:
+                return {'result': {'status': {}}}
         return await super().get(path,params)
+
+    def native_cfs_request(self, endpoint, request):
+        if self.schema != 'native-v1' or not isinstance(request, dict) or type(request.get('api_version')) is not int or request['api_version'] != 1:
+            raise BackendError('Unsupported fixture CFS API')
+        topology = 'fixture-cfs-topology'
+        request_id = f'fixture:{self.cfs_request}'
+        result = {'ok': True, 'api_version': 1, 'topology': topology}
+        if endpoint == 'info' and set(request) == {'api_version'}:
+            return {'result': dict(result, backend_ready=True, next_request_id=request_id)}
+        slot = request.get('slot')
+        if slot == 'external':
+            index, label = 4, 'R1A'
+        elif type(slot) is int and 0 <= slot < 4:
+            index, label = slot, 'T1' + 'ABCD'[slot]
+        else:
+            raise BackendError('Unknown fixture CFS slot')
+        if endpoint == 'profile':
+            revision = str(self.cfs_profile_revisions.get(index, 0))
+            if 'changes' in request:
+                changes = request['changes']
+                if (set(request) != {'api_version', 'slot', 'changes', 'if_revision', 'topology'}
+                        or request['if_revision'] != revision or request['topology'] != topology
+                        or not isinstance(changes, dict) or not changes
+                        or not set(changes) <= {'brand', 'name', 'material', 'color', 'temperature_min', 'temperature_max', 'pressure_advance'}):
+                    raise BackendError('Invalid fixture profile edit')
+                current = self._status['box']['slots'][index]
+                profile = {key: current[key] for key in ('brand', 'name', 'material', 'color')}
+                profile.update(changes)
+                if (any(not isinstance(value, str) or len(value) > 128 or any(ord(c) < 32 or ord(c) == 127 for c in value)
+                        for value in profile.values()) or re.fullmatch(r'(?:[0-9A-Fa-f]{6})?', profile['color']) is None):
+                    raise BackendError('Invalid fixture profile fields')
+                if index == 4:
+                    self.external_spool.update(profile)
+                else:
+                    self.material_edits[index] = (profile['material'], profile['color'], profile['name'])
+                details = self.material_details.setdefault(label, {})
+                details['brand'] = profile['brand']
+                details.update({k: changes[k] for k in ('temperature_min', 'temperature_max', 'pressure_advance') if k in changes})
+                self.cfs_profile_revisions[index] = int(revision) + 1
+                revision = str(self.cfs_profile_revisions[index])
+                self.advance(self.elapsed)
+            elif set(request) != {'api_version', 'slot'}:
+                raise BackendError('Invalid fixture profile request')
+            else:
+                self.application_action({'action': 'inspect_slot', 'value': label})
+            current = self._status['box']['slots'][index]
+            profile = {key: current[key] for key in ('brand', 'name', 'material', 'color')}
+            low, high = {'PLA': ('190', '230'), 'PETG': ('230', '250'), 'ABS': ('240', '260')}.get(profile['material'], ('190', '230'))
+            profile.update(temperature_min=low, temperature_max=high, pressure_advance='0.04', edit_status=1)
+            details = self.material_details.get(label, {})
+            profile.update({k: details[k] for k in ('temperature_min', 'temperature_max', 'pressure_advance') if k in details})
+            return {'result': dict(result, profile=profile, revision=revision)}
+        if (endpoint != 'submit' or request.get('topology') != topology or request.get('request_id') != request_id
+                or set(request) - {'api_version', 'slot', 'request_id', 'topology', 'operation', 'temperature'}):
+            raise BackendError('Invalid fixture operation request')
+        operation = request.get('operation')
+        if operation == 'rfid_refresh' and index != 4 and 'temperature' not in request:
+            self.application_action({'action': 'rfid', 'value': label})
+        elif operation in ('load', 'unload'):
+            self.application_action({'action': 'feed', 'value': {
+                'feed': int(operation == 'load'), 'cId': label, 'temperature': request.get('temperature', 0),
+            }})
+        else:
+            raise BackendError('Unsupported fixture CFS operation')
+        self.cfs_request += 1
+        return {'result': dict(result, operation={'request_id': request_id, 'state': 'accepted'})}
 
     async def post(self,path,payload):
         if not isinstance(payload,dict):raise BackendError('Expected object payload')
+        if path.startswith('/printer/box/api/') and set(payload) == {'request'}:
+            return self.native_cfs_request(path.removeprefix('/printer/box/api/'), payload['request'])
         job=self._status['print_stats']
+        if path == '/printer/print/preparation_options':
+            if 'printId' in payload:
+                identifier = payload['printId']
+                if (not set(payload) <= {'printId', 'enableSelfTest'} or
+                        not isinstance(identifier, str) or len(identifier) > 255 or
+                        any(ord(c) < 32 for c in identifier) or
+                        ('enableSelfTest' in payload and
+                         (type(payload['enableSelfTest']) is not int or payload['enableSelfTest'] not in (0, 1)))):
+                    raise BackendError('Invalid print preparation options')
+                return self.application_action({'action': 'print_options', 'value': payload})
+            allowed = {'enableSelfTest', 'autoLeveling', 'chatteringOpt'}
+            keys = set(payload)
+            if not keys <= allowed or (len(keys) != 1 and keys != {'autoLeveling', 'chatteringOpt'}) or any(
+                type(value) is not int or value not in (0, 1) for value in payload.values()
+            ):
+                raise BackendError('Invalid preparation options')
+            return self.application_action({'action': 'options', 'value': payload})
         if path=='/emulator/action':return self.application_action(payload)
         if path=='/emulator/material':
             from .support.cfs_wire import CFSSlotDetail
@@ -231,6 +412,19 @@ class PrinterScenario(PCSimulatorTransport):
                 self.material_details[detail.c_id]=dict(payload)
             self.advance(self.elapsed)
             return {'result':'ok'}
+        if path == '/server/files/upload' and set(payload) == {'filename', 'size', 'tools', 'data'}:
+            name, size = payload['filename'], payload['size']
+            if (not isinstance(name, str) or len(name) > 255
+                    or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. +#-]*\.gcode', name, re.IGNORECASE) is None
+                    or name in self.files or type(size) is not int or not 0 < size <= 65536
+                    or len(self.files) >= 128):
+                raise BackendError('Invalid or conflicting fixture upload')
+            self.files[name] = {'path': name, 'size': size, 'modified': int(1700000000 + self.elapsed),
+                                'permissions': 'rw'}
+            self.file_tools[name] = payload['tools']
+            if hasattr(self, 'media_assets'):
+                self.media_assets['gcodes/' + name] = ('application/octet-stream', payload['data'])
+            return {'item': {'path': name, 'root': 'gcodes'}}
         if path=='/server/files/move' and set(payload)=={'source','dest'}:
             from .support.catalog_paths import relative_path
             source,dest=payload['source'],payload['dest']
@@ -239,8 +433,14 @@ class PrinterScenario(PCSimulatorTransport):
             source,dest=relative_path(source[7:]),relative_path(dest[7:])
             if source not in self.files or dest in self.files:raise BackendError('Invalid virtual file move')
             if job['state'] in ('printing','paused') and job['filename']==source:raise BackendError('Virtual file is printing')
-            self.preview_names[dest]=self.preview_names.pop(source)
+            if source in self.preview_names:
+                self.preview_names[dest]=self.preview_names.pop(source)
             self.files[dest]=dict(self.files.pop(source),path=dest)
+            assets = getattr(self, 'media_assets', {})
+            if asset := assets.pop('gcodes/' + source, None):
+                assets['gcodes/' + dest] = asset
+            if source in self.file_tools:
+                self.file_tools[dest] = self.file_tools.pop(source)
             return {'result':{'action':'move_file','source_item':{'root':'gcodes','path':source},
                               'item':{'root':'gcodes','path':dest}}}
         if path in ('/printer/print/pause','/printer/print/resume','/printer/print/cancel') and not payload:
@@ -271,6 +471,48 @@ class PrinterScenario(PCSimulatorTransport):
             return {'result':'ok'}
         if path=='/printer/gcode/script' and set(payload)=={'script'} and isinstance(payload['script'],str):
             script=payload['script']
+            mapped = re.fullmatch(
+                r'BOX_PRINT_(INFO|START) FILENAME="([A-Za-z0-9][A-Za-z0-9_./ -]*\.gcode)"(?: MAP=([0-9:,]+))?',
+                script,
+            )
+            if mapped and self.schema == 'native-v1':
+                operation, name, pairs = mapped.groups()
+                if name not in self.files or job['state'] in ('printing', 'paused'):
+                    raise BackendError('Missing file or simulated printer busy')
+                tools = self.file_tools.get(name, [])
+                if operation == 'INFO' and pairs is None:
+                    self._status['box']['print_info'] = {'filename': name, 'tools': deepcopy(tools)}
+                    return {'result': 'ok'}
+                if operation != 'START' or not pairs or not tools:
+                    raise BackendError('Invalid simulated print mapping')
+                entries = pairs.split(',')
+                if len(entries) != len(tools) or any(not re.fullmatch(r'(?:[0-9]|1[0-5]):[0-4]', entry) for entry in entries):
+                    raise BackendError('Invalid simulated print mapping')
+                assignments = dict(tuple(map(int, entry.split(':'))) for entry in entries)
+                if assignments.keys() != {tool['tool'] for tool in tools}:
+                    raise BackendError('Missing or repeated tool')
+                if any(slot < 4 and not self._status['box']['slots'][slot]['present'] for slot in assignments.values()):
+                    raise BackendError('Simulated slot is empty')
+                result = await self.post('/printer/print/start', {'filename': name})
+                first = assignments[min(assignments)]
+                self.loaded_override = 'R1A' if first == 4 else 'T1' + 'ABCD'[first]
+                self.advance(self.elapsed)
+                return result
+            preload = {
+                'BOX_SET_PRE_LOADING ACTION=CLOSE': ('cAutoFeed', 0),
+                'BOX_SET_PRE_LOADING ACTION=OPEN': ('cAutoFeed', 1),
+                'BOX_SET_PRE_LOADING POWER_ON=DISABLE': ('cSelfTest', 0),
+                'BOX_SET_PRE_LOADING POWER_ON=ENABLE': ('cSelfTest', 1),
+            }.get(script)
+            if preload and self.schema == 'native-v1':
+                key, value = preload
+                self._status['box']['cloud_cfs_settings'][key] = value
+                return {'result': 'ok'}
+            if script in ('G28', 'G28 X Y', 'G28 Z'):
+                return self.application_action({'action': 'home', 'value': script.split()[1:] or ['X', 'Y', 'Z']})
+            move = re.fullmatch(r'G0 ([XYZ])(-?(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,3})?)', script)
+            if move:
+                return self.application_action({'action': 'move', 'value': {'axis': move[1], 'position': float(move[2])}})
             nozzle=re.fullmatch(r'M104 S(0|[1-9][0-9]{0,2})',script)
             if nozzle:
                 if int(nozzle[1])>self.printer_settings['extruder']['max_temp']:raise BackendError('Simulated nozzle limit exceeded')
@@ -297,6 +539,17 @@ class PrinterScenario(PCSimulatorTransport):
     async def delete(self,path,params):
         from urllib.parse import unquote
         from .support.catalog_paths import relative_path
+        if path == '/server/files/timelapse/fixture_timelapse.mp4' and not params:
+            assets = getattr(self, 'media_assets', {})
+            if self.timelapse_removed or 'timelapse/fixture_timelapse.mp4' not in assets:
+                raise BackendError('Unknown fixture timelapse')
+            self.timelapse_removed = True
+            assets.pop('timelapse/fixture_timelapse.mp4')
+            assets.pop('fixture_timelapse.mp4', None)
+            assets.pop('downloads/video/fixture_timelapse.mp4', None)
+            return {'result': {'action': 'delete_file', 'item': {
+                'root': 'timelapse', 'path': 'fixture_timelapse.mp4',
+            }}}
         prefix='/server/files/gcodes/'
         if not path.startswith(prefix) or params:
             raise BackendError('Unsupported virtual deletion')
@@ -307,6 +560,9 @@ class PrinterScenario(PCSimulatorTransport):
         if job['state'] in ('printing','paused') and job['filename']==filename:
             raise BackendError('Virtual file is printing')
         del self.files[filename]
+        getattr(self, 'media_assets', {}).pop('gcodes/' + filename, None)
+        self.file_tools.pop(filename, None)
+        self.preview_names.pop(filename, None)
         return {'result':{'action':'delete_file','item':{'root':'gcodes','path':filename}}}
 
     def application_action(self,payload):
@@ -319,6 +575,7 @@ class PrinterScenario(PCSimulatorTransport):
         elif action=='rfid':
             if not isinstance(value,str) or not re.fullmatch(r'T1[A-D]',value):raise BackendError('Invalid RFID slot')
             self.rfid_deadlines[value]=self.elapsed+2
+            self.advance(self.elapsed)
             self.manual_until=self.elapsed+60
         elif action in ('options','print_options'):
             if not isinstance(value,dict):raise BackendError('Invalid options')

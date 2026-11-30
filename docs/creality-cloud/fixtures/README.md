@@ -6,6 +6,9 @@ These synthetic scenarios describe selected Creality Cloud message sequences. Th
 | --- | --- |
 | [Printer controls](printer-controls.json) | Pause, resume, heater, speed, invalid fan setting, and stop |
 | [Stock file page](stock-file-page.json) | Page attributes before the RPC reply and an invalid page request |
+| [TK app file page](tk-app-file-page.json) | PC app pagination, ordered catalog publication, and page boundaries |
+| [TK app timelapse history](tk-app-timelapse-history.json) | Python PC history response with and without clips on the requested page |
+| [TK PC CFS inventory](tk-pc-cfs-inventory.json) | Complete Python PC inventory reply with a matching synthetic Go backend response |
 | [TK local print](tk-local-print.json) | Select a local file, acknowledge it, and report printing |
 | [TK Cloud print](tk-cloud-print.json) | Admit a URL job and report completed download progress |
 | [CFS settings](cfs-settings.json) | Box humidity, slots, spool holder, edit readback, and refill state |

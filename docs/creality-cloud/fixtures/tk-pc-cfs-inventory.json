@@ -1,0 +1,438 @@
+{
+  "profile": "tk",
+  "backend": {
+    "result": {
+      "status": {
+        "box": {
+          "api_version": 1,
+          "api_revision": 6,
+          "data_ready": true,
+          "driver_ready": true,
+          "boxes": [
+            {
+              "address": 1,
+              "online": true,
+              "slots": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "temp_c": 29.0,
+              "humidity_pct": 45.0,
+              "cloud_compatibility": {
+                "type": "MF003",
+                "sn": "",
+                "drierState": 0,
+                "ac": 0,
+                "materialBinStatus": [
+                  {
+                    "addr": 1,
+                    "num": 0,
+                    "targetTemp": 0,
+                    "temperature": 29,
+                    "dryAndHumidity": 45,
+                    "totalTime": 0,
+                    "leftTime": 0,
+                    "mode": 0,
+                    "autoDryEnable": 0,
+                    "autoHumidityEnable": 0,
+                    "progress": 0,
+                    "humidityFanOn": 0
+                  }
+                ]
+              }
+            }
+          ],
+          "slots": [
+            {
+              "index": 0,
+              "present": true,
+              "loaded": false,
+              "external": false,
+              "material": "PLA",
+              "color": "FF0000",
+              "brand": "PC fixture",
+              "name": "Fixture PLA",
+              "rfid_percent": 100,
+              "rfid_refresh_active": false,
+              "cloud_compatibility": {
+                "rfid": "",
+                "rfidState": 1,
+                "editStatus": 1,
+                "state": 0,
+                "scrap": 0
+              }
+            },
+            {
+              "index": 1,
+              "present": true,
+              "loaded": false,
+              "external": false,
+              "material": "PETG",
+              "color": "00FF00",
+              "brand": "PC fixture",
+              "name": "Fixture PETG",
+              "rfid_percent": 80,
+              "rfid_refresh_active": false,
+              "cloud_compatibility": {
+                "rfid": "",
+                "rfidState": 1,
+                "editStatus": 1,
+                "state": 0,
+                "scrap": 0
+              }
+            },
+            {
+              "index": 2,
+              "present": true,
+              "loaded": false,
+              "external": false,
+              "material": "ABS",
+              "color": "0000FF",
+              "brand": "PC fixture",
+              "name": "Fixture ABS",
+              "rfid_percent": 60,
+              "rfid_refresh_active": false,
+              "cloud_compatibility": {
+                "rfid": "",
+                "rfidState": 1,
+                "editStatus": 1,
+                "state": 0,
+                "scrap": 0
+              }
+            },
+            {
+              "index": 3,
+              "present": true,
+              "loaded": false,
+              "external": false,
+              "material": "PLA",
+              "color": "FF0000",
+              "brand": "PC fixture",
+              "name": "Refill PLA",
+              "rfid_percent": 40,
+              "rfid_refresh_active": false,
+              "cloud_compatibility": {
+                "rfid": "",
+                "rfidState": 1,
+                "editStatus": 1,
+                "state": 0,
+                "scrap": 0
+              }
+            },
+            {
+              "index": 4,
+              "present": true,
+              "loaded": false,
+              "external": true,
+              "material": "PLA",
+              "color": "FFAA00",
+              "brand": "PC fixture",
+              "name": "Fixture external PLA",
+              "rfid_percent": null,
+              "cloud_compatibility": {
+                "rfid": "",
+                "rfidState": 1,
+                "editStatus": 1,
+                "state": 0,
+                "attach": true,
+                "progress": 1.0
+              }
+            }
+          ],
+          "loaded_slot": -1,
+          "runout_swap_enabled": true
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/1",
+      "body": {
+        "method": "get",
+        "params": {
+          "cfsList": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/1",
+      "body": {
+        "code": 0,
+        "autoRefill": 1,
+        "same_material": [
+          [
+            "PLA",
+            "#FFFF0000",
+            [
+              "T1A",
+              "T1D"
+            ],
+            "PLA"
+          ]
+        ],
+        "cfsName": "MF003",
+        "rackFilament": {
+          "cId": "R1A",
+          "attach": true,
+          "filamentProgress": 1.0,
+          "filamentType": "PLA",
+          "filamentsColor": "#FFFFAA00",
+          "rfid": "",
+          "selected": false,
+          "state": 0,
+          "editStatus": 1,
+          "rfidState": 1
+        },
+        "cfsList": [
+          {
+            "portList": [
+              {
+                "cId": "T1A",
+                "attach": true,
+                "filamentProgress": 1.0,
+                "filamentType": "PLA",
+                "filamentsColor": "#FFFF0000",
+                "rfid": "",
+                "selected": false,
+                "state": 0,
+                "editStatus": 1,
+                "rfidState": 1,
+                "scrap": 0
+              },
+              {
+                "cId": "T1B",
+                "attach": true,
+                "filamentProgress": 0.8,
+                "filamentType": "PETG",
+                "filamentsColor": "#FF00FF00",
+                "rfid": "",
+                "selected": false,
+                "state": 0,
+                "editStatus": 1,
+                "rfidState": 1,
+                "scrap": 0
+              },
+              {
+                "cId": "T1C",
+                "attach": true,
+                "filamentProgress": 0.6,
+                "filamentType": "ABS",
+                "filamentsColor": "#FF0000FF",
+                "rfid": "",
+                "selected": false,
+                "state": 0,
+                "editStatus": 1,
+                "rfidState": 1,
+                "scrap": 0
+              },
+              {
+                "cId": "T1D",
+                "attach": true,
+                "filamentProgress": 0.4,
+                "filamentType": "PLA",
+                "filamentsColor": "#FFFF0000",
+                "rfid": "",
+                "selected": false,
+                "state": 0,
+                "editStatus": 1,
+                "rfidState": 1,
+                "scrap": 0
+              }
+            ],
+            "humidity": 45,
+            "drierState": 0,
+            "sn": "",
+            "ac": 0,
+            "type": "MF003",
+            "cfsTemp": 29.0,
+            "materialBinStatus": [
+              {
+                "addr": 1,
+                "num": 0,
+                "targetTemp": 0,
+                "temperature": 29,
+                "dryAndHumidity": 45,
+                "totalTime": 0,
+                "leftTime": 0,
+                "mode": 0,
+                "autoDryEnable": 0,
+                "autoHumidityEnable": 0,
+                "progress": 0,
+                "humidityFanOn": 0
+              }
+            ]
+          }
+        ],
+        "result": {
+          "autoRefill": 1,
+          "same_material": [
+            [
+              "PLA",
+              "#FFFF0000",
+              [
+                "T1A",
+                "T1D"
+              ],
+              "PLA"
+            ]
+          ],
+          "cfsName": "MF003",
+          "rackFilament": {
+            "cId": "R1A",
+            "attach": true,
+            "filamentProgress": 1.0,
+            "filamentType": "PLA",
+            "filamentsColor": "#FFFFAA00",
+            "rfid": "",
+            "selected": false,
+            "state": 0,
+            "editStatus": 1,
+            "rfidState": 1
+          },
+          "cfsList": [
+            {
+              "portList": [
+                {
+                  "cId": "T1A",
+                  "attach": true,
+                  "filamentProgress": 1.0,
+                  "filamentType": "PLA",
+                  "filamentsColor": "#FFFF0000",
+                  "rfid": "",
+                  "selected": false,
+                  "state": 0,
+                  "editStatus": 1,
+                  "rfidState": 1,
+                  "scrap": 0
+                },
+                {
+                  "cId": "T1B",
+                  "attach": true,
+                  "filamentProgress": 0.8,
+                  "filamentType": "PETG",
+                  "filamentsColor": "#FF00FF00",
+                  "rfid": "",
+                  "selected": false,
+                  "state": 0,
+                  "editStatus": 1,
+                  "rfidState": 1,
+                  "scrap": 0
+                },
+                {
+                  "cId": "T1C",
+                  "attach": true,
+                  "filamentProgress": 0.6,
+                  "filamentType": "ABS",
+                  "filamentsColor": "#FF0000FF",
+                  "rfid": "",
+                  "selected": false,
+                  "state": 0,
+                  "editStatus": 1,
+                  "rfidState": 1,
+                  "scrap": 0
+                },
+                {
+                  "cId": "T1D",
+                  "attach": true,
+                  "filamentProgress": 0.4,
+                  "filamentType": "PLA",
+                  "filamentsColor": "#FFFF0000",
+                  "rfid": "",
+                  "selected": false,
+                  "state": 0,
+                  "editStatus": 1,
+                  "rfidState": 1,
+                  "scrap": 0
+                }
+              ],
+              "humidity": 45,
+              "drierState": 0,
+              "sn": "",
+              "ac": 0,
+              "type": "MF003",
+              "cfsTemp": 29.0,
+              "materialBinStatus": [
+                {
+                  "addr": 1,
+                  "num": 0,
+                  "targetTemp": 0,
+                  "temperature": 29,
+                  "dryAndHumidity": 45,
+                  "totalTime": 0,
+                  "leftTime": 0,
+                  "mode": 0,
+                  "autoDryEnable": 0,
+                  "autoHumidityEnable": 0,
+                  "progress": 0,
+                  "humidityFanOn": 0
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "match": "exact"
+    }
+  ],
+  "periodic_attributes": {
+    "boxsInfo": {
+      "materialBoxs": [
+        {
+          "id": 1,
+          "state": 1,
+          "type": 0,
+          "humidity": 45,
+          "temp": 29.0,
+          "materials": [
+            {
+              "id": 0,
+              "type": "PLA",
+              "color": "#0FF0000",
+              "percent": 100,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            },
+            {
+              "id": 1,
+              "type": "PETG",
+              "color": "#000FF00",
+              "percent": 80,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            },
+            {
+              "id": 2,
+              "type": "ABS",
+              "color": "#00000FF",
+              "percent": 60,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            },
+            {
+              "id": 3,
+              "type": "PLA",
+              "color": "#0FF0000",
+              "percent": 40,
+              "state": 1,
+              "editStatus": 1,
+              "selected": 0,
+              "rfid": ""
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

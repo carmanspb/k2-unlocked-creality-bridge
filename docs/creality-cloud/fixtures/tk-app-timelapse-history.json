@@ -1,0 +1,78 @@
+{
+  "profile": "tk",
+  "steps": [
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/1",
+      "body": {
+        "method": "get",
+        "params": {
+          "getElapseInfor": 1,
+          "pageNo": 1
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/1",
+      "body": {
+        "cmd": "getElapseInfor",
+        "sn": "K2U-020000000001",
+        "pageNo": 1,
+        "content": [
+          {
+            "printId": "0123456789abcdef01234567",
+            "gcodeFile": "fixture_cube.gcode",
+            "thumbnail": "/mnt/UDISK/creality/local_gcode/original/fixture_cube.png",
+            "cxy_thumbnail": "http://media.example.invalid/gcodes/.thumbs/fixture_cube-128x128.png",
+            "gcodeName": "Fixture cube",
+            "start": "2026-11-28_12-00-00",
+            "end": "2026-11-28_12-02-00",
+            "elapsefiles": [
+              {
+                "file": "http://media.example.invalid/fixture_timelapse.mp4",
+                "name": "fixture_timelapse.mp4",
+                "duration": 3,
+                "size": 128,
+                "upload": 0,
+                "thumbnail": "/mnt/UDISK/creality/local_gcode/original/fixture_cube.png",
+                "cxy_thumbnail": "http://media.example.invalid/gcodes/.thumbs/fixture_cube-128x128.png",
+                "preview": "/mnt/UDISK/creality/local_gcode/original/fixture_cube.png"
+              }
+            ],
+            "preview": "/mnt/UDISK/creality/local_gcode/original/fixture_cube.png"
+          }
+        ],
+        "total_pages": 1,
+        "totalPrint": 1
+      },
+      "match": "exact"
+    },
+    {
+      "side": "cloud",
+      "topic": "v1/devices/me/rpc/request/2",
+      "body": {
+        "method": "get",
+        "params": {
+          "getElapseInfor": 1,
+          "pageNo": 2
+        }
+      },
+      "match": "exact"
+    },
+    {
+      "side": "device",
+      "topic": "v1/devices/me/rpc/response/2",
+      "body": {
+        "cmd": "getElapseInfor",
+        "sn": "K2U-020000000001",
+        "pageNo": 2,
+        "content": [],
+        "total_pages": 1,
+        "totalPrint": 1
+      },
+      "match": "exact"
+    }
+  ]
+}

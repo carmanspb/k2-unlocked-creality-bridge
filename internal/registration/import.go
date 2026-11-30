@@ -1,0 +1,191 @@
+package registration
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// CloudUserAgent identifies the compatible client for Creality HTTP requests.
+const CloudUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
+const importPath = "/api/cxy/v2/device/user/importDevice"
+
+type Result string
+
+const (
+	Registered Result = "registered"
+	Reused     Result = "credentials_reused"
+)
+
+// Register imports the configured TK key once and reuses matching saved credentials.
+func Register(ctx context.Context, cfg Config) (Result, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	defer transport.CloseIdleConnections()
+	return register(ctx, cfg, &http.Client{
+		Transport: transport,
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	})
+}
+
+func register(ctx context.Context, cfg Config, client *http.Client) (Result, error) {
+	if err := cfg.validate(); err != nil {
+		return "", err
+	}
+	unlock, err := lockDirectory(cfg.StateDir)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
+	savedToken, err := loadCredentials(cfg)
+	if err != nil {
+		return "", err
+	}
+	if savedToken != "" {
+		return Reused, nil
+	}
+	data, err := readRegularFile(cfg.Cloud.TKFile, false)
+	if err != nil {
+		return "", errors.New("could not read the exported TK file")
+	}
+	key, err := readTK(data)
+	if err != nil {
+		return "", err
+	}
+	result, err := importModel(ctx, cfg, key, client)
+	if err != nil {
+		return "", err
+	}
+	if err := saveCredentials(cfg, result); err != nil {
+		return "", errors.New("Cloud accepted registration but credentials could not be saved reliably; verify device and local state before retrying")
+	}
+	return Registered, nil
+}
+
+func readTK(data []byte) (string, error) {
+	if !utf8.Valid(data) {
+		return "", errors.New("TK file must contain UTF-8 text")
+	}
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	var key string
+	var lines, candidates int
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		lines++
+		if strings.Count(line, ".") == 2 {
+			candidates++
+			key = line
+		} else if lines == 1 {
+			key = line
+		}
+	}
+	if candidates > 1 || (candidates == 0 && lines != 1) || !validText(key, 4096) ||
+		strings.ContainsRune(key, ' ') || strings.HasPrefix(key, "{") || strings.HasPrefix(key, "[") ||
+		strings.HasPrefix(key, "http://") || strings.HasPrefix(key, "https://") {
+		return "", errors.New("TK file does not contain one supported key")
+	}
+	return key, nil
+}
+
+type modelRegistration struct {
+	Token                    string
+	MACMatches, ModelMatches *bool
+}
+
+func identityMatches(primary, fallback json.RawMessage, matches func(string) bool) *bool {
+	if primary == nil {
+		primary = fallback
+	}
+	var value *string
+	if json.Unmarshal(primary, &value) != nil || value == nil {
+		return nil
+	}
+	result := matches(*value)
+	return &result
+}
+
+func importModel(ctx context.Context, cfg Config, key string, client *http.Client) (modelRegistration, error) {
+	body, err := json.Marshal(struct {
+		MAC        string `json:"mac"`
+		IoTType    int    `json:"iotType"`
+		DeviceName string `json:"deviceName"`
+	}{MAC: cfg.Printer.MAC, IoTType: 1, DeviceName: modelCode(cfg.Printer.Model)})
+	if err != nil {
+		return modelRegistration{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://"+apiHost(cfg.Cloud.Region)+importPath, bytes.NewReader(body))
+	if err != nil {
+		return modelRegistration{}, errors.New("could not prepare Cloud registration request")
+	}
+	var requestID [16]byte
+	if _, err := rand.Read(requestID[:]); err != nil {
+		return modelRegistration{}, errors.New("could not generate registration request ID")
+	}
+	// These compatibility headers are specific to the model-selecting import.
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", CloudUserAgent)
+	req.Header["__CXY_JWTOKEN_"] = []string{key}
+	req.Header["__CXY_OS_VER_"] = []string{"v0.0.1"}
+	req.Header["_CXY_OS_LANG_"] = []string{"1"}
+	req.Header["__CXY_PLATFORM_"] = []string{"5"}
+	req.Header["__CXY_DUID_"] = []string{"234"}
+	req.Header["__CXY_APP_ID_"] = []string{"creality_model"}
+	req.Header["__CXY_REQUESTID_"] = []string{hex.EncodeToString(requestID[:])}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return modelRegistration{}, errors.New("Cloud registration request failed; verify device state before retrying")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return modelRegistration{}, fmt.Errorf("Cloud registration returned HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxInputSize+1))
+	if err != nil || len(data) > maxInputSize {
+		return modelRegistration{}, errors.New("could not read Cloud registration response")
+	}
+	var reply struct {
+		Code   *int `json:"code"`
+		Result struct {
+			Token                                string `json:"tbToken"`
+			MAC, MACAddress, Model, PrinterModel json.RawMessage
+		} `json:"result"`
+	}
+	if json.Unmarshal(data, &reply) != nil || reply.Code == nil {
+		return modelRegistration{}, errors.New("Cloud registration returned an invalid response")
+	}
+	if *reply.Code != 0 {
+		return modelRegistration{}, fmt.Errorf("Cloud rejected registration with code %d", *reply.Code)
+	}
+	if !validText(reply.Result.Token, 4096) {
+		return modelRegistration{}, errors.New("Cloud registration did not provide usable credentials")
+	}
+	return modelRegistration{
+		Token: reply.Result.Token,
+		MACMatches: identityMatches(reply.Result.MACAddress, reply.Result.MAC, func(value string) bool {
+			return strings.EqualFold(strings.NewReplacer(":", "", "-", "").Replace(value), cfg.Printer.MAC)
+		}),
+		ModelMatches: identityMatches(reply.Result.Model, reply.Result.PrinterModel, func(value string) bool {
+			return value == cfg.ModelCode()
+		}),
+	}, nil
+}

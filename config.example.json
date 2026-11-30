@@ -1,0 +1,18 @@
+{
+  "printer": {
+    "model": "K2 Plus",
+    "mac": "020000000001",
+    "firmware_version": "1.1.8.0",
+    "camera_port": 1984,
+    "timelapse_root": "timelapse",
+    "media_port": 17128,
+    "backend_profile": "k2-unlocked"
+  },
+  "cloud": {
+    "region": "global",
+    "tk_file": "./RespberryKey.tk",
+    "mqtt_transport": "tcp"
+  },
+  "state_directory": "./local-reports/registration",
+  "moonraker_url": "http://127.0.0.1:17127"
+}

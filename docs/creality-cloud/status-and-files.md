@@ -10,6 +10,8 @@ Telemetry carries measurements. Attributes carry properties such as heater targe
 
 The TK profile publishes an array on its telemetry topic, even for a single record. Attributes use a JSON object.
 
+The bridge polls Moonraker for Cloud status after the Creality Cloud MQTT connection and its required subscriptions are established. Polling continues for the lifetime of that session, regardless of app requests, and stops when the session disconnects. The regular interval is five seconds. The OpenKlipper profile uses three seconds while printing and checks the CFS slot revision on routine polls. It rereads the full slot profiles when the revision changes and on the first poll after 30 seconds. An accepted OpenKlipper temperature, fan, light, or override command can wake the next status poll, with a minimum of one second between reads triggered by commands. The bridge publishes changed fields to Creality Cloud. These intervals govern bridge reporting, while the app controls when users see the updates.
+
 ```json
 [
   {
@@ -36,7 +38,7 @@ For example, this TK plugin-style request asks for local origin zero and page ze
 {"method":"get","params":{"reqGcodeFile":0}}
 ```
 
-The data portion of the reply can include the following property. The semicolon terminates the file record. Page zero starts a new listing.
+The data portion of the reply can include the following property. The semicolon terminates the file record. Page zero reads and sorts a fresh catalog. Later pages use that same catalog even if files are added or removed in Moonraker. They require a successful page-zero request in the current MQTT session and return null when the page is beyond the end.
 
 ```json
 {"retGcodeFileInfo":{"tf":0,"fileinfo":"/local:bracket.gcode:20480:1785508800;","pageindex":0}}

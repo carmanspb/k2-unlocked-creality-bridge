@@ -1,0 +1,29 @@
+{
+  "heaters": {
+    "nozzle": "extruder",
+    "bed": "heater_bed",
+    "chamber": "heater_generic chamber_heater"
+  },
+  "heater_commands": {
+    "nozzle": "M104 S%d",
+    "bed": "M140 S%d",
+    "chamber": "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%d"
+  },
+  "speed_command": "M220 S%d",
+  "flow_command": "M221 S%d",
+  "cfs_schema": "stock-t1",
+  "commands_profile": "stock-k2",
+  "fan_objects": [
+    "output_pin fan0",
+    "output_pin fan1",
+    "output_pin fan2"
+  ],
+  "fan_field": "value",
+  "fan_commands": [
+    "M106 P0 S%d F1",
+    "M106 P1 S%d F1",
+    "M106 P2 S%d F1"
+  ],
+  "led_object": "output_pin LED",
+  "led_command": "SET_PIN PIN=LED VALUE=%.2f"
+}
