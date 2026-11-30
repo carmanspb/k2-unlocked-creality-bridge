@@ -128,6 +128,10 @@ func (l *lanService) httpHandler() http.Handler {
 				r.URL.Path = prefix + thumb
 			} else if coverPath := l.timelapseCover(r.Context(), strings.TrimPrefix(r.URL.Path, prefix)); coverPath != "" {
 				r.URL.Path = coverPath
+			} else if name, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, prefix), ".png"); ok && relativeFile(name) {
+				if thumb := l.backend.thumbnailPath(r.Context(), name+".gcode"); thumb != "" {
+					r.URL.Path = "/gcodes/" + thumb
+				}
 			}
 			media.ServeHTTP(w, r)
 		})
@@ -296,6 +300,13 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 				return failure(503, "Moonraker file listing unavailable")
 			}
 			reply["retGcodeFileInfo2"] = files
+		}
+		if string(req.Params["reqHistory"]) == "1" {
+			records, err := l.history(ctx)
+			if err != nil {
+				return failure(503, "Moonraker print history unavailable")
+			}
+			reply["historyList"] = records
 		}
 		if string(req.Params["reqElapseVideoList"]) == "1" {
 			clips, ok := l.listTimelapses(ctx)
