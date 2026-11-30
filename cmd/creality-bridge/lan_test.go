@@ -81,6 +81,21 @@ func TestLANFanSwitchesAndSpeedFollowReadbacks(t *testing.T) {
 	}
 }
 
+func TestLANEmptyCFSSlotHasDetailViewFields(t *testing.T) {
+	slot := map[string]any{"id": 3}
+	wire := map[string]any{"materialBoxs": []map[string]any{
+		{"id": 1, "type": 0, "materials": []map[string]any{slot}},
+	}}
+	boxes := lanCFSDetails(wire, nil)["materialBoxs"].([]map[string]any)
+	material := boxes[0]["materials"].([]map[string]any)[0]
+	if material["color"] != "" || material["type"] != "" || material["percent"] != 0 {
+		t.Fatalf("invalid empty-slot detail fields: %#v", material)
+	}
+	if _, ok := slot["color"]; ok {
+		t.Fatal("LAN formatting mutated the shared inventory")
+	}
+}
+
 func TestLANDiscoveryReply(t *testing.T) {
 	query := dnsmessage.Message{Questions: []dnsmessage.Question{{
 		Name: lanDNSService, Type: dnsmessage.TypePTR, Class: dnsmessage.Class(0x8001),

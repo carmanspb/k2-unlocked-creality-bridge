@@ -497,9 +497,11 @@ func lanCFSDetails(wire, attrs map[string]any) map[string]any {
 		slots := make([]map[string]any, 0, len(materials))
 		for index, material := range materials {
 			slot := maps.Clone(material)
+			var port map[string]any
 			if index < len(ports) {
-				addLANMaterialDetails(slot, ports[index])
+				port = ports[index]
 			}
+			addLANMaterialDetails(slot, port)
 			slots = append(slots, slot)
 		}
 		mapped["materials"] = slots
@@ -526,6 +528,17 @@ func addLANMaterialDetails(slot, port map[string]any) {
 	} {
 		if value, ok := port[source]; ok {
 			slot[target] = value
+		}
+	}
+	// The detailed panel reads color.length and uses percent as an SVG radius.
+	for _, key := range []string{"color", "type", "name", "vendor", "rfid"} {
+		if _, ok := slot[key].(string); !ok {
+			slot[key] = ""
+		}
+	}
+	for _, key := range []string{"percent", "state", "selected", "editStatus"} {
+		if slot[key] == nil {
+			slot[key] = 0
 		}
 	}
 }
