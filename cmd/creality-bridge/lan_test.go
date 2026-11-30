@@ -67,6 +67,20 @@ func TestLANReadOnlyRejectsMutations(t *testing.T) {
 	}
 }
 
+func TestLANFanSwitchesAndSpeedFollowReadbacks(t *testing.T) {
+	frame := lanStatus(map[string]any{
+		"modelFanPct": 49, "caseFanPct": 0, "auxiliaryFanPct": 15, "fan": 0,
+	}, map[string]int{"curFeedratePct": 100}, nil)
+	for key, expected := range map[string]int{
+		"fan": 1, "modelFanPct": 49, "fanCase": 0, "caseFanPct": 0,
+		"fanAuxiliary": 1, "auxiliaryFanPct": 15, "curFeedratePct": 100,
+	} {
+		if frame[key] != expected {
+			t.Errorf("%s = %v, want %d", key, frame[key], expected)
+		}
+	}
+}
+
 func TestLANDiscoveryReply(t *testing.T) {
 	query := dnsmessage.Message{Questions: []dnsmessage.Question{{
 		Name: lanDNSService, Type: dnsmessage.TypePTR, Class: dnsmessage.Class(0x8001),
@@ -129,7 +143,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		t.Fatal(err)
 	}
 	cfg := registration.Config{Printer: registration.PrinterConfig{
-		Model: "K2 Plus", MAC: "020000000008", FirmwareVersion: "1.1.3.13", BackendProfile: profile,
+		Model: "K2 Plus", MAC: "020000000008", FirmwareVersion: "1.1.3.13", BackendProfile: profile, TimelapseRoot: "timelapse",
 	}}
 	l := &lanService{ctx: ctx, cfg: cfg, backend: backend}
 	backend.lan = l
@@ -210,11 +224,18 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 			t.Fatalf("idle status missing %s: %s", key, idle)
 		}
 	}
-	if catalog := read(); !bytes.Contains(catalog, []byte(`"thumbnail":"/downloads/thumbnail/lan/fixture_cube.gcode.png"`)) {
+	if catalog := read(); !bytes.Contains(catalog, []byte(`"thumbnail":"/downloads/thumbnail/lan-Zml4dHVyZV9jdWJlLmdjb2Rl.png"`)) {
 		t.Fatalf("local G-code catalog missing thumbnail: %s", catalog)
 	}
-	if thumbnail := fetch("/downloads/humbnail/lan/fixture_cube.gcode.png", 200); !bytes.HasPrefix(thumbnail, []byte("\x89PNG\r\n\x1a\n")) {
+	if thumbnail := fetch("/downloads/humbnail/lan-Zml4dHVyZV9jdWJlLmdjb2Rl.png", 200); !bytes.HasPrefix(thumbnail, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("invalid LAN thumbnail")
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"method":"get","params":{"reqElapseVideoList":1}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if reply := read(); !bytes.Contains(reply, []byte(`"elapseVideoList":[{`)) ||
+		!bytes.Contains(reply, []byte(`"video":`)) {
+		t.Fatalf("timelapse catalog missing entries: %s", reply)
 	}
 	upload := func(partName string, status int) {
 		t.Helper()

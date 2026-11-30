@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"maps"
@@ -102,12 +103,14 @@ func (l *lanService) httpHandler() http.Handler {
 	media := l.backend.serveMedia("")
 	for _, prefix := range []string{"/downloads/humbnail/", "/downloads/thumbnail/"} {
 		mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
-			if name, ok := strings.CutPrefix(r.URL.Path, prefix+"lan/"); ok {
-				if !relativeFile(name) || !strings.HasSuffix(strings.ToLower(name), ".gcode.png") {
+			if encoded, ok := strings.CutPrefix(r.URL.Path, prefix+"lan-"); ok {
+				raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSuffix(encoded, ".png"))
+				name := string(raw)
+				if err != nil || !relativeFile(name) || !strings.EqualFold(path.Ext(name), ".gcode") {
 					http.NotFound(w, r)
 					return
 				}
-				thumb := l.backend.thumbnailPath(r.Context(), strings.TrimSuffix(name, ".png"))
+				thumb := l.backend.thumbnailPath(r.Context(), name)
 				if thumb == "" {
 					http.NotFound(w, r)
 					return
@@ -282,12 +285,18 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 			}
 			reply["retGcodeFileInfo2"] = files
 		}
+		if string(req.Params["reqElapseVideoList"]) == "1" {
+			clips, ok := l.listTimelapses(ctx)
+			if !ok {
+				return failure(503, "Moonraker timelapse listing unavailable")
+			}
+			reply["elapseVideoList"] = clips
+		}
 		if string(req.Params["boxsInfo"]) == "1" {
 			status := l.sample(ctx)
-			if status["connect"] != 1 {
-				return failure(503, "Moonraker CFS inventory unavailable")
+			if boxes, ok := status["boxsInfo"]; ok {
+				reply["boxsInfo"] = boxes
 			}
-			reply["boxsInfo"] = status["boxsInfo"]
 		}
 		if len(reply) != 0 {
 			return reply
@@ -345,11 +354,42 @@ func (l *lanService) listFiles(ctx context.Context) ([]map[string]any, error) {
 			reply = append(reply, map[string]any{
 				"name": path.Base(f.Path), "path": gcodeRoot + f.Path, "file_size": f.Size,
 				"create_time": int64(f.Modified), "custom_types": 1,
-				"thumbnail": "/downloads/thumbnail/lan/" + f.Path + ".png",
+				"thumbnail": "/downloads/thumbnail/lan-" + base64.RawURLEncoding.EncodeToString([]byte(f.Path)) + ".png",
 			})
 		}
 	}
 	return reply, nil
+}
+
+func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool) {
+	reply := make([]map[string]any, 0)
+	root := l.cfg.Printer.TimelapseRoot
+	if root == "" {
+		return reply, true
+	}
+	files, ok := (&rpcDispatcher{cfg: l.cfg, backend: l.backend}).timelapseFiles(ctx)
+	if !ok {
+		return nil, false
+	}
+	for _, file := range files {
+		name := file.Gcode
+		if !relativeFile(name) {
+			name = strings.TrimSuffix(file.Path, path.Ext(file.Path))
+		}
+		start := int64(file.Modified)
+		if timestamp, err := time.Parse(time.RFC3339, file.Start); err == nil {
+			start = timestamp.Unix()
+		}
+		duration := float64(0)
+		if file.Duration != nil && *file.Duration > 0 {
+			duration = *file.Duration
+		}
+		reply = append(reply, map[string]any{
+			"id": mediaRecordID(root, file.gcodeFile), "video": file.Path,
+			"name": gcodeRoot + name, "starttime": start, "duration": duration,
+		})
+	}
+	return reply, true
 }
 
 func (l *lanService) sample(ctx context.Context) map[string]any {
@@ -414,17 +454,78 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 			frame[edge[1]], frame[edge[2]] = current, attrs[edge[0]+"2"]
 		}
 	}
-	for _, key := range []string{"cfsConnect", "modelFanPct", "caseFanPct", "auxiliaryFanPct", "fan"} {
-		if value, ok := attrs[key]; ok {
-			frame[key] = value
+	if value, ok := attrs["cfsConnect"]; ok {
+		frame["cfsConnect"] = value
+	}
+	if value, ok := telemetry["curFeedratePct"]; ok {
+		frame["curFeedratePct"] = value
+	}
+	for _, fan := range [][2]string{
+		{"modelFanPct", "fan"},
+		{"caseFanPct", "fanCase"},
+		{"auxiliaryFanPct", "fanAuxiliary"},
+	} {
+		if percent, ok := attrs[fan[0]].(int); ok {
+			frame[fan[0]] = percent
+			frame[fan[1]] = 0
+			if percent > 0 {
+				frame[fan[1]] = 1
+			}
 		}
 	}
 	boxes, _ := attrs["boxsInfo"].(map[string]any)
 	boxInfo := map[string]any{"materialBoxs": []any{}, "same_material": []any{}, "color_same_material": []any{}}
 	maps.Copy(boxInfo, boxes)
-	frame["boxsInfo"] = boxInfo
+	frame["boxsInfo"] = lanCFSDetails(boxInfo, attrs)
 	if value, ok := attrs["led_state"]; ok {
 		frame["lightSw"] = value
 	}
 	return frame
+}
+
+func lanCFSDetails(wire, attrs map[string]any) map[string]any {
+	boxes, _ := wire["materialBoxs"].([]map[string]any)
+	inventory, _ := attrs["cfsList"].([]map[string]any)
+	report := make([]map[string]any, 0, len(boxes)+1)
+	for index, box := range boxes {
+		mapped := maps.Clone(box)
+		materials, _ := box["materials"].([]map[string]any)
+		var ports []map[string]any
+		if index < len(inventory) {
+			ports, _ = inventory[index]["portList"].([]map[string]any)
+		}
+		slots := make([]map[string]any, 0, len(materials))
+		for index, material := range materials {
+			slot := maps.Clone(material)
+			if index < len(ports) {
+				addLANMaterialDetails(slot, ports[index])
+			}
+			slots = append(slots, slot)
+		}
+		mapped["materials"] = slots
+		report = append(report, mapped)
+	}
+	if rack, _ := attrs["rackFilament"].(map[string]any); len(rack) != 0 {
+		slot := map[string]any{"id": 0, "type": "", "color": "", "state": 1}
+		if material, ok := rack["filamentType"].(string); ok {
+			slot["type"] = material
+		}
+		if color, ok := rack["filamentsColor"].(string); ok {
+			slot["color"] = color
+		}
+		addLANMaterialDetails(slot, rack)
+		report = append(report, map[string]any{"id": 0, "state": 0, "type": 1, "materials": []map[string]any{slot}})
+	}
+	wire["materialBoxs"] = report
+	return wire
+}
+
+func addLANMaterialDetails(slot, port map[string]any) {
+	for target, source := range map[string]string{
+		"name": "name", "vendor": "cBrandName", "minTemp": "nozzleTempMin", "maxTemp": "nozzleTempMax",
+	} {
+		if value, ok := port[source]; ok {
+			slot[target] = value
+		}
+	}
 }
