@@ -146,3 +146,34 @@ func TestSnapshotRejectsIncompleteJobMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenKlipperSnapshotReportsLocalPrintActivity(t *testing.T) {
+	for _, scenario := range []struct {
+		state string
+		want  int
+	}{{"printing", 1}, {"paused", 1}, {"standby", 0}, {"complete", 0}, {"error", 0}, {"cancelled", 0}} {
+		t.Run(scenario.state, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `{"result":{"status":{
+					"webhooks":{"state":"ready"},
+					"print_stats":{"state":%q,"filename":"fixture.gcode","print_duration":20},
+					"virtual_sdcard":{"progress":0.2},
+					"extruder":{"temperature":24,"target":0},
+					"heater_bed":{"temperature":25,"target":0},
+					"fan":{"speed":0},"fan_generic exhaust_fan":{"speed":0},
+					"fan_generic auxiliary_fan":{"speed":0},"output_pin chamber_led":{"value":0},
+					"k2_cfs":{"fitted":false},"hark_cfs_slots":{"slots":{}}
+				}}}`, scenario.state)
+			}))
+			defer server.Close()
+			backend, err := newMoonraker(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attrs, _, err := snapshot(context.Background(), backend, "", registration.ControlConfig{BackendProfile: "k2-openklipper"})
+			if err != nil || attrs["mcu_is_print"] != scenario.want {
+				t.Fatalf("mcu_is_print=%v, want %v; snapshot error: %v", attrs["mcu_is_print"], scenario.want, err)
+			}
+		})
+	}
+}

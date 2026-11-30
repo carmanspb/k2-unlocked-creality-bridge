@@ -187,8 +187,15 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	if job.Info.Layer != nil {
 		attributes["layer"] = *job.Info.Layer
 	}
-	if controls.BackendProfile == "k2-openklipper" && job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total < 1<<31 {
-		attributes["TotalLayer"] = *job.Info.Total
+	if controls.BackendProfile == "k2-openklipper" {
+		// Workbench uses this flag for active jobs without a Cloud print ID.
+		attributes["mcu_is_print"] = 0
+		if job.State == "printing" || job.State == "paused" {
+			attributes["mcu_is_print"] = 1
+		}
+		if job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total < 1<<31 {
+			attributes["TotalLayer"] = *job.Info.Total
+		}
 	}
 	var extras map[string]json.RawMessage
 	if (chamber != "" || readMovement || controls.NativeCFS || controls.BackendProfile != "") && json.Unmarshal(raw, &extras) != nil {
