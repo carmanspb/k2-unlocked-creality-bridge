@@ -24,12 +24,10 @@ import (
 )
 
 const (
-	attributesTopic       = "v1/devices/me/attributes"
-	telemetryTopic        = "v1/devices/me/telemetry"
-	requestPrefix         = "v1/devices/me/rpc/request/"
-	responsePrefix        = "v1/devices/me/rpc/response/"
-	cloudStatusInterval   = 5 * time.Second
-	cloudPrintingInterval = 3 * time.Second
+	attributesTopic = "v1/devices/me/attributes"
+	telemetryTopic  = "v1/devices/me/telemetry"
+	requestPrefix   = "v1/devices/me/rpc/request/"
+	responsePrefix  = "v1/devices/me/rpc/response/"
 )
 
 var errMQTTTimeout = errors.New("MQTT operation timed out")
@@ -59,6 +57,11 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 		return err
 	}
 	defer backend.client.CloseIdleConnections()
+	stopLAN, err := startLAN(ctx, cfg, backend)
+	if err != nil {
+		return err
+	}
+	defer stopLAN()
 	if cfg.Printer.MediaPort != 0 {
 		listener, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.Printer.MediaPort))
 		if err != nil {
@@ -93,7 +96,7 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 	delay := 5 * time.Second
 	for ctx.Err() == nil {
 		var readyAt time.Time
-		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, cloudStatusInterval, &readyAt)
+		err := cloudSession(ctx, cfg, backend, broker, token, dispatcher, logger, printerStatusInterval, &readyAt)
 		if ctx.Err() != nil {
 			break
 		}
@@ -306,6 +309,19 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	dispatcher.cfg.ChamberHeater = ""
 	dispatcher.backendCompatible = false
 	dispatcher.mu.Unlock()
+	if lan := backend.lan; lan != nil {
+		lan.mu.Lock()
+		lan.cloud = true
+		lan.cloudRefresh = dispatcher.statusRefresh
+		lan.mu.Unlock()
+		defer func() {
+			lan.mu.Lock()
+			lan.cloud = false
+			lan.cloudRefresh = nil
+			lan.sampled = time.Time{}
+			lan.mu.Unlock()
+		}()
+	}
 	*readyAt = time.Now()
 	close(subscriptionsReady)
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
@@ -317,6 +333,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	lastAttributes := make(map[string]any)
 	backendReady := false
 	var chamber string
+	var limits map[string]backendLimits
 	var openSlots openSlotCache
 	var compatible bool
 	lastTelemetry := make(map[string]int)
@@ -335,6 +352,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
 		attrs, telemetry, err := snapshotWithOpenSlots(ctx, backend, chamber, probe, &openSlots)
 		if errors.Is(err, errBackendProfileMismatch) {
+			if lan := backend.lan; lan != nil {
+				lan.mu.Lock()
+				lan.recordStatus(chamber, nil, nil, err)
+				lan.mu.Unlock()
+			}
 			return err
 		}
 		compatible = err == nil
@@ -345,11 +367,13 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		if err != nil {
 			backendReady = false
+			limits = nil
+			controls.OpenChamberSupervisor = false
 			chamber = ""
 			openSlots = openSlotCache{}
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
 		} else if !backendReady {
-			limits := configuredBackendLimits(ctx, backend)
+			limits = configuredBackendLimits(ctx, backend)
 			if limits != nil {
 				controls.MaxSpeedPercent, controls.MaxFlowPercent = profile.overrideLimits(limits)
 			}
@@ -365,9 +389,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			backendReady = limits != nil
 			if found := configuredChamber(limits, profile.Heaters["chamber"]); found != "" {
+				probe.OpenChamberSupervisor = controls.BackendProfile == "k2-openklipper" && openChamberLimit(limits, found) > 0
 				report, readings, chamberErr := snapshotWithOpenSlots(ctx, backend, found, probe, &openSlots)
 				if chamberErr == nil {
 					chamber = found
+					controls.OpenChamberSupervisor = probe.OpenChamberSupervisor
 					attrs, telemetry = report, readings
 					_, controls.NativeCFS = attrs["autoRefill"]
 					controls.NativeCFS = probe.NativeCFS && controls.NativeCFS
@@ -376,6 +402,15 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		}
+		if lan := backend.lan; lan != nil {
+			lan.mu.Lock()
+			lan.limits = limits
+			lan.recordStatus(chamber, attrs, telemetry, err)
+			lan.mu.Unlock()
+		}
+		delete(telemetry, "_lanRemaining")
+		delete(telemetry, "_lanTotalLayer")
+		delete(telemetry, "_lanCFSFeedState")
 		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls
@@ -468,7 +503,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if first && len(changed) != 0 {
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
-		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, statusPollInterval(statusInterval, controls.BackendProfile, attrs)); err != nil {
+		interval := statusInterval
+		if lan := backend.lan; lan != nil {
+			interval = lan.statusInterval(interval)
+		}
+		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, interval); err != nil {
 			return err
 		}
 	}
@@ -537,14 +576,6 @@ func waitStatusPoll(ctx context.Context, refresh <-chan struct{}, started time.T
 			return nil
 		}
 	}
-}
-
-func statusPollInterval(idle time.Duration, backendProfile string, attributes map[string]any) time.Duration {
-	// The OpenKlipper hot path checks the CFS revision instead of rereading the full slot profiles.
-	if backendProfile == "k2-openklipper" && attributes["state"] == 1 {
-		return min(idle, cloudPrintingInterval)
-	}
-	return idle
 }
 
 func equalAttribute(a, b any) bool {

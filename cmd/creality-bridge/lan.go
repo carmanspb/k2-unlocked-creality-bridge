@@ -1,0 +1,739 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
+	"github.com/gorilla/websocket"
+)
+
+const lanReadTimeout = 45 * time.Second
+
+type lanService struct {
+	ctx            context.Context
+	cfg            registration.Config
+	backend        *moonraker
+	mu             sync.Mutex
+	cloud          bool
+	cloudRefresh   chan struct{}
+	status         map[string]any
+	sampled        time.Time
+	revision       uint64
+	updates        chan struct{}
+	refreshPending bool
+	fastUntil      time.Time
+	slots          openSlotCache
+	limits         map[string]backendLimits
+	covers         map[string]lanTimelapseCover
+}
+
+func startLAN(ctx context.Context, cfg registration.Config, backend *moonraker) (func(), error) {
+	if cfg.LAN.Bind == "" {
+		return func() {}, nil
+	}
+	serviceCtx, cancel := context.WithCancel(ctx)
+	lan := &lanService{ctx: serviceCtx, cfg: cfg, backend: backend}
+	httpListener, err := net.Listen("tcp4", net.JoinHostPort(cfg.LAN.Bind, strconv.Itoa(cfg.LAN.InfoPort())))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	discovery, err := lan.startDiscovery()
+	if err != nil {
+		cancel()
+		httpListener.Close()
+		return nil, err
+	}
+	httpServer := &http.Server{Handler: lan.httpHandler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	stop := func() {
+		cancel()
+		discovery()
+		httpServer.Close()
+		httpListener.Close()
+	}
+	if cfg.LAN.DiscoveryOnly {
+		go httpServer.Serve(httpListener)
+		return stop, nil
+	}
+	ws, err := net.Listen("tcp4", net.JoinHostPort(cfg.LAN.Bind, "9999"))
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	stopCamera, err := lan.startCamera()
+	if err != nil {
+		ws.Close()
+		stop()
+		return nil, err
+	}
+	backend.lan = lan
+	wsServer := &http.Server{Handler: http.HandlerFunc(lan.websocket), ReadHeaderTimeout: 5 * time.Second}
+	go wsServer.Serve(ws)
+	go httpServer.Serve(httpListener)
+	return func() {
+		stop()
+		stopCamera()
+		wsServer.Close()
+		ws.Close()
+	}, nil
+}
+
+func (l *lanService) identity() map[string]any {
+	info := map[string]any{
+		"model": l.cfg.ModelCode(), "mac": strings.ToUpper(l.cfg.Printer.MAC),
+		"hostname": "K2 Unlocked", "modelVersion": l.cfg.Printer.FirmwareVersion,
+	}
+	if l.cfg.LAN.Camera {
+		info["webrtcSupport"] = 1
+	}
+	return info
+}
+
+func (l *lanService) httpHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /info", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(l.identity())
+	})
+	if l.cfg.LAN.DiscoveryOnly {
+		return mux
+	}
+	if !l.cfg.LAN.ReadOnly {
+		mux.HandleFunc("POST /upload/{name}", l.upload)
+	}
+	media := l.backend.serveMedia(l.cfg.Printer.TimelapseRoot)
+	for _, prefix := range []string{"/downloads/humbnail/", "/downloads/thumbnail/"} {
+		mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
+			if encoded, ok := strings.CutPrefix(r.URL.Path, prefix+"lan-"); ok {
+				raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSuffix(encoded, ".png"))
+				name := string(raw)
+				if err != nil || !relativeFile(name) || !strings.EqualFold(path.Ext(name), ".gcode") {
+					http.NotFound(w, r)
+					return
+				}
+				thumb := l.backend.thumbnailPath(r.Context(), name)
+				if thumb == "" {
+					http.NotFound(w, r)
+					return
+				}
+				r.URL.Path = prefix + thumb
+			} else if coverPath := l.timelapseCover(r.Context(), strings.TrimPrefix(r.URL.Path, prefix)); coverPath != "" {
+				r.URL.Path = coverPath
+			} else if name, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, prefix), ".png"); ok && relativeFile(name) {
+				if thumb := l.backend.thumbnailPath(r.Context(), name+".gcode"); thumb != "" {
+					r.URL.Path = "/gcodes/" + thumb
+				}
+			}
+			media.ServeHTTP(w, r)
+		})
+	}
+	mux.HandleFunc("GET /downloads/original/current_print_image.png", func(w http.ResponseWriter, r *http.Request) {
+		l.mu.Lock()
+		file, _ := l.status["printFileName"].(string)
+		l.mu.Unlock()
+		thumb := l.backend.thumbnailPath(r.Context(), file)
+		if thumb == "" {
+			http.NotFound(w, r)
+			return
+		}
+		r.URL.Path = "/downloads/thumbnail/" + thumb
+		media.ServeHTTP(w, r)
+	})
+	return mux
+}
+
+const maxLANUpload = 512 * 1024 * 1024
+
+func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != "" {
+		http.Error(w, "Browser-origin uploads are unavailable", http.StatusForbidden)
+		return
+	}
+	name := r.PathValue("name")
+	if !relativeFile(name) || path.Base(name) != name || !strings.EqualFold(path.Ext(name), ".gcode") {
+		http.Error(w, "Invalid G-code filename", http.StatusBadRequest)
+		return
+	}
+	deadline := time.Now().Add(5 * time.Minute)
+	_ = http.NewResponseController(w).SetReadDeadline(deadline)
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	defer cancel()
+	r.Body = http.MaxBytesReader(w, r.Body, maxLANUpload+64*1024)
+	multipart, err := r.MultipartReader()
+	if err != nil {
+		http.Error(w, "Expected multipart G-code upload", http.StatusBadRequest)
+		return
+	}
+	part, err := multipart.NextPart()
+	if err != nil || part.FormName() != "file" || part.FileName() != name {
+		http.Error(w, "Expected a matching file part", http.StatusBadRequest)
+		return
+	}
+	file, err := os.CreateTemp("", "creality-lan-gcode-*")
+	if err != nil {
+		http.Error(w, "Upload storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	size, err := io.Copy(file, io.LimitReader(part, maxLANUpload+1))
+	if size > maxLANUpload {
+		http.Error(w, "G-code exceeds upload limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err != nil || size == 0 {
+		http.Error(w, "Incomplete G-code upload", http.StatusBadRequest)
+		return
+	}
+	if _, err := multipart.NextPart(); err != io.EOF {
+		http.Error(w, "Expected exactly one file part", http.StatusBadRequest)
+		return
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		http.Error(w, "Upload storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := l.backend.uploadGcode(ctx, name, file, size); err != nil {
+		http.Error(w, "Moonraker did not accept the upload", http.StatusBadGateway)
+		return
+	}
+	_, _ = io.WriteString(w, "OK")
+}
+
+type lanRequest struct {
+	Method string
+	Params map[string]json.RawMessage
+}
+
+func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	// Native Creality Print proxies this connection without a browser Origin.
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" }}
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithCancel(l.ctx)
+	defer cancel()
+	conn.SetReadLimit(64 * 1024)
+	_ = conn.SetReadDeadline(time.Now().Add(lanReadTimeout))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(lanReadTimeout))
+	})
+	requests := make(chan lanRequest)
+	go func() {
+		defer cancel()
+		for {
+			var req lanRequest
+			if err := conn.ReadJSON(&req); err != nil {
+				return
+			}
+			select {
+			case requests <- req:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	write := func(reply any) error {
+		_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		return conn.WriteJSON(reply)
+	}
+	if write(l.identity()) != nil {
+		return
+	}
+	ping := time.NewTicker(15 * time.Second)
+	defer ping.Stop()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	var updates <-chan struct{}
+	var revision uint64
+	sendStatus := func(force bool) error {
+		status, nextRevision, nextUpdates := l.sampleAndWatch(ctx)
+		updates = nextUpdates
+		if !force && nextRevision == revision {
+			return nil
+		}
+		revision = nextRevision
+		return write(status)
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case req := <-requests:
+			if req.Method == "get" && string(req.Params["reqGcodeFile"]) == "1" {
+				if sendStatus(true) != nil {
+					return
+				}
+			}
+			reply := l.request(ctx, req)
+			if reply != nil && write(reply) != nil {
+				return
+			}
+		case <-ping.C:
+			if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(3*time.Second)) != nil {
+				return
+			}
+		case <-updates:
+			if sendStatus(false) != nil {
+				return
+			}
+		case <-ticker.C:
+			if updates != nil && sendStatus(false) != nil {
+				return
+			}
+		}
+	}
+}
+
+func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any {
+	failure := func(code int, message string) map[string]any {
+		return map[string]any{"err": map[string]any{"errcode": code, "key": 0, "value": message}}
+	}
+	switch req.Method {
+	case "get":
+		reply := make(map[string]any)
+		if string(req.Params["reqGcodeFile"]) == "1" || string(req.Params["reqGcodeList"]) == "1" {
+			files, err := l.listFiles(ctx)
+			if err != nil {
+				return failure(503, "Moonraker file listing unavailable")
+			}
+			reply["retGcodeFileInfo2"] = files
+		}
+		if string(req.Params["reqHistory"]) == "1" {
+			records, err := l.history(ctx)
+			if err != nil {
+				return failure(503, "Moonraker print history unavailable")
+			}
+			reply["historyList"] = records
+		}
+		if string(req.Params["reqElapseVideoList"]) == "1" {
+			clips, ok := l.listTimelapses(ctx)
+			if !ok {
+				return failure(503, "Moonraker timelapse listing unavailable")
+			}
+			reply["elapseVideoList"] = clips
+		}
+		if string(req.Params["boxsInfo"]) == "1" || string(req.Params["boxConfig"]) == "1" {
+			status := l.sample(ctx)
+			for _, key := range []string{"boxsInfo", "boxConfig"} {
+				if value, ok := status[key]; ok && string(req.Params[key]) == "1" {
+					reply[key] = value
+				}
+			}
+		}
+		if l.cfg.Printer.BackendProfile == "k2-openklipper" && string(req.Params["boxConfig"]) == "1" {
+			if config, _ := l.openRefillConfig(ctx); config != nil {
+				reply["boxConfig"] = config
+			}
+		}
+		if len(reply) != 0 {
+			return reply
+		}
+		return nil
+	case "set":
+		if l.cfg.LAN.ReadOnly {
+			return failure(403, "LAN printer controls are disabled")
+		}
+		if len(req.Params) == 1 {
+			for key, raw := range req.Params {
+				switch key {
+				case "pause", "stop", "opGcodeFile":
+				default:
+					if l.control(ctx, key, raw) {
+						l.requestStatusRefresh(key == "feedInOrOut")
+						if key == "boxConfig" && l.cfg.Printer.BackendProfile == "k2-openklipper" {
+							if config, _ := l.openRefillConfig(ctx); config != nil {
+								return map[string]any{"boxConfig": config}
+							}
+						}
+						return nil
+					}
+					return failure(400, "LAN control rejected or unsupported by this backend")
+				}
+			}
+		}
+		var err error
+		switch {
+		case len(req.Params) == 1 && string(req.Params["pause"]) == "1":
+			err = l.backend.printAction(ctx, "pause")
+		case len(req.Params) == 1 && string(req.Params["pause"]) == "0":
+			err = l.backend.printAction(ctx, "resume")
+		case len(req.Params) == 1 && string(req.Params["stop"]) == "1":
+			err = l.backend.printAction(ctx, "cancel")
+		case len(req.Params) == 1 || (len(req.Params) == 2 && string(req.Params["enableSelfTest"]) == "0"):
+			if len(req.Params) == 1 && req.Params["opGcodeFile"] == nil {
+				return failure(400, "Unsupported LAN command")
+			}
+			file, valid := localFile(req.Params["opGcodeFile"], "printprt:")
+			if !valid {
+				var command string
+				_ = json.Unmarshal(req.Params["opGcodeFile"], &command)
+				file, valid = strings.CutPrefix(command, "printprt:/usr/data/printer_data/gcodes/")
+			}
+			if !valid || !relativeFile(file) || !strings.EqualFold(path.Ext(file), ".gcode") {
+				return failure(400, "Unsupported LAN command or invalid print path")
+			}
+			err = l.backend.startPrint(ctx, file, nil)
+		default:
+			return failure(400, "Unsupported LAN command or print option")
+		}
+		if err != nil {
+			return failure(503, "Moonraker did not accept the print command")
+		}
+		l.requestStatusRefresh(false)
+		return nil
+	default:
+		return failure(400, "Unsupported LAN request")
+	}
+}
+
+func (l *lanService) requestStatusRefresh(filament bool) {
+	l.mu.Lock()
+	l.refreshPending = true
+	if filament {
+		l.fastUntil = time.Now().Add(15 * time.Second)
+	}
+	l.signalStatusLocked()
+	refresh := l.cloudRefresh
+	l.mu.Unlock()
+	select {
+	case refresh <- struct{}{}:
+	default:
+	}
+}
+
+func (l *lanService) listFiles(ctx context.Context) ([]map[string]any, error) {
+	var files []gcodeFile
+	if err := l.backend.fileQuery(ctx, "/server/files/list", url.Values{"root": {"gcodes"}}, &files); err != nil {
+		return nil, err
+	}
+	reply := make([]map[string]any, 0, len(files))
+	for _, f := range files {
+		if relativeFile(f.Path) && strings.EqualFold(path.Ext(f.Path), ".gcode") {
+			reply = append(reply, map[string]any{
+				"name": path.Base(f.Path), "path": gcodeRoot + f.Path, "file_size": f.Size,
+				"create_time": int64(f.Modified), "custom_types": 1,
+				"thumbnail": "/downloads/thumbnail/lan-" + base64.RawURLEncoding.EncodeToString([]byte(f.Path)) + ".png",
+			})
+		}
+	}
+	return reply, nil
+}
+
+type lanTimelapseCover struct {
+	path     string
+	gcode    string
+	modified float64
+}
+
+func (l *lanService) timelapseCover(ctx context.Context, alias string) string {
+	l.mu.Lock()
+	cover := l.covers[alias]
+	l.mu.Unlock()
+	if cover.path != "" {
+		return cover.path
+	}
+	if cover.gcode != "" {
+		if thumb := l.backend.thumbnailPath(ctx, cover.gcode); thumb != "" {
+			return "/gcodes/" + thumb
+		}
+	}
+	return ""
+}
+
+func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool) {
+	reply := make([]map[string]any, 0)
+	root := l.cfg.Printer.TimelapseRoot
+	if root == "" {
+		return reply, true
+	}
+	files, ok := (&rpcDispatcher{cfg: l.cfg, backend: l.backend}).timelapseFiles(ctx)
+	if !ok {
+		return nil, false
+	}
+	covers := make(map[string]lanTimelapseCover, len(files))
+	for _, file := range files {
+		name := file.Gcode
+		if !relativeFile(name) {
+			name = strings.TrimSuffix(file.Path, path.Ext(file.Path))
+		}
+		start := int64(file.Modified)
+		for _, layout := range []string{time.RFC3339, "2006-01-02_15-04-05"} {
+			if timestamp, err := time.Parse(layout, file.Start); err == nil {
+				start = timestamp.Unix()
+				break
+			}
+		}
+		duration := float64(0)
+		if file.Duration != nil && *file.Duration > 0 {
+			duration = *file.Duration
+		}
+		// Creality Print derives the image URL by replacing the G-code
+		// suffix of the displayed job name with .png.
+		stem := name
+		if gcode, _, found := strings.Cut(name, ".gcode"); found {
+			stem = gcode
+		}
+		alias := stem + ".png"
+		cover := lanTimelapseCover{modified: file.Modified}
+		switch {
+		case file.cover != "":
+			cover.path = "/" + root + "/" + file.cover
+		case relativeFile(file.HistoryThumbnail) && strings.HasPrefix(file.HistoryThumbnail, "gcodes/"):
+			cover.path = "/" + file.HistoryThumbnail
+		case relativeFile(file.Gcode):
+			cover.gcode = file.Gcode
+		}
+		if previous, exists := covers[alias]; !exists || cover.modified > previous.modified {
+			covers[alias] = cover
+		}
+		reply = append(reply, map[string]any{
+			"id": mediaRecordID(root, file.gcodeFile), "video": file.Path,
+			"name": gcodeRoot + name, "starttime": start, "duration": duration,
+		})
+	}
+	l.mu.Lock()
+	l.covers = covers
+	l.mu.Unlock()
+	return reply, true
+}
+
+func (l *lanService) signalStatusLocked() {
+	if l.updates != nil {
+		close(l.updates)
+	}
+	l.updates = make(chan struct{})
+}
+
+func (l *lanService) statusInterval(base time.Duration) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if time.Now().Before(l.fastUntil) {
+		return min(base, time.Second)
+	}
+	return base
+}
+
+func (l *lanService) sample(ctx context.Context) map[string]any {
+	status, _, _ := l.sampleAndWatch(ctx)
+	return status
+}
+
+func (l *lanService) sampleAndWatch(ctx context.Context) (map[string]any, uint64, <-chan struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	interval := printerStatusInterval
+	if l.refreshPending || time.Now().Before(l.fastUntil) {
+		interval = time.Second
+	}
+	if !l.cloud && time.Since(l.sampled) >= interval {
+		controls := l.cfg.Printer.Controls
+		controls.BackendProfile = l.cfg.Printer.BackendProfile
+		profile := selectedBackend(controls)
+		controls.PeripheralProfile = profile.CommandsProfile
+		controls.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
+		chamber := l.cfg.ChamberHeater
+		if l.limits == nil || l.status["connect"] == 0 {
+			l.limits = configuredBackendLimits(ctx, l.backend)
+		}
+		if chamber == "" {
+			chamber = configuredChamber(l.limits, profile.Heaters["chamber"])
+		}
+		controls.OpenChamberSupervisor = controls.BackendProfile == "k2-openklipper" && openChamberLimit(l.limits, chamber) > 0
+		attrs, telemetry, err := snapshotWithOpenSlots(ctx, l.backend, chamber, controls, &l.slots)
+		l.recordStatus(chamber, attrs, telemetry, err)
+	}
+	if l.updates == nil {
+		l.updates = make(chan struct{})
+	}
+	if l.status == nil {
+		return unavailableLANStatus(), l.revision, l.updates
+	}
+	return l.status, l.revision, l.updates
+}
+
+// Caller holds mu. Build a new immutable frame so concurrent viewers can encode
+// it after releasing the lock.
+func (l *lanService) recordStatus(chamber string, attrs map[string]any, telemetry map[string]int, err error) {
+	l.status = lanStatus(attrs, telemetry, err)
+	if err == nil {
+		profile := selectedBackend(l.cfg.Printer.Controls)
+		for field, object := range map[string]string{
+			"maxNozzleTemp": profile.Heaters["nozzle"], "maxBedTemp": profile.Heaters["bed"], "maxBoxTemp": chamber,
+		} {
+			if field == "maxBoxTemp" && l.cfg.Printer.BackendProfile == "k2-openklipper" {
+				if limit := openChamberLimit(l.limits, object); limit > 0 {
+					l.status[field] = limit
+				}
+				continue
+			}
+			if value := l.limits[object].MaxTemp; value >= 1 && value <= 1000 {
+				l.status[field] = int(value)
+			}
+		}
+	}
+	l.sampled = time.Now()
+	l.refreshPending = false
+	l.revision++
+	l.signalStatusLocked()
+}
+
+func unavailableLANStatus() map[string]any {
+	return map[string]any{"connect": 0, "deviceState": 10000, "state": 0, "printFileName": "", "printProgress": 0}
+}
+
+func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[string]any {
+	if err != nil {
+		return unavailableLANStatus()
+	}
+	state, _ := attrs["state"].(int)
+	deviceState := 0
+	if state == 1 || state == 5 {
+		deviceState = 1
+	}
+	frame := map[string]any{
+		"connect": 1, "state": state, "deviceState": deviceState, "printFileName": attrs["print"],
+		"printProgress": telemetry["printProgress"], "printJobTime": telemetry["printJobTime"],
+		"printLeftTime": telemetry["_lanRemaining"], "layer": 0, "TotalLayer": telemetry["_lanTotalLayer"],
+	}
+	if layer, ok := attrs["layer"]; ok {
+		frame["layer"] = layer
+	}
+	for _, edge := range [][3]string{
+		{"nozzleTemp", "nozzleTemp", "targetNozzleTemp"},
+		{"bedTemp", "bedTemp0", "targetBedTemp0"},
+		{"boxTemp", "boxTemp", "targetBoxTemp"},
+	} {
+		if current, ok := telemetry[edge[0]]; ok {
+			frame[edge[1]], frame[edge[2]] = current, attrs[edge[0]+"2"]
+		}
+	}
+	if activity, ok := telemetry["_lanCFSFeedState"]; ok {
+		frame["feedState"] = activity
+	}
+	boxConfig := make(map[string]int)
+	for _, key := range []string{"autoRefill", "cAutoFeed", "cSelfTest", "cAutoUpdateFilament", "ignoreColorAutoFeed"} {
+		if value, ok := attrs[key].(int); ok && (value == 0 || value == 1) {
+			boxConfig[key] = value
+		}
+	}
+	if len(boxConfig) != 0 {
+		frame["boxConfig"] = boxConfig
+	}
+	for _, key := range []string{"cfsConnect", "curPosition", "feedState", "feedStateProgress", "feedStateTemp2"} {
+		if value, ok := attrs[key]; ok {
+			frame[key] = value
+		}
+	}
+	if value, ok := telemetry["curFeedratePct"]; ok {
+		frame["curFeedratePct"] = value
+	}
+	for _, fan := range [][2]string{
+		{"modelFanPct", "fan"},
+		{"caseFanPct", "fanCase"},
+		{"auxiliaryFanPct", "fanAuxiliary"},
+	} {
+		if percent, ok := attrs[fan[0]].(int); ok {
+			frame[fan[0]] = percent
+			frame[fan[1]] = 0
+			if percent > 0 {
+				frame[fan[1]] = 1
+			}
+		}
+	}
+	boxes, _ := attrs["boxsInfo"].(map[string]any)
+	boxInfo := map[string]any{"materialBoxs": []any{}, "same_material": []any{}, "color_same_material": []any{}}
+	maps.Copy(boxInfo, boxes)
+	frame["boxsInfo"] = lanCFSDetails(boxInfo, attrs)
+	if value, ok := attrs["led_state"]; ok {
+		frame["lightSw"] = value
+	}
+	return frame
+}
+
+func lanCFSDetails(wire, attrs map[string]any) map[string]any {
+	boxes, _ := wire["materialBoxs"].([]map[string]any)
+	inventory, _ := attrs["cfsList"].([]map[string]any)
+	report := make([]map[string]any, 0, len(boxes)+1)
+	for index, box := range boxes {
+		mapped := maps.Clone(box)
+		materials, _ := box["materials"].([]map[string]any)
+		var ports []map[string]any
+		if index < len(inventory) {
+			ports, _ = inventory[index]["portList"].([]map[string]any)
+		}
+		slots := make([]map[string]any, 0, len(materials))
+		for index, material := range materials {
+			slot := maps.Clone(material)
+			var port map[string]any
+			if index < len(ports) {
+				port = ports[index]
+			}
+			addLANMaterialDetails(slot, port)
+			slots = append(slots, slot)
+		}
+		mapped["materials"] = slots
+		report = append(report, mapped)
+	}
+	if rack, _ := attrs["rackFilament"].(map[string]any); len(rack) != 0 {
+		slot := map[string]any{"id": 0, "type": "", "color": "", "state": 1}
+		if material, ok := rack["filamentType"].(string); ok {
+			slot["type"] = material
+		}
+		if color, ok := rack["filamentsColor"].(string); ok {
+			slot["color"] = color
+		}
+		addLANMaterialDetails(slot, rack)
+		report = append(report, map[string]any{"id": 0, "state": 0, "type": 1, "materials": []map[string]any{slot}})
+	}
+	wire["materialBoxs"] = report
+	return wire
+}
+
+func addLANMaterialDetails(slot, port map[string]any) {
+	for target, source := range map[string]string{
+		"name": "name", "vendor": "cBrandName", "minTemp": "nozzleTempMin", "maxTemp": "nozzleTempMax",
+	} {
+		if value, ok := port[source]; ok {
+			slot[target] = value
+		}
+	}
+	// The detailed panel reads color.length and uses percent as an SVG radius.
+	for _, key := range []string{"color", "type", "name", "vendor", "rfid"} {
+		if _, ok := slot[key].(string); !ok {
+			slot[key] = ""
+		}
+	}
+	// Stock uses a full-size swatch for a configured color without a
+	// remaining amount. The remaining-filament feature is not advertised.
+	if slot["percent"] == nil {
+		slot["percent"] = 0
+		if slot["color"] != "" {
+			slot["percent"] = 100
+		}
+	}
+	for _, key := range []string{"state", "selected", "editStatus"} {
+		if slot[key] == nil {
+			slot[key] = 0
+		}
+	}
+}

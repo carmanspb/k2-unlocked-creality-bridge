@@ -510,7 +510,7 @@ class PrinterScenario(PCSimulatorTransport):
                 return {'result': 'ok'}
             if script in ('G28', 'G28 X Y', 'G28 Z'):
                 return self.application_action({'action': 'home', 'value': script.split()[1:] or ['X', 'Y', 'Z']})
-            move = re.fullmatch(r'G0 ([XYZ])(-?(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,3})?)', script)
+            move = re.fullmatch(r'G0 ([XYZ])(-?(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,3})?)(?: F(?:600|3000))?', script)
             if move:
                 return self.application_action({'action': 'move', 'value': {'axis': move[1], 'position': float(move[2])}})
             nozzle=re.fullmatch(r'M104 S(0|[1-9][0-9]{0,2})',script)

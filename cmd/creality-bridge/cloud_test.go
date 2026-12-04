@@ -20,6 +20,7 @@ import (
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 	"github.com/eclipse/paho.mqtt.golang/packets"
+	"github.com/gorilla/websocket"
 )
 
 func TestCloudSessionCorrelatesAndDeduplicatesMQTTRequests(t *testing.T) {
@@ -46,7 +47,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	t.Helper()
 	var pauses atomic.Int32
 	var ready, invalidateNextSnapshot atomic.Bool
-	var offlineSnapshots atomic.Int32
+	var offlineSnapshots, statusQueries atomic.Int32
 	fixtureBytes, err := os.ReadFile("../../docs/creality-cloud/fixtures/tk-pc-cfs-inventory.json")
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +70,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	moonrakerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/printer/objects/query":
+			if r.URL.Query().Has("print_stats") {
+				statusQueries.Add(1)
+			}
 			if !ready.Load() {
 				offlineSnapshots.Add(1)
 				if invalidateNextSnapshot.Swap(false) {
@@ -137,6 +141,39 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	if legacyLimits {
 		cfg.Printer.Controls.MaxSpeedPercent = 130
 		cfg.Printer.Controls.MaxFlowPercent = 110
+	}
+	var lanServer *httptest.Server
+	if rejectedTopic == "" && !oversized && !legacyLimits {
+		backend.lan = &lanService{ctx: ctx, cfg: cfg, backend: backend}
+		lanServer = httptest.NewServer(http.HandlerFunc(backend.lan.websocket))
+		defer lanServer.Close()
+	}
+	connectLAN := func() *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(lanServer.URL, "http"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, _, err := conn.ReadMessage(); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.WriteJSON(lanRequest{Method: "get", Params: map[string]json.RawMessage{"reqGcodeFile": json.RawMessage("1")}}); err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	assertLAN := func(conn *websocket.Conn, expected string) {
+		t.Helper()
+		for {
+			_, frame, err := conn.ReadMessage()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(frame), expected) {
+				return
+			}
+		}
 	}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, video: newCloudVideo("global", ""), completed: make(map[string]rpcReply)}
 	// Seed a completed request from the previous transport.
@@ -265,6 +302,17 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 		t.Fatalf("expected recovered attributes, got %s %s", packet.TopicName, packet.Payload)
 	}
 
+	if lanServer != nil {
+		before := statusQueries.Load()
+		lanConn := connectLAN()
+		defer lanConn.Close()
+		assertLAN(lanConn, `"nozzleTemp":24`)
+		if statusQueries.Load() != before {
+			t.Fatal("LAN made a separate status query while Cloud owned sampling")
+		}
+		// Closing a LAN viewer leaves the existing MQTT session running.
+		lanConn.Close()
+	}
 	sendRequest(11, "45", string(fixture.Steps[0].Body))
 	packet = readPublication()
 	var inventory, expectedInventory any
@@ -413,7 +461,16 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	if progress, available := dispatcher.transfers.downloadProgress(); available {
 		t.Fatalf("disconnected session retained progress: %d", progress)
 	}
-
+	if lanServer != nil {
+		before := statusQueries.Load()
+		ready.Store(true)
+		lanConn := connectLAN()
+		defer lanConn.Close()
+		assertLAN(lanConn, `"nozzleTemp":26`)
+		if statusQueries.Load() != before+1 {
+			t.Fatal("LAN did not take over status sampling after Cloud disconnected")
+		}
+	}
 }
 
 func TestCloudReconnectDelay(t *testing.T) {
@@ -433,25 +490,6 @@ func TestCloudReconnectDelay(t *testing.T) {
 	wait, next := cloudReconnectDelay(delay, now.Add(-time.Minute), now)
 	if wait != 5*time.Second || next != 10*time.Second {
 		t.Fatalf("stable connection reset delays to %s and %s", wait, next)
-	}
-}
-
-func TestStatusPollInterval(t *testing.T) {
-	for _, check := range []struct {
-		profile string
-		attrs   map[string]any
-		want    time.Duration
-	}{
-		{"k2-openklipper", map[string]any{"state": 1}, 3 * time.Second},
-		{"k2-openklipper", map[string]any{"state": 5}, 5 * time.Second},
-		{"k2-openklipper", map[string]any{"state": 0}, 5 * time.Second},
-		{"k2-openklipper", map[string]any{"connect": 0}, 5 * time.Second},
-		{"k2-unlocked", map[string]any{"state": 1}, 5 * time.Second},
-		{"stock-k2", map[string]any{"state": 1}, 5 * time.Second},
-	} {
-		if got := statusPollInterval(cloudStatusInterval, check.profile, check.attrs); got != check.want {
-			t.Errorf("%s %v: interval %v, want %v", check.profile, check.attrs, got, check.want)
-		}
 	}
 }
 

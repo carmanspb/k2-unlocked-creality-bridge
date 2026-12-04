@@ -1,0 +1,21 @@
+{
+  "info": {"model":"F008","mac":"020000000008","hostname":"K2 Unlocked","modelVersion":"1.1.3.13"},
+  "init": {"method":"get","params":{"reqGcodeFile":1,"reqGcodeList":1,"reqMaterials":1,"boxsInfo":1,"boxConfig":1,"getToken":1}},
+  "cfs": {"method":"get","params":{"boxsInfo":1}},
+  "heatNozzle": {"method":"set","params":{"nozzleTempControl":205}},
+  "heatBed": {"method":"set","params":{"bedTempControl":{"num":0,"val":60}}},
+  "heatChamber": {"method":"set","params":{"boxTempControl":40}},
+  "invalidHeat": {"method":"set","params":{"nozzleTempControl":999}},
+  "light": {"method":"set","params":{"lightSw":1}},
+  "home": {"method":"set","params":{"autohome":"X Y"}},
+  "move": {"method":"set","params":{"setPosition":"X10 F3000"}},
+  "editMaterial": {"method":"set","params":{"modifyMaterial":{"boxId":1,"id":1,"rfid":"","type":"PLA","vendor":"Fixture","name":"Fixture PLA","color":"#01234AB","minTemp":190.00000001,"maxTemp":225.00000001,"pressure":"0.04"}}},
+  "loadFilament": {"method":"set","params":{"feedInOrOut":{"boxId":1,"materialId":1,"isFeed":1}}},
+  "start": {"method":"set","params":{"opGcodeFile":"printprt:/usr/data/printer_data/gcodes/fixture-upload.gcode","enableSelfTest":0}},
+  "pause": {"method":"set","params":{"pause":1}},
+  "resume": {"method":"set","params":{"pause":0}},
+  "cancel": {"method":"set","params":{"stop":1}},
+  "unsupported": {"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/fixture-upload.gcode","enableSelfTest":1}},
+  "unavailable": {"connect":0,"deviceState":10000,"state":0,"printFileName":"","printProgress":0},
+  "unsupportedReply": {"err":{"errcode":400,"key":0,"value":"Unsupported LAN command or print option"}}
+}

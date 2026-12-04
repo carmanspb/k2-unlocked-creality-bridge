@@ -16,6 +16,7 @@ import (
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
 
 type moonraker struct {
+	lan     *lanService
 	baseURL string
 	client  *http.Client
 }

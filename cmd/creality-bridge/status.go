@@ -13,6 +13,7 @@ import (
 )
 
 const bridgeVersion = "0.0.1"
+const printerStatusInterval = 4 * time.Second
 
 func declaration(cfg registration.Config) map[string]any {
 	mac := strings.ToUpper(cfg.Printer.MAC)
@@ -34,6 +35,8 @@ func declaration(cfg registration.Config) map[string]any {
 }
 
 type backendLimits struct {
+	MaxTarget       json.RawMessage `json:"max_target"`
+	Enable          json.RawMessage `json:"enable"`
 	Chamber         string
 	MaxTemp         float64 `json:"max_temp"`
 	MaxSpeedPercent int     `json:"variable_max_speed_percent"`
@@ -65,6 +68,24 @@ func configuredChamber(limits map[string]backendLimits, fallback string) string 
 		return name
 	}
 	return ""
+}
+
+func openChamberLimit(limits map[string]backendLimits, chamber string) int {
+	supervisor := limits["hark_chamber"]
+	var target float64
+	if json.Unmarshal(supervisor.MaxTarget, &target) != nil {
+		return 0
+	}
+	switch string(supervisor.Enable) {
+	case "", "true", "1":
+	default:
+		return 0
+	}
+	maximum := min(target, limits[chamber].MaxTemp)
+	if maximum < 1 || maximum > 1000 {
+		return 0
+	}
+	return int(maximum)
 }
 
 func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {
@@ -105,7 +126,10 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 		"webhooks": {"state"}, "print_stats": {"state,filename,print_duration,info"},
 		"virtual_sdcard": {"progress"}, profile.Heaters["nozzle"]: {"temperature,target"}, profile.Heaters["bed"]: {"temperature,target"},
 	}
-	if chamber != "" {
+	if controls.OpenChamberSupervisor {
+		objects.Set("hark_chamber", "requested")
+		objects.Set("temperature_sensor chamber_temperature", "temperature")
+	} else if chamber != "" {
 		objects.Set(chamber, "temperature,target")
 	}
 	pins := profile.queryPeripherals(objects)
@@ -118,7 +142,11 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 		case controls.BackendProfile == "stock-k2":
 			objects.Set("box", stockCFSFields)
 		case controls.BackendProfile == "k2-openklipper":
-			objects.Set("k2_cfs", openCFSFields)
+			fields := openCFSFields
+			if backend.lan != nil {
+				fields += ",filament_activity"
+			}
+			objects.Set("k2_cfs", fields)
 			objects.Set("hark_cfs_slots", slots.queryFields(now))
 		default:
 			fields := nativeCFSFields + ",operation"
@@ -187,6 +215,14 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	if job.Info.Layer != nil {
 		attributes["layer"] = *job.Info.Layer
 	}
+	if backend.lan != nil {
+		if fraction := *status.VirtualSD.Progress; (state == 1 || state == 5) && fraction > 0 {
+			telemetry["_lanRemaining"] = int(min(*job.Duration*(1/fraction-1), float64(1<<31-1)))
+		}
+		if job.Info.Total != nil && *job.Info.Total > 0 && *job.Info.Total <= 1<<31-1 {
+			telemetry["_lanTotalLayer"] = *job.Info.Total
+		}
+	}
 	if controls.BackendProfile == "k2-openklipper" {
 		// Workbench uses this flag for active jobs without a Cloud print ID.
 		active := 0
@@ -223,7 +259,18 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	if err := addHeater(attributes, telemetry, "bedTemp", status.Bed); err != nil {
 		return nil, nil, err
 	}
-	if chamber != "" {
+	if controls.OpenChamberSupervisor {
+		var sensor heaterReading
+		var supervisor struct{ Requested *float64 }
+		if json.Unmarshal(extras["temperature_sensor chamber_temperature"], &sensor) != nil ||
+			json.Unmarshal(extras["hark_chamber"], &supervisor) != nil {
+			return nil, nil, errors.New("invalid OpenKlipper chamber status")
+		}
+		sensor.Target = supervisor.Requested
+		if err := addHeater(attributes, telemetry, "boxTemp", sensor); err != nil {
+			return nil, nil, err
+		}
+	} else if chamber != "" {
 		var reading heaterReading
 		if json.Unmarshal(extras[chamber], &reading) != nil {
 			return nil, nil, errors.New("invalid Moonraker chamber status")
@@ -310,6 +357,20 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 						}
 					}
 				}
+			}
+		}
+	}
+	if backend.lan != nil && controls.BackendProfile == "k2-openklipper" {
+		var cfs struct {
+			Activity struct{ Action string } `json:"filament_activity"`
+		}
+		if json.Unmarshal(extras["k2_cfs"], &cfs) == nil {
+			telemetry["_lanCFSFeedState"] = 0
+			switch cfs.Activity.Action {
+			case "load":
+				telemetry["_lanCFSFeedState"] = 1
+			case "unload":
+				telemetry["_lanCFSFeedState"] = 11
 			}
 		}
 	}

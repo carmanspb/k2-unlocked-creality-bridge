@@ -50,6 +50,14 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 				return false
 			}
 		}
+		if key == "boxTemp2" && controls.BackendProfile == "k2-openklipper" {
+			limit := openChamberLimit(configuredBackendLimits(ctx, d.backend), object)
+			if limit == 0 || value > limit {
+				return false
+			}
+			script = fmt.Sprintf("CHAMBER_HEAT TARGET=%d", value)
+			break
+		}
 		maximum, known := configuredHeaterLimits(ctx, d.backend)[object]
 		if !known || value > maximum {
 			return false

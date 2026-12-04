@@ -46,7 +46,7 @@ class PCSimulatorTransport:
                     'slots': [self._slot(i) for i in range(5)]},
         }
         self._status.update({
-            'gcode_move': {'speed_factor':1.0,'extrude_factor':1.0,'gcode_position':[1.0,2.0,3.0,0.0]},
+            'gcode_move': {'speed_factor':1.0,'extrude_factor':1.0,'gcode_position':[1.0,2.0,3.0,0.0], 'absolute_coordinates':True},
             'output_pin fan0':{'value':0.0},'output_pin fan1':{'value':0.0},
             'output_pin fan2':{'value':0.0},'output_pin LED':{'value':1.0},
             'gcode_macro PRINTER_PARAM':{'fan0_min':25,'fan1_min':50,'fan2_min':100},
