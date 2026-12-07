@@ -24,7 +24,6 @@ retry="TERM/10/KILL/2"
 
 depend() {
     need localmount k2-application-settings
-    use k2-storage
     after net k2-moonraker k2-camera
 }
 
