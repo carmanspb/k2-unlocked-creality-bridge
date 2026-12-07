@@ -2,7 +2,9 @@
 
 Start with the [contributor guide in the main K2 Unlocked repository](https://github.com/carmanspb/k2-unlocked/blob/main/CONTRIBUTING.md). It covers where to report issues, how to identify the component that owns a change, and how K2 Unlocked handles pull requests and validation.
 
-Open a pull request from a task branch. Describe the behavior that changed, the evidence behind it, and the checks you ran. The repository owner reviews and merges pull requests to `main`.
+Open a pull request from a task branch. Describe the behavior that changed, the evidence behind it, and the checks you ran. Target `develop` for standalone changes and the dependency branch for stacked work.
+The repository owner reviews and merges development PRs, then promotes `develop`
+to `main` through a separate merge-commit PR for stable releases.
 
 ## Protocol changes
 

@@ -4,7 +4,7 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [develop, main]
 
 permissions:
   contents: read
@@ -37,7 +37,9 @@ jobs:
           for file in README.md CONTRIBUTING.md LICENSE .github/CODEOWNERS; do
             test -s "$file" || exit 1
           done
-          python3 -m json.tool .github/rulesets/main-protection.json >/dev/null
+          for file in .github/rulesets/*.json; do
+            python3 -m json.tool "$file" >/dev/null
+          done
           git show --format= --check HEAD
       - name: Run emulator regression tests
         if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
