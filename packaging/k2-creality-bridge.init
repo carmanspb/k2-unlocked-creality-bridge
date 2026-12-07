@@ -1,0 +1,49 @@
+#!/sbin/openrc-run
+
+description="K2 Unlocked Creality Bridge"
+
+# Optional overrides in /etc/conf.d/k2-creality-bridge. Keep paths space-free.
+# Use lan-only for local Creality Print access without a Cloud connection.
+: "${bridge_mode:=run}"
+: "${bridge_cpu:=0}"
+: "${bridge_binary:=/usr/lib/k2-unlocked/creality-bridge/creality-bridge}"
+: "${bridge_config:=/mnt/UDISK/.k2-unlocked/printer_data/config/printer/creality-bridge/creality-bridge.json}"
+: "${bridge_logs:=/var/log/k2-unlocked/creality-bridge}"
+
+command="/usr/bin/taskset"
+command_args="-c $bridge_cpu $bridge_binary -config $bridge_config -$bridge_mode"
+command_user="creality-bridge:creality-bridge"
+output_log="$bridge_logs/creality-bridge.log"
+error_log="$output_log"
+umask="0077"
+supervisor="supervise-daemon"
+respawn_delay=10
+respawn_max=3
+respawn_period=120
+retry="TERM/10/KILL/2"
+
+depend() {
+    need localmount k2-provision
+    use k2-storage
+    after net k2-moonraker k2-camera
+}
+
+start_pre() {
+    case "$bridge_mode" in
+        run|lan-only) ;;
+        *)
+            eerror "bridge_mode must be run or lan-only."
+            return 1
+            ;;
+    esac
+    if ! mountpoint -q /mnt/UDISK; then
+        eerror "Mount persistent storage at /mnt/UDISK before starting Creality Bridge."
+        return 1
+    fi
+    if [ ! -x "$command" ] || [ ! -x "$bridge_binary" ] || [ ! -s "$bridge_config" ]; then
+        eerror "Creality Bridge requires taskset, $bridge_binary and $bridge_config."
+        return 1
+    fi
+    mkdir -p "${bridge_logs%/*}" || return 1
+    checkpath --directory --mode 0750 --owner "$command_user" "$bridge_logs"
+}

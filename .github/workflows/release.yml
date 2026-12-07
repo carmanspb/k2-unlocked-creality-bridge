@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Reviewed release tag (vX.Y.Z)
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Assemble Creality Bridge payload
+        run: |
+          mkdir -p payload/runtime release-assets
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o payload/runtime/creality-bridge ./cmd/creality-bridge
+          readelf -h payload/runtime/creality-bridge | grep -E 'Machine:.*ARM'
+          cp packaging/k2-creality-bridge.init payload/
+          cp LICENSE payload/
+          tar -C payload -czf release-assets/k2-unlocked-creality-bridge.tar.gz .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: component-release
+          path: release-assets
+
+  publish:
+    needs: package
+    permissions:
+      contents: write
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/publish-component-release.yml@main
+    with:
+      version: ${{ inputs.version }}
+      base-branch: main
+      architecture: armv7
