@@ -15,9 +15,8 @@ The repository owner reviews and applies the rulesets after the workflows are av
 The owner access ruleset reserves branch updates for administrators. The separate
 PR and required-check rulesets apply to administrators as well.
 
-Continue using the existing release preparation workflow until the coordinated
-candidate workflow is installed. Its source branch restrictions are independent
-of these branch protection checks.
+Use [component candidate preparation](component-candidates.md) to select the
+release channel and prepare verified inputs for centralized dependency review.
 
 The stable ruleset accepts checks on the reviewed development head without
 requiring `main` to be merged back into `develop` after each promotion. Keep

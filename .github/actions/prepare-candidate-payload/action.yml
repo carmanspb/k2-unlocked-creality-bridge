@@ -1,0 +1,23 @@
+name: Build component candidate payload
+description: Assemble the Bridge payload without publishing a release
+inputs:
+  version:
+    description: Selected release tag
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
+      with:
+        go-version: '1.26.x'
+        cache: true
+    - name: Assemble Creality Bridge payload
+      shell: bash
+      run: |
+        mkdir -p payload/runtime release-assets
+        CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+          go build -trimpath -buildvcs=false -o payload/runtime/creality-bridge ./cmd/creality-bridge
+        readelf -h payload/runtime/creality-bridge | grep -E 'Machine:.*ARM'
+        cp packaging/k2-creality-bridge.init payload/
+        cp LICENSE payload/
+        tar -C payload -czf release-assets/k2-unlocked-creality-bridge.tar.gz .
