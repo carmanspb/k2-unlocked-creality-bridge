@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -9,7 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Check build inputs
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@d5493744770a939f13eafe9dd0cdf8094eae9686
+
   repository-checks:
+    needs: changes
+    if: always() && !cancelled()
     name: Repository checks
     runs-on: ubuntu-latest
     steps:
@@ -24,12 +40,15 @@ jobs:
           python3 -m json.tool .github/rulesets/main-protection.json >/dev/null
           git show --format= --check HEAD
       - name: Run emulator regression tests
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: python3 -m unittest discover -s tests
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         with:
           go-version: '1.26.x'
-          cache: false
+          cache: true
       - name: Test and build the Go service
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: |
           go test ./...
           go vet ./...
