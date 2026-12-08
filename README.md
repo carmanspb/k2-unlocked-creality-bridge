@@ -32,6 +32,11 @@ The service requires an explicit `cloud.mqtt_transport` setting. Use `tcp` for t
 
 ## Service configuration
 
+On K2 Unlocked, OpenRC routes Creality Bridge stdout and stderr to the
+rotating RAM-backed system log, `/var/log/messages`, under the
+`k2-creality-bridge` tag. Filter the log by tag when troubleshooting. The
+service no longer writes a separate `creality-bridge.log` file.
+
 Keep the configuration and state directory stable across service restarts. Changes to the JSON take effect when the process restarts. Run the same `-config … -run` command from your service manager.
 
 The bridge discovers the chamber heater from Moonraker’s heater configuration, detects CFS from the backend box inventory and reads speed and flow limits from the backend’s `_K2_OVERRIDE_LIMITS` macro settings.
