@@ -1,0 +1,25 @@
+{
+  "printer": {
+    "model": "",
+    "mac": "",
+    "firmware_version": "",
+    "camera_base_url": "http://127.0.0.1:1984",
+    "timelapse_root": "timelapse",
+    "media_port": 17128,
+    "backend_profile": "k2-unlocked"
+  },
+  "lan": {
+    "bind": "",
+    "http_bind": "127.0.0.1",
+    "http_port": 8081,
+    "discovery": true,
+    "camera": true
+  },
+  "cloud": {
+    "region": "global",
+    "tk_file": "/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/RespberryKey.tk",
+    "mqtt_transport": "tcp"
+  },
+  "state_directory": "/mnt/UDISK/.k2-unlocked/system/creality-bridge-state",
+  "moonraker_url": "http://127.0.0.1:7125"
+}

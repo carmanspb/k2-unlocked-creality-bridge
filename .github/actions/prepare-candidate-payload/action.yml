@@ -21,7 +21,7 @@ runs:
         CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
           go build -trimpath -buildvcs=false -o payload/runtime/creality-bridge ./cmd/creality-bridge
         readelf -h payload/runtime/creality-bridge | grep -E 'Machine:.*ARM'
-        cp packaging/k2-creality-bridge.init payload/
+        cp packaging/k2-creality-bridge.init packaging/creality-bridge.json payload/
         cp LICENSE payload/
         : "${SOURCE_DATE_EPOCH:?Expected the selected source timestamp}"
         tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
