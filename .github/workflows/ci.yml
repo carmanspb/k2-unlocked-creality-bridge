@@ -2,18 +2,47 @@ name: CI
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [develop, main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: bridge-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Check build inputs
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@ad492d52bcbd45eae2b3511604d1023654824ae1
+        with:
+          ignored-paths: |
+            .github/workflows/*
+            .github/rulesets/*
+            .github/actions/prepare-candidate-payload/*
+            .github/ISSUE_TEMPLATE/*
+            .github/CODEOWNERS
+            .github/pull_request_template.md
+            release-metadata.json
+
   repository-checks:
+    needs: changes
+    if: always() && !cancelled()
     name: Repository checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - name: Check repository files and ruleset JSON
@@ -21,15 +50,20 @@ jobs:
           for file in README.md CONTRIBUTING.md LICENSE .github/CODEOWNERS; do
             test -s "$file" || exit 1
           done
-          python3 -m json.tool .github/rulesets/main-protection.json >/dev/null
+          for file in .github/rulesets/*.json; do
+            python3 -m json.tool "$file" >/dev/null
+          done
           git show --format= --check HEAD
       - name: Run emulator regression tests
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: python3 -m unittest discover -s tests
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         with:
           go-version: '1.26.x'
-          cache: false
+          cache: true
       - name: Test and build the Go service
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: |
           go test ./...
           go vet ./...
