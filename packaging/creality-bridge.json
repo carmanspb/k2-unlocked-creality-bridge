@@ -10,7 +10,6 @@
   },
   "lan": {
     "bind": "",
-    "http_bind": "127.0.0.1",
     "http_port": 8081,
     "discovery": true,
     "camera": true
