@@ -7,7 +7,7 @@ description="K2 Unlocked Creality Bridge"
 : "${bridge_mode:=run}"
 : "${bridge_cpu:=0}"
 : "${bridge_binary:=/usr/lib/k2-unlocked/creality-bridge/creality-bridge}"
-: "${bridge_config:=/mnt/UDISK/.k2-unlocked/printer_data/config/printer/creality-bridge/creality-bridge.json}"
+: "${bridge_config:=/mnt/UDISK/.k2-unlocked/printer_data/config/creality-bridge/creality-bridge.json}"
 
 command="/usr/bin/taskset"
 command_args="-c $bridge_cpu $bridge_binary -config $bridge_config -$bridge_mode"
