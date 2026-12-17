@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
@@ -103,12 +104,29 @@ func followPrinterLAN(events *os.File, address func() string, start func(string)
 			}
 		}()
 		var buf [4096]byte
+		var retry time.Duration
 		for {
-			if _, err := events.Read(buf[:]); err != nil && !errors.Is(err, syscall.ENOBUFS) {
+			_, err := events.Read(buf[:])
+			if err != nil && !errors.Is(err, syscall.ENOBUFS) && !errors.Is(err, os.ErrDeadlineExceeded) {
 				return
 			}
 			if err := update(); err != nil {
-				slog.Warn("Unable to rebind Creality Print after a network change")
+				// A busy port becoming available produces no address event.
+				// Bound the backoff and keep shutdown interruptible via Close.
+				if retry == 0 {
+					slog.Warn("Creality Print could not bind after a network change, retrying")
+					retry = time.Second
+				} else {
+					retry = min(2*retry, 30*time.Second)
+				}
+				if events.SetReadDeadline(time.Now().Add(retry)) != nil {
+					return
+				}
+			} else if retry != 0 {
+				retry = 0
+				if events.SetReadDeadline(time.Time{}) != nil {
+					return
+				}
 			}
 		}
 	}()

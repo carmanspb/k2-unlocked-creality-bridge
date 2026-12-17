@@ -138,3 +138,57 @@ func TestPrinterProxyHTTP(t *testing.T) {
 		t.Fatal(err, info)
 	}
 }
+
+func TestPrinterLANRetriesBusyPortWithoutAnotherEvent(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	address := busy.Addr().String()
+	attempts := make(chan error, 4)
+	var ready atomic.Bool
+	stop, err := followPrinterLAN(r, func() string {
+		if ready.Load() {
+			return "127.0.0.1"
+		}
+		return ""
+	}, func(string) (func(), error) {
+		l, err := net.Listen("tcp4", address)
+		attempts <- err
+		if err != nil {
+			return nil, err
+		}
+		return func() { l.Close() }, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	ready.Store(true)
+	if _, err = w.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-attempts:
+		if err == nil {
+			t.Fatal("test port was free")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missed address event")
+	}
+	busy.Close()
+	select {
+	case err := <-attempts:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("listener never retried after port release")
+	}
+}
