@@ -46,7 +46,8 @@ region = global
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfg.Cloud.TKFile, []byte("\ufeffExported key\r\nexample.part.key\r\n"), 0600); err != nil {
+	keyPath := filepath.Join(cfg.keyDirectory, "My printer (2).Tk")
+	if err := os.WriteFile(keyPath, []byte("\ufeffExported key\r\nexample.part.key\r\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
@@ -101,7 +102,7 @@ region = global
 	if err != nil || strings.Contains(string(data), "example.part.key") {
 		t.Fatal("failed to read credentials or original TK key was retained")
 	}
-	if err := os.Remove(cfg.Cloud.TKFile); err != nil {
+	if err := os.Remove(keyPath); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Printer.Model = "F008"

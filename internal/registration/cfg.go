@@ -40,9 +40,6 @@ func parseCFG(data []byte, cfg *Config) error {
 			return fmt.Errorf("line %d: %w", i+1, err)
 		}
 	}
-	if cfg.Cloud.TKFile == "" {
-		cfg.Cloud.TKFile = "RespberryKey.tk"
-	}
 	return nil
 }
 

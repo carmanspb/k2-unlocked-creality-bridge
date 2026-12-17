@@ -15,9 +15,11 @@ Keep the file out of Git, logs, and issue attachments.
 
 ## Register the bridge
 
-Place the exported file beside `creality-bridge.cfg` as `RespberryKey.tk`.
-The spelling matches the exported filename. If you use another filename, set
-`tk_file` under `[cloud]`. Keep the file readable by the Bridge service account.
+Place one exported `.tk` file beside `creality-bridge.cfg`. Any filename works,
+including uppercase `.TK`. Bridge ignores subdirectories and symbolic links.
+If several keys are present, move the others out of the folder before registering.
+Keep the file readable by the Bridge service account. Legacy JSON configurations
+still use the explicit `cloud.tk_file` path.
 Anyone with access to the shared configuration directory may be able to read it.
 
 Run the following as the Bridge service account on K2 Unlocked.

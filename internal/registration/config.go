@@ -15,6 +15,7 @@ import (
 
 // Config describes the device identity and the local paths used for registration.
 type Config struct {
+	keyDirectory  string        // CFG registration discovers a key only when no credentials exist.
 	LAN           LANConfig     `json:"lan"`
 	Printer       PrinterConfig `json:"printer"`
 	Cloud         CloudConfig   `json:"cloud"`
@@ -90,6 +91,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if strings.EqualFold(filepath.Ext(path), ".cfg") {
 		err = parseCFG(data, &cfg)
+		cfg.keyDirectory = filepath.Dir(path)
+		// Earlier CFG templates included a fixed filename. Only JSON uses it now.
+		cfg.Cloud.TKFile = ""
 	} else {
 		err = parseLegacyJSON(data, &cfg)
 	}
@@ -104,7 +108,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	cfg.Printer.Controls.BackendProfile = cfg.Printer.BackendProfile
 	base := filepath.Dir(path)
-	if !filepath.IsAbs(cfg.Cloud.TKFile) {
+	if cfg.keyDirectory == "" && !filepath.IsAbs(cfg.Cloud.TKFile) {
 		cfg.Cloud.TKFile = filepath.Join(base, cfg.Cloud.TKFile)
 	}
 	if !filepath.IsAbs(cfg.StateDir) {
@@ -158,8 +162,11 @@ func (cfg Config) validate() error {
 	if apiHost(cfg.Cloud.Region) == "" {
 		return errors.New("cloud.region must be global or cn")
 	}
-	if strings.TrimSpace(cfg.Cloud.TKFile) == "" || strings.TrimSpace(cfg.StateDir) == "" {
-		return errors.New("cloud.tk_file and state_directory are required")
+	if cfg.keyDirectory == "" && strings.TrimSpace(cfg.Cloud.TKFile) == "" {
+		return errors.New("cloud.tk_file is required for JSON configuration")
+	}
+	if strings.TrimSpace(cfg.StateDir) == "" {
+		return errors.New("state_directory is required")
 	}
 	if cfg.Cloud.MQTTTransport != "" && cfg.Cloud.MQTTTransport != "tcp" && cfg.Cloud.MQTTTransport != "tls" {
 		return errors.New("cloud.mqtt_transport must be tcp or tls")

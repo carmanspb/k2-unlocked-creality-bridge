@@ -14,7 +14,7 @@ func loadTestCFG(t *testing.T, data string) (Config, error) {
 		t.Fatal(err)
 	}
 	cfg, err := LoadConfig(path)
-	if err == nil && cfg.Cloud.TKFile != filepath.Join(filepath.Dir(path), "RespberryKey.tk") {
+	if err == nil && (cfg.keyDirectory != filepath.Dir(path) || cfg.Cloud.TKFile != "") {
 		t.Fatal("key path must follow config")
 	}
 	return cfg, err
@@ -68,5 +68,36 @@ download_hosts=one.example, two.example
 		if _, err := loadTestCFG(t, base+bad); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("expected safe error for %q", bad)
 		}
+	}
+}
+
+func TestCFGKeyDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{keyDirectory: dir}
+	path := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("key.tk.bak")
+	if err := os.Mkdir(path("nested.tk"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("nested.tk/unused.tk")
+	if err := os.Symlink(path("key.tk.bak"), path("linked.tk")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.registrationKeyPath(); err == nil {
+		t.Fatal("accepted a non-regular or nested key")
+	}
+	write("export.TK")
+	if got, err := cfg.registrationKeyPath(); err != nil || got != path("export.TK") {
+		t.Fatalf("single key: %q, %v", got, err)
+	}
+	write("other.tk")
+	if got, err := cfg.registrationKeyPath(); err == nil || got != "" || !strings.Contains(err.Error(), "multiple") || strings.Contains(err.Error(), "other.tk") {
+		t.Fatal("expected ambiguous key rejection without filenames")
 	}
 }
