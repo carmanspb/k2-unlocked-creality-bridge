@@ -15,6 +15,7 @@ import (
 
 // Config describes the device identity and the local paths used for registration.
 type Config struct {
+	keyDirectory  string        // CFG registration discovers a key only when no credentials exist.
 	LAN           LANConfig     `json:"lan"`
 	Printer       PrinterConfig `json:"printer"`
 	Cloud         CloudConfig   `json:"cloud"`
@@ -83,18 +84,28 @@ var mediaRootPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var macPattern = regexp.MustCompile(`^[0-9A-Fa-f]{12}$`)
 
 func LoadConfig(path string) (Config, error) {
+	return loadConfig(path, os.Getenv("K2_BRIDGE_MODEL"), os.ReadFile)
+}
+
+func loadConfig(path, factoryModel string, readFile func(string) ([]byte, error)) (Config, error) {
 	var cfg Config
 	data, err := readRegularFile(path, false)
 	if err != nil {
 		return cfg, errors.New("could not read configuration file")
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&cfg); err != nil {
-		return Config{}, errors.New("invalid configuration JSON or unknown setting")
+	if strings.EqualFold(filepath.Ext(path), ".cfg") {
+		err = parseCFG(data, &cfg)
+		cfg.keyDirectory = filepath.Dir(path)
+		// Earlier CFG templates included a fixed filename. Only JSON uses it now.
+		cfg.Cloud.TKFile = ""
+		if err == nil && cfg.Printer.BackendProfile == "k2-unlocked" {
+			cfg.printerDefaults(factoryModel, readFile)
+		}
+	} else {
+		err = parseLegacyJSON(data, &cfg)
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return Config{}, errors.New("configuration must contain one JSON object")
+	if err != nil {
+		return Config{}, err
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -104,7 +115,7 @@ func LoadConfig(path string) (Config, error) {
 	}
 	cfg.Printer.Controls.BackendProfile = cfg.Printer.BackendProfile
 	base := filepath.Dir(path)
-	if !filepath.IsAbs(cfg.Cloud.TKFile) {
+	if cfg.keyDirectory == "" && !filepath.IsAbs(cfg.Cloud.TKFile) {
 		cfg.Cloud.TKFile = filepath.Join(base, cfg.Cloud.TKFile)
 	}
 	if !filepath.IsAbs(cfg.StateDir) {
@@ -113,11 +124,23 @@ func LoadConfig(path string) (Config, error) {
 	return cfg, nil
 }
 
+func parseLegacyJSON(data []byte, cfg *Config) error {
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(cfg); err != nil {
+		return errors.New("invalid configuration JSON or unknown setting")
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("configuration must contain one JSON object")
+	}
+	return nil
+}
+
 func (cfg Config) validate() error {
 	if cfg.LAN.Bind != "" {
 		ip, err := netip.ParseAddr(cfg.LAN.Bind)
-		if err != nil || !ip.Is4() || (!ip.IsPrivate() && !ip.IsLoopback()) {
-			return errors.New("lan.bind must be a private or loopback IPv4 address")
+		if cfg.LAN.Bind != AutoBind && (err != nil || !ip.Is4() || (!ip.IsPrivate() && !ip.IsLoopback())) {
+			return errors.New("lan.bind must be auto or a private or loopback IPv4 address")
 		}
 		if cfg.LAN.HTTPPort < 0 || cfg.LAN.HTTPPort > 65535 {
 			return errors.New("lan.http_port must be 1..65535 when set")
@@ -146,8 +169,11 @@ func (cfg Config) validate() error {
 	if apiHost(cfg.Cloud.Region) == "" {
 		return errors.New("cloud.region must be global or cn")
 	}
-	if strings.TrimSpace(cfg.Cloud.TKFile) == "" || strings.TrimSpace(cfg.StateDir) == "" {
-		return errors.New("cloud.tk_file and state_directory are required")
+	if cfg.keyDirectory == "" && strings.TrimSpace(cfg.Cloud.TKFile) == "" {
+		return errors.New("cloud.tk_file is required for JSON configuration")
+	}
+	if strings.TrimSpace(cfg.StateDir) == "" {
+		return errors.New("state_directory is required")
 	}
 	if cfg.Cloud.MQTTTransport != "" && cfg.Cloud.MQTTTransport != "tcp" && cfg.Cloud.MQTTTransport != "tls" {
 		return errors.New("cloud.mqtt_transport must be tcp or tls")

@@ -83,7 +83,7 @@ Supported controllers can also supply the optional `cfsList[].materialBinStatus`
 | `totalTime`, `leftTime`, `progress` | Drying duration, remaining time, and progress fields. Time units and progress scale are unverified. |
 | `mode`, `autoDryEnable`, `autoHumidityEnable`, `humidityFanOn` | Controller mode and automatic drying, humidity control, and fan fields. The full code sets are unverified. |
 
-The box also reports `drierState` independently of the optional bin records. Its code meanings still need validation. A PC compatibility test sent `cfsTemp:30` and a separate `boxsInfo` temperature alias. The app displayed humidity only. Chamber temperature belongs to a separate printer message. Dryer command names such as `dryBox`, `autoDry`, `autoHum`, and `dryPause` are known, but their request values and outcomes are still unverified.
+The box also reports `drierState` independently of the optional bin records. Treat this value as an opaque controller code. Chamber temperature belongs to a separate printer message. Dryer command names such as `dryBox`, `autoDry`, `autoHum`, and `dryPause` are known, but their request values and outcomes are still unverified.
 
 ## Slot readings and refill groups
 
@@ -95,7 +95,7 @@ The box also reports `drierState` independently of the optional bin records. Its
 {"autoRefill":1,"same_material":[["PLA","#FFFF0000",["T1A","T1D"],"PLA"]]}
 ```
 
-The four entries are the material key, color, slot ID array, and material type. This message reports settings and grouping. The conditions and timing for a physical spool change still need validation.
+The four entries are the material key, color, slot ID array, and material type. This message reports settings and grouping. This flag alone cannot predict when a physical spool change will occur.
 
 ## Read or edit a slot
 
@@ -130,28 +130,27 @@ The detail includes `cId`, `editStatus`, and the material fields below. The edit
 | Enable automatic refill | `{"method":"set","params":{"autoRefill":1}}` |
 | Disable automatic refill | `{"method":"set","params":{"autoRefill":0}}` |
 
-RFID and feed requests have acknowledgments and later state changes. Inventory shows attachment, selection, and RFID state. `feedState` reports activity. A terminal activity code can also follow cleanup after failure, so it does not by itself establish successful loading. Slot edits, refill changes, and filament operations have PC coverage. Full physical backend behavior and all app views still need validation.
+RFID and feed requests have acknowledgments and later state changes. Inventory shows attachment, selection, and RFID state. `feedState` reports activity. A terminal activity code can also follow cleanup after failure, so it does not by itself establish successful loading. Slot edits, refill changes, and filament operations have PC coverage. Check the backend readback for actual slot state.
 
 For print-time assignment payloads, see [Start a local print](print-files.md#start-a-local-print).
 
 ## Follow the reply and state change
 
-| Operation | Correlated reply | Observed or PC-tested follow-up |
-| --- | --- | --- |
-| Inventory | Stock inventory is data-only. TK adds `code:0` and a `result` copy of the inventory fields. | Inventory attributes show box humidity, slot colors and levels, the selected slot, and automatic-refill state. The app displayed the simulated colors, levels, and humidity. |
-| Slot details | Stock returns the detail fields directly. TK adds `code:0` and a `result` copy. | PC tests checked the returned ID against the requested slot. The app sent the detail query. |
-| Edit material | Control acknowledgment | PC tests exercised a complete eight-field update, followed by a detail read that reflected the new fields. |
-| RFID refresh | Control acknowledgment | PC app tests showed the slot enter an activity state, then return to idle. That transition confirms the fixture lifecycle. A new physical tag value requires a subsequent RFID reading. |
-| Load or unload | Control acknowledgment | PC tests showed load selecting the slot and unload clearing the selection. `feedState` is activity, while the inventory reports the resulting selection. |
-| Refill toggle | Control acknowledgment | PC tests checked a later `autoRefill` attribute and the next inventory reply. A configuration update is separate from the eventual spool swap. |
+| Operation | What to read after the acknowledgment |
+| --- | --- |
+| Inventory or detail | Compare the slot ID, material, level and selection with the requested inventory. |
+| Edit material | Read the slot again to check the edited fields. |
+| RFID refresh | Read the tag again after the slot returns to idle. |
+| Load or unload | Check the selected slot in inventory. `feedState` reports activity. |
+| Refill toggle | Check the `autoRefill` attribute and next inventory reply. |
 
-The PC app settings query returned the fields below. Its TK reply also included `code:0` and a `result` copy.
+Example settings payload before the TK envelope adds `code` and `result`
 
 ```json
 {"autoRefill":1,"cAutoFeed":0,"cSelfTest":0,"cAutoUpdateFilament":0,"cfsName":"MF003"}
 ```
 
-PC tests exercised integer 0/1 requests for `cAutoFeed` and `cSelfTest`. The settings fields describe distinct options. They do not establish dryer support.
+Use integer 0 or 1 for `cAutoFeed` and `cSelfTest`. The settings fields describe distinct options. They do not establish dryer support.
 
 ## Native Moonraker inventory
 
@@ -161,7 +160,7 @@ The native inventory provides box humidity and optional box temperature, per-slo
 
 Slot details, RFID refresh, and load/unload use the shared native CFS API through Moonraker. Cloud acknowledges an accepted submission. Inventory reports the resulting slot selection independently. The API supplies a topology value with each new operation and a revision for each profile update, so a stale update fails instead of overwriting a changed slot.
 
-RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. The PC emulator used slot `state:1` while a simulated read was pending and returned it to `0` afterward. The bridge reproduces this transition when a physical slot supplies `rfid_refresh_active`, as the PC emulator does. The app’s display and any separate meaning for `rfidState` still need verification.
+RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. The PC emulator used slot `state:1` while a simulated read was pending and returned it to `0` afterward. The bridge reproduces this transition when a physical slot supplies `rfid_refresh_active`, as the PC emulator does. Treat `rfidState` as a raw backend value.
 
 The PC emulator mirrors the reference slot editor and returns its nozzle range, pressure advance, and edit status. Edits to the nozzle range and pressure advance round-trip when the backend profile advertises all three fields. Native profile edits support material, name, brand, and RGB color. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
 

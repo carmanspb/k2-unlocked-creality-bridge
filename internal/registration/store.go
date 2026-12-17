@@ -27,15 +27,22 @@ func openFile(path string, flags int, mode os.FileMode) (*os.File, error) {
 	return os.OpenFile(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, mode)
 }
 
-func lockDirectory(path string) (func(), error) {
+func ensurePrivateDirectory(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
-		return nil, errors.New("could not create registration state directory")
+		return errors.New("could not create registration state directory")
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("registration state directory must be a private directory")
+		return errors.New("registration state directory must be a private directory")
 	}
 
+	return nil
+}
+
+func lockDirectory(path string) (func(), error) {
+	if err := ensurePrivateDirectory(path); err != nil {
+		return nil, err
+	}
 	lock, err := openFile(filepath.Join(path, "registration.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, errors.New("could not open registration lock")

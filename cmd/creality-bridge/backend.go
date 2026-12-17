@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -16,7 +17,7 @@ import (
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
 
 type moonraker struct {
-	lan     *lanService
+	lan     atomic.Pointer[lanService]
 	baseURL string
 	client  *http.Client
 }

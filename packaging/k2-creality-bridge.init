@@ -4,10 +4,10 @@ description="K2 Unlocked Creality Bridge"
 
 # Optional overrides in /etc/conf.d/k2-creality-bridge. Keep paths space-free.
 # Use lan-only for local Creality Print access without a Cloud connection.
-: "${bridge_mode:=run}"
+: "${bridge_mode:=managed}"
 : "${bridge_cpu:=0}"
 : "${bridge_binary:=/usr/lib/k2-unlocked/creality-bridge/creality-bridge}"
-: "${bridge_config:=/mnt/UDISK/.k2-unlocked/printer_data/config/creality-bridge/creality-bridge.json}"
+: "${bridge_config:=/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg}"
 
 command="/usr/bin/taskset"
 command_args="-c $bridge_cpu $bridge_binary -config $bridge_config -$bridge_mode"
@@ -23,14 +23,14 @@ retry="TERM/10/KILL/2"
 
 depend() {
     need localmount k2-application-settings syslog
-    after net k2-moonraker k2-camera
+    after net k2-network k2-moonraker k2-camera
 }
 
 start_pre() {
     case "$bridge_mode" in
-        run|lan-only) ;;
+        managed|run|lan-only) ;;
         *)
-            eerror "bridge_mode must be run or lan-only."
+            eerror "bridge_mode must be managed, run or lan-only."
             return 1
             ;;
     esac
@@ -41,6 +41,17 @@ start_pre() {
     if [ ! -x "$command" ] || [ ! -x "$bridge_binary" ] || [ ! -s "$bridge_config" ]; then
         eerror "Creality Bridge requires taskset, $bridge_binary and $bridge_config."
         return 1
+    fi
+    # Read only the model while OpenRC has access to K2 System. Never
+    # parse the editable CFG or touch credentials as root.
+    K2_BRIDGE_MODEL=$("$bridge_binary" -factory-model) || K2_BRIDGE_MODEL=""
+    export K2_BRIDGE_MODEL
+    if [ "$bridge_mode" = managed ]; then
+        # Inherit the touchscreen group only on the control socket. The
+        # Bridge process keeps its own primary group and private state.
+        local runtime=/run/k2-unlocked/creality-bridge
+        checkpath --directory --owner creality-bridge:touchscreen --mode 0710 "$runtime" || return 1
+        chmod 2710 "$runtime" || return 1
     fi
     return 0
 }

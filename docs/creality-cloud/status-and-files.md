@@ -30,7 +30,7 @@ The bridge polls Moonraker for Cloud status after the Creality Cloud MQTT connec
 
 The stock K2 `cfsList` result carries accessory, rack, and material information. For files, `get pFileList` takes an integer page number. Observed replies include `pFileList`, `page_size`, and `total_page`. Each entry includes `file_create_time`, `file_size`, `name`, `path`, and `thumbnail`.
 
-The TK plugin-style file list uses `get reqGcodeFile`. Its integer argument packs the origin in the upper 16 bits and a zero-based page in the lower 16 bits. Local files use origin zero and up to five entries per page. The result uses `retGcodeFileInfo` with `tf`, `fileinfo`, and `pageindex`. The `fileinfo` string contains records of the form `/local:<name>:<size>:<modified>;`. This format has local test coverage. App acceptance of this variant still needs validation.
+The TK plugin-style file list uses `get reqGcodeFile`. Its integer argument packs the origin in the upper 16 bits and a zero-based page in the lower 16 bits. Local files use origin zero and up to five entries per page. The result uses `retGcodeFileInfo` with `tf`, `fileinfo`, and `pageindex`. The `fileinfo` string contains records of the form `/local:<name>:<size>:<modified>;`. This format has local test coverage. Client support for this variant varies by profile.
 
 For example, this TK plugin-style request asks for local origin zero and page zero.
 
@@ -46,6 +46,6 @@ The data portion of the reply can include the following property. The semicolon 
 
 See [Print files and thumbnails](print-files.md) for the stock page object and the separate paths for file content and preview images.
 
-## Reporting behavior exercised on the PC
+## Status after reconnect
 
 For TK reporting, a successful publication advances the last-reported baseline. A reconnect starts with a fresh snapshot. Missing or invalid readings do not become zero values. The stock numbered telemetry format uses application responses in addition to its MQTT transport behavior. See [Sessions and MQTT topics](session.md) for the topic and QoS differences.

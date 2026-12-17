@@ -33,7 +33,23 @@ func newTestConfig(t *testing.T) Config {
 }
 
 func TestRegisterAndReuse(t *testing.T) {
-	cfg := newTestConfig(t)
+	cfg, err := loadTestCFG(t, `[bridge]
+state_directory = private
+[printer]
+model = K2 Plus
+mac = 020000000001
+firmware_version = 1.1.8.0
+ip = 192.0.2.10
+[cloud]
+region = global
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(cfg.keyDirectory, "My printer (2).Tk")
+	if err := os.WriteFile(keyPath, []byte("\ufeffExported key\r\nexample.part.key\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		defer req.Body.Close()
@@ -86,8 +102,8 @@ func TestRegisterAndReuse(t *testing.T) {
 	if err != nil || strings.Contains(string(data), "example.part.key") {
 		t.Fatal("failed to read credentials or original TK key was retained")
 	}
-	if err := os.Remove(cfg.Cloud.TKFile); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("imported TK file was not removed")
 	}
 	cfg.Printer.Model = "F008"
 	cfg.Printer.IP = "192.0.2.11"
@@ -205,5 +221,59 @@ func TestMediaTokenStoreRestoresOnlyMatchingRegistration(t *testing.T) {
 	}
 	if store.Load() != "" {
 		t.Fatal("public token file was accepted")
+	}
+}
+
+func TestRegistrationCleanupAndDeletion(t *testing.T) {
+	cfg := newTestConfig(t)
+	cfg.keyDirectory = filepath.Dir(cfg.Cloud.TKFile)
+	path := cfg.Cloud.TKFile
+	orig, _ := os.Lstat(path)
+	data, _ := os.ReadFile(path)
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if removeImportedKey(path, orig, data) {
+		t.Fatal("deleted replacement key")
+	}
+	cfg.Cloud.TKFile = ""
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) { return nil, errors.New("offline") })}
+	if _, err := register(t.Context(), cfg, client); err == nil {
+		t.Fatal("unexpected import")
+	}
+	if st, err := RegistrationStatus(cfg); err != nil || st.Registered || st.KeyStatus != "available" {
+		t.Fatal(st, err)
+	}
+	if err := SaveModes(cfg, Modes{Print: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveCredentials(cfg, modelRegistration{Token: "synthetic"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateState(cfg.StateDir, mediaTokenFile, []byte("synthetic")); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := OpenSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DeleteRegistration(cfg) == nil {
+		t.Fatal("deleted during live session")
+	}
+	release()
+	if err := DeleteRegistration(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := RegistrationStatus(cfg); err != nil || st.Registered || st.KeyStatus != "available" {
+		t.Fatal(st, err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.StateDir, mediaTokenFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("media token retained")
+	}
+	if modes, err := LoadModes(cfg); err != nil || !modes.Print {
+		t.Fatal(modes, err)
 	}
 }
