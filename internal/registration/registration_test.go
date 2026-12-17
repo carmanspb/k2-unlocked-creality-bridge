@@ -33,7 +33,22 @@ func newTestConfig(t *testing.T) Config {
 }
 
 func TestRegisterAndReuse(t *testing.T) {
-	cfg := newTestConfig(t)
+	cfg, err := loadTestCFG(t, `[bridge]
+state_directory = private
+[printer]
+model = K2 Plus
+mac = 020000000001
+firmware_version = 1.1.8.0
+ip = 192.0.2.10
+[cloud]
+region = global
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.Cloud.TKFile, []byte("\ufeffExported key\r\nexample.part.key\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		defer req.Body.Close()

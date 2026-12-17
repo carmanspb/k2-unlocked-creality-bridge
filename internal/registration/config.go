@@ -88,13 +88,13 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return cfg, errors.New("could not read configuration file")
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&cfg); err != nil {
-		return Config{}, errors.New("invalid configuration JSON or unknown setting")
+	if strings.EqualFold(filepath.Ext(path), ".cfg") {
+		err = parseCFG(data, &cfg)
+	} else {
+		err = parseLegacyJSON(data, &cfg)
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return Config{}, errors.New("configuration must contain one JSON object")
+	if err != nil {
+		return Config{}, err
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -111,6 +111,18 @@ func LoadConfig(path string) (Config, error) {
 		cfg.StateDir = filepath.Join(base, cfg.StateDir)
 	}
 	return cfg, nil
+}
+
+func parseLegacyJSON(data []byte, cfg *Config) error {
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(cfg); err != nil {
+		return errors.New("invalid configuration JSON or unknown setting")
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("configuration must contain one JSON object")
+	}
+	return nil
 }
 
 func (cfg Config) validate() error {
