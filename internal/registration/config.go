@@ -84,6 +84,10 @@ var mediaRootPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var macPattern = regexp.MustCompile(`^[0-9A-Fa-f]{12}$`)
 
 func LoadConfig(path string) (Config, error) {
+	return loadConfig(path, os.Getenv("K2_BRIDGE_MODEL"), os.ReadFile)
+}
+
+func loadConfig(path, factoryModel string, readFile func(string) ([]byte, error)) (Config, error) {
 	var cfg Config
 	data, err := readRegularFile(path, false)
 	if err != nil {
@@ -94,6 +98,9 @@ func LoadConfig(path string) (Config, error) {
 		cfg.keyDirectory = filepath.Dir(path)
 		// Earlier CFG templates included a fixed filename. Only JSON uses it now.
 		cfg.Cloud.TKFile = ""
+		if err == nil && cfg.Printer.BackendProfile == "k2-unlocked" {
+			cfg.printerDefaults(factoryModel, readFile)
+		}
 	} else {
 		err = parseLegacyJSON(data, &cfg)
 	}
@@ -132,8 +139,8 @@ func parseLegacyJSON(data []byte, cfg *Config) error {
 func (cfg Config) validate() error {
 	if cfg.LAN.Bind != "" {
 		ip, err := netip.ParseAddr(cfg.LAN.Bind)
-		if err != nil || !ip.Is4() || (!ip.IsPrivate() && !ip.IsLoopback()) {
-			return errors.New("lan.bind must be a private or loopback IPv4 address")
+		if cfg.LAN.Bind != AutoBind && (err != nil || !ip.Is4() || (!ip.IsPrivate() && !ip.IsLoopback())) {
+			return errors.New("lan.bind must be auto or a private or loopback IPv4 address")
 		}
 		if cfg.LAN.HTTPPort < 0 || cfg.LAN.HTTPPort > 65535 {
 			return errors.New("lan.http_port must be 1..65535 when set")

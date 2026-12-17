@@ -1,16 +1,18 @@
 # Creality Print LAN for K2 Plus
 
-Set the printer's private IPv4 address in `creality-bridge.cfg`. For example,
+For desktop client instructions see [Connect your printer to Creality Print](connect.md).
+On the printer, the [packaged defaults](../configuration.md) handle network selection.
+For PC testing only, pin the emulator to a private address on your test host.
 
 ```ini
 [lan]
 bind = 192.168.1.25
 http_port = 8081
 discovery = true
-camera = true
+camera = false
 ```
 
-Turn on Creality Print in [managed mode](../operating-modes.md). Use `-lan-only` for
+Use `-lan-only` for
 standalone testing without Cloud credentials. Disable `camera` and set `discovery_only = true`
 to limit Print to discovery and `/info`. For monitoring without uploads or
 controls, remove `discovery_only` and set `read_only = true`. The desktop client

@@ -13,7 +13,7 @@ Send one ASCII command terminated by a newline per Unix stream connection. Bridg
 | Command | Effect |
 | --- | --- |
 | `status` | Read active features, saved registration and key availability. |
-| `print.on` | Start configured LAN listeners and discovery. Requires a bind address. |
+| `print.on` | Start configured LAN listeners and discovery. Waits for a private LAN address in automatic mode. |
 | `print.off` | Close Print listeners and disconnect local viewers. |
 | `cloud.on` | Acquire the saved session, open configured media access and start the MQTT worker. |
 | `cloud.off` | Stop Cloud workers and media access while retaining credentials. |
@@ -42,7 +42,7 @@ After a timeout, read status before repeating an action. The control protocol ex
 | Interface | Operation |
 | --- | --- |
 | mDNS UDP 5353 | Reply to service enumeration with `_creality._tcp.local.` when discovery is enabled. |
-| HTTP `GET /info` | Printer identity. The packaged CFG uses TCP 8081. Omitting `http_port` selects 80. |
+| HTTP `GET /info` | Printer identity. On the printer nginx forwards port 80 to 127.0.0.1:8081. Omitting `http_port` selects 80. |
 | HTTP `POST /upload/{name}` | Upload multipart G-code using the `file` field. |
 | HTTP `GET /downloads/thumbnail/{file}`, `GET /downloads/humbnail/{file}` | File thumbnails and timelapse covers. Both spellings are supported. |
 | HTTP `GET /downloads/original/current_print_image.png` | Current job preview. |

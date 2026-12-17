@@ -1,20 +1,19 @@
-# Configure Creality Bridge
+# Packaged defaults and PC testing
 
-## Set up your printer
+## Printer startup
 
-1. Edit `printer_data/config/k2-unlocked-services/creality-bridge.cfg` on the printer. Enter the printer model, MAC address without separators and firmware version. The [packaged template](../packaging/creality-bridge.cfg) shows the full settings.
-2. For local printing, enter the printer's private IPv4 address as `bind` under `[lan]`. For Cloud only, remove the entire `[lan]` section. Keep the printer on a trusted network.
-3. Open **Software → Creality Bridge** on the touchscreen. Turn on **Creality Bridge**. Restart Bridge after editing the CFG so it reads your changes.
+The [packaged CFG](../packaging/creality-bridge.cfg) ships without a printer identity or fixed IP. Installation places it in `printer_data/config/k2-unlocked-services/`. The packaged service needs no manual settings for local discovery or registration.
 
-| Switch | What it controls |
-| --- | --- |
-| Creality Bridge | Starts the service and enables it at boot. Turning it off stops the service and keeps your feature choices. |
-| Creality Print | Allows local discovery, file uploads, monitoring and printer controls. Starts on by default when a LAN address is configured. |
-| Creality Cloud | Connects to Creality Cloud and starts configured media features. Starts off by default, even with existing credentials. |
+- OpenRC asks K2 System for `factory.model` before dropping privileges. The helper reads no user configuration. The service receives the validated model in `K2_BRIDGE_MODEL`.
+- Bridge uses the Ethernet MAC, falling back to Wi-Fi when Ethernet is unavailable. Choosing the identity independently of the active connection prevents a route change from changing the registration.
+- Bridge reads `/etc/k2-unlocked/firmware-version`. Images without a version file report `K2 Unlocked`.
+- The packaged `[lan]` section enables automatic address selection. nginx proxies HTTP from port 80 to loopback port 8081. WebSocket, local camera signaling and discovery follow the active private IPv4 address on Ethernet or Wi-Fi. The service listens for network changes only while Print is enabled.
 
-For remote access, [download a registration key](creality-cloud/registration.md). Place one `.tk` file beside the CFG, reopen the Bridge page and tap **Register with Creality Cloud**. Then turn on **Creality Cloud**. Turning it off keeps the registration. **Delete Creality Cloud registration** asks for confirmation before removing credentials from this printer.
+Cloud media can remain reachable with Print off. See the [media access rules](api.md#cloud-media) and [operating modes](operating-modes.md).
 
-Cloud can serve media and G-code files over HTTP even with Print off. Review the [ports and access rules](api.md#cloud-media) before enabling remote access.
+## PC testing and overrides
+
+For an emulator use explicit model, MAC, firmware version and a test bind address. Explicit values in an existing file override detected values. See [LAN testing](creality-print/lan.md). Restart Bridge after editing the file.
 
 ## Configuration and upgrades
 

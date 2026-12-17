@@ -25,19 +25,23 @@ func TestCFGTemplates(t *testing.T) {
 	if err != nil || cfg.Printer.CameraPort != 1984 {
 		t.Fatalf("example configuration: %v", err)
 	}
-	data, err := os.ReadFile("../../packaging/creality-bridge.cfg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	filled := strings.NewReplacer(
-		"model =\n", "model = K2 Pro\n",
-		"mac =\n", "mac = 020000000001\n",
-		"firmware_version =\n", "firmware_version = 1.0\n",
-		"bind =\n", "bind = 192.168.1.2\n",
-	).Replace(string(data))
-	cfg, err = loadTestCFG(t, filled)
-	if err != nil {
-		t.Fatal(err)
+	for _, model := range []string{"K2Plus", "K2Pro"} {
+		cfg, err = loadConfig("../../packaging/creality-bridge.cfg", model, func(path string) ([]byte, error) {
+			switch path {
+			case "/sys/class/net/eth0/address":
+				return []byte("02:00:00:00:00:01\n"), nil
+			case "/etc/k2-unlocked/firmware-version":
+				return []byte("1.2.3\n"), nil
+			default:
+				return nil, os.ErrNotExist
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.LAN.Bind != AutoBind || strings.ReplaceAll(cfg.Printer.Model, " ", "") != model || cfg.Printer.MAC != "020000000001" || cfg.Printer.FirmwareVersion != "1.2.3" {
+			t.Fatal("automatic printer settings")
+		}
 	}
 	if cfg.StateDir != "/mnt/UDISK/.k2-unlocked/system/creality-bridge-state" {
 		t.Fatal("packaged registration state must stay in private storage")
@@ -99,5 +103,23 @@ func TestCFGKeyDiscovery(t *testing.T) {
 	write("other.tk")
 	if got, err := cfg.registrationKeyPath(); err == nil || got != "" || !strings.Contains(err.Error(), "multiple") || strings.Contains(err.Error(), "other.tk") {
 		t.Fatal("expected ambiguous key rejection without filenames")
+	}
+}
+
+func TestPrinterIdentityOverrides(t *testing.T) {
+	cfg := Config{}
+	cfg.printerDefaults("K2Pro", func(path string) ([]byte, error) {
+		if path == "/sys/class/net/wlan0/address" {
+			return []byte("02:00:00:00:00:02"), nil
+		}
+		return nil, os.ErrNotExist
+	})
+	if cfg.Printer.MAC != "020000000002" || cfg.Printer.Model != "K2 Pro" || cfg.Printer.FirmwareVersion != "K2 Unlocked" {
+		t.Fatal("missing Wi-Fi or version fallback")
+	}
+	original := cfg.Printer
+	cfg.printerDefaults("K2Plus", func(string) ([]byte, error) { t.Fatal("explicit identity read from system"); return nil, nil })
+	if cfg.Printer != original {
+		t.Fatal("identity overwritten")
 	}
 }

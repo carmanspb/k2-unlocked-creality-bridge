@@ -15,6 +15,7 @@ import (
 )
 
 func main() {
+	factory := flag.Bool("factory-model", false, "read the model for OpenRC without loading the configuration")
 	configPath := flag.String("config", "", "path to bridge configuration CFG (legacy JSON supported)")
 	register := flag.Bool("register", false, "register with Creality Cloud or verify saved credentials")
 	managed := flag.Bool("managed", false, "run independent Creality Print and Cloud services with local touchscreen controls")
@@ -25,6 +26,15 @@ func main() {
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if *factory {
+		model, err := factoryModel("/run/k2-unlocked/system.sock")
+		if err != nil {
+			logger.Error("cannot read printer model from K2 System")
+			os.Exit(1)
+		}
+		os.Stdout.WriteString(model + "\n")
+		return
+	}
 	if *configPath == "" || flag.NArg() != 0 {
 		logger.Error("provide -config with a configuration path")
 		os.Exit(2)

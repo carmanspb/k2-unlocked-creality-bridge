@@ -3,12 +3,13 @@
 ## User guides
 
 - [Register your printer with Creality Cloud](creality-cloud/registration.md)
-- [Configure Bridge and migrate from JSON](configuration.md)
-- [Connect Creality Print over LAN](creality-print/lan.md)
+- [Connect your printer to Creality Print](creality-print/connect.md)
+
+## Developer reference
+
 - [Operating modes and resource use](operating-modes.md)
-
-## Interfaces
-
+- [Packaged defaults and PC testing](configuration.md)
+- [Creality Print LAN protocol](creality-print/lan.md)
 - [Touchscreen and local management](api.md#touchscreen-and-local-management)
 - [Creality Print HTTP, WebSocket and discovery](api.md#creality-print)
 - [Creality Cloud MQTT, RPC and media](api.md#creality-cloud)

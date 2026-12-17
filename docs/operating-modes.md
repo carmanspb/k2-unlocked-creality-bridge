@@ -1,6 +1,6 @@
 # What runs in each mode
 
-The master switch controls the OpenRC service. When it is on, the touchscreen talks directly to Bridge for feature settings and registration. Print and Cloud share one Moonraker client while both are active.
+Print defaults to on with the packaged LAN section. Cloud defaults to off. The master switch controls the OpenRC service. When it is on, the touchscreen talks directly to Bridge for feature settings and registration. Print and Cloud share one Moonraker client while both are active.
 
 | Component | Bridge off | Both features off | Print only | Cloud only | Both on |
 | --- | --- | --- | --- | --- | --- |
@@ -28,6 +28,6 @@ The packaged OpenRC service uses `-managed`. For standalone testing, `-lan-only`
 
 ## Reference
 
-- [Setup and migration](configuration.md) and [registration](creality-cloud/registration.md)
+- [Packaged defaults and migration](configuration.md) and [registration](creality-cloud/registration.md)
 - [API reference](api.md) and [Cloud message formats](creality-cloud/README.md)
 - [Verification](creality-cloud/verification.md) and [printer emulator](../development_tools/printer_emulator/README.md)

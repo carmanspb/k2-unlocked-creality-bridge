@@ -7,12 +7,13 @@ Creality Bridge connects [K2 Unlocked](https://github.com/carmanspb/k2-unlocked)
 ## User guides
 
 - [Register your printer with Creality Cloud](docs/creality-cloud/registration.md)
-- [Configure Creality Bridge](docs/configuration.md)
-- [Connect Creality Print over your local network](docs/creality-print/lan.md)
-- [Operating modes](docs/operating-modes.md)
+- [Connect your printer to Creality Print](docs/creality-print/connect.md)
 
 ## Developer reference
 
+- [Operating modes and resource use](docs/operating-modes.md)
+- [Packaged defaults and PC testing](docs/configuration.md)
+- [Creality Print LAN protocol](docs/creality-print/lan.md)
 - [Documentation index](docs/README.md)
 - [API reference](docs/api.md)
 - [Creality Cloud protocol](docs/creality-cloud/README.md)

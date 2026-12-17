@@ -44,9 +44,16 @@ func startLAN(ctx context.Context, cfg registration.Config, backend *moonraker) 
 	if cfg.LAN.Bind == "" {
 		return func() {}, nil
 	}
+	if cfg.LAN.Bind == registration.AutoBind {
+		return watchPrinterLAN(ctx, cfg, backend)
+	}
+	return startLANAt(ctx, cfg, backend, cfg.LAN.Bind)
+}
+
+func startLANAt(ctx context.Context, cfg registration.Config, backend *moonraker, httpBind string) (func(), error) {
 	serviceCtx, cancel := context.WithCancel(ctx)
 	lan := &lanService{ctx: serviceCtx, cfg: cfg, backend: backend}
-	httpListener, err := net.Listen("tcp4", net.JoinHostPort(cfg.LAN.Bind, strconv.Itoa(cfg.LAN.InfoPort())))
+	httpListener, err := net.Listen("tcp4", net.JoinHostPort(httpBind, strconv.Itoa(cfg.LAN.InfoPort())))
 	if err != nil {
 		cancel()
 		return nil, err

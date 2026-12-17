@@ -1,47 +1,46 @@
 # Register your printer with Creality Cloud
 
-You need a Creality Cloud account for remote access. If you only print on your local network with Creality Print, you can skip registration.
+## 1. Download your key
 
-Before you begin, [configure Creality Bridge](../configuration.md) with your printer details.
+In the **Creality Cloud** app, sign in and open your device list. Tap **Add Device → Raspberry Pi → Create Raspberry Pi**, then **Download Key File**. Save the `.tk` file somewhere you can reach from your computer. Keep it private.
 
-## Get a TK file from Creality Cloud
+[Creality’s guide to downloading a key](https://www.crealitycloud.com/post-detail/63172fd43f0874f62b74f068)
 
-The TK file is a device registration credential exported from the Creality Cloud.
+## 2. Upload the key to your printer
 
-1. Sign in to the Creality Cloud app with the account you want to use.
-2. Open the device list and choose **Add Device**.
-3. Select **Raspberry Pi**, then **Create Raspberry Pi**.
-4. Tap **Download Key File** and save the `.tk` file somewhere private.
+Open your printer in **Fluidd** or **Mainsail**.
 
-The location of **Add Device** can vary by app version. [Creality’s key-file instructions](https://www.crealitycloud.com/post-detail/63172fd43f0874f62b74f068)
+| If you use | Open |
+| --- | --- |
+| Fluidd | **Configuration → Configuration Files** |
+| Mainsail | **Machine → Config Files** |
 
-Keep the file out of Git, logs, and issue attachments.
+Open **`k2-unlocked-services`**. Drag the downloaded `.tk` file into that folder, beside `creality-bridge.cfg`. Leave the file name as it is. You don't need to open or edit either file.
 
-## Copy the key to the printer
+## 3. Open Creality Bridge on the touchscreen
 
-Place exactly one `.tk` file beside `creality-bridge.cfg` in this folder on the printer.
+Tap the **gear** icon, select **Software**, then scroll down and tap **Creality Bridge**.
 
-```text
-printer_data/config/k2-unlocked-services/
-```
+![Software tab with Creality Bridge at the bottom](../images/software.png)
 
-Keep the original filename. Any name ending in `.tk` or `.TK` works. Use a regular file directly in this folder. Anyone who can read the shared folder may be able to read the key.
+Turn on **Creality Bridge** if it’s off.
 
-## Register on the touchscreen
+![Creality Bridge switch before it is turned on](../images/bridge-off.png)
 
-1. Open **Software → Creality Bridge**. If the page was already open, reopen it to refresh the key status.
-2. Turn on **Creality Bridge**.
-3. Tap **Register with Creality Cloud** and wait for the button to change to **Delete Creality Cloud registration**. That means Bridge has saved the registration.
-4. Turn on **Creality Cloud** when you want remote access.
+## 4. Register the printer
 
-Bridge verifies the saved credentials before removing the imported key. If the screen reports that cleanup failed, remove the original key from the shared folder yourself. The printer keeps its credentials in private storage.
+Tap **Register with Creality Cloud** and wait for the button to change.
 
-## If registration fails
+![Register with Creality Cloud button below the three switches](../images/register.png)
 
-- **Key not found** — Check that the file ends in `.tk`, is readable and sits next to the CFG. Bridge ignores subfolders and symbolic links. Reopen the page after copying it.
-- **Multiple keys** — Move the other keys out of the folder, then reopen the page.
-- **Registration failed** — Check the internet connection, printer details and Cloud region before trying again.
+When you see **Delete Creality Cloud registration**, your printer is registered. Leave that button alone. Bridge removes the uploaded key after saving the registration.
 
-## Turn off access or remove registration
+![Registered printer with the Creality Cloud switch still off](../images/registered.png)
 
-Turn off **Creality Cloud** to disconnect and keep the registration for later. To remove the saved credentials and media token from this printer, tap **Delete Creality Cloud registration** and confirm. This also stops Cloud and leaves Creality Print unchanged. Manage any account-side device binding separately in the Creality Cloud app.
+## 5. Turn on Creality Cloud
+
+Turn on **Creality Cloud** to allow remote access. You can switch it off again without losing your registration.
+
+![Creality Cloud switched on](../images/cloud-on.png)
+
+If the printer cannot find the key, check that there is exactly one `.tk` file in **`k2-unlocked-services`**. Close and reopen the Creality Bridge page, then try again.

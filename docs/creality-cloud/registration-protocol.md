@@ -4,10 +4,10 @@ For touchscreen instructions, see [Register your printer with Creality Cloud](re
 
 ## Manual registration
 
-Run this command as the Bridge service account with Cloud stopped. The account needs read access to the exported key. Legacy JSON configurations use the explicit `cloud.tk_file` path and retain the original file.
+Run this command as the Bridge service account with Cloud stopped. For the packaged CFG, pass the factory model in the environment as OpenRC does. The example uses a K2 Plus. The account needs read access to the exported key. Legacy JSON configurations use the explicit `cloud.tk_file` path and retain the original file.
 
 ```sh
-/usr/lib/k2-unlocked/creality-bridge/creality-bridge -config /mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg -register
+K2_BRIDGE_MODEL=K2Plus /usr/lib/k2-unlocked/creality-bridge/creality-bridge -config /mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg -register
 ```
 
 ## Model-selecting TK import
