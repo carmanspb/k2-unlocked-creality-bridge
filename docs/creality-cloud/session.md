@@ -16,10 +16,10 @@ The printer-side client opens an outbound MQTT connection. The table shows messa
 
 The stock K2 Plus session used MQTT 3.1.1, a persistent session, a 10-second keepalive, and QoS 0. The TK compatibility profile uses a clean session, a 30-second keepalive, and QoS 1 for outgoing reports and RPC replies. A TK PUBACK confirms broker receipt. The stock numbered telemetry path can receive a separate application response on that same numbered topic.
 
-A TK session using model-import credentials received a video-token RPC over plaintext MQTT on TCP 1883. TCP 8883 is the configured TLS option. Cloud acceptance of that TLS option remains unverified.
+Set `mqtt_transport` in `[cloud]` to `tcp` for plaintext TCP 1883 or `tls` for TLS 8883. Plaintext MQTT exposes session credentials and messages to observers on the network. Verify broker support before relying on TLS.
 
 ## Reconnect and message delivery
 
-Session tests covered broker connection and subscription grants, reconnect after transport loss, authentication rejection, and retained MQTT publications. A fresh TK status snapshot was exercised after reconnect.
+Bridge sends a fresh status snapshot after reconnect. It rejects retained RPC requests.
 
 The MQTT keepalive and QoS determine transport behavior. A PUBACK confirms a delivery to the broker. A numbered telemetry response is an application message, and an RPC reply is correlated by its request topic suffix. A reconnect may redeliver a command, so delivery and execution are tracked separately. See [Duplicate requests and failures](commands.md#duplicate-requests-and-failures).

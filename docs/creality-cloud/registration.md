@@ -1,55 +1,46 @@
-# Registration
+# Register your printer with Creality Cloud
 
-## Get a TK file from Creality Cloud
+## 1. Download your key
 
-The TK file is a device registration credential exported from the Creality Cloud.
+In the **Creality Cloud** app, sign in and open your device list. Tap **Add Device → Raspberry Pi → Create Raspberry Pi**, then **Download Key File**. Save the `.tk` file somewhere you can reach from your computer. Keep it private.
 
-1. Sign in to the Creality Cloud app with the account you want to use.
-2. Open the device list and choose **Add Device**.
-3. Select **Raspberry Pi**, then **Create Raspberry Pi**.
-4. Tap **Download Key File** and save the `.tk` file somewhere private.
+[Creality’s guide to downloading a key](https://www.crealitycloud.com/post-detail/63172fd43f0874f62b74f068)
 
-The location of **Add Device** can vary by app version. [Creality’s key-file instructions](https://www.crealitycloud.com/post-detail/63172fd43f0874f62b74f068)
+## 2. Upload the key to your printer
 
-Keep the file out of Git, logs, and issue attachments.
+Open your printer in **Fluidd** or **Mainsail**.
 
-## Register the bridge
-
-Place one exported `.tk` file beside `creality-bridge.cfg`. Any filename works,
-including uppercase `.TK`. Bridge ignores subdirectories and symbolic links.
-If several keys are present, move the others out of the folder before registering.
-Keep the file readable by the Bridge service account. Legacy JSON configurations
-still use the explicit `cloud.tk_file` path.
-Anyone with access to the shared configuration directory may be able to read it.
-
-Run the following as the Bridge service account on K2 Unlocked.
-
-```sh
-/usr/lib/k2-unlocked/creality-bridge/creality-bridge -config /mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg -register
-```
-
-After registration succeeds, remove the exported key from the shared folder.
-Bridge reuses the issued credentials in the private state directory. LAN-only
-operation needs no key.
-
-## Model-selecting TK import
-
-For first registration, the device client extracts the key from the exported file and sends an HTTPS POST to `/api/cxy/v2/device/user/importDevice` on the API host for its region. Creality Cloud accepted this exchange in a PC test. The key goes in the `__CXY_JWTOKEN_` header. The body contains the device MAC, integer `iotType`, and product code in `deviceName`.
-
-For a K2 Plus, the request body looks like this. The MAC is synthetic.
-
-```json
-{"mac":"020000000001","iotType":1,"deviceName":"F008"}
-```
-
-| Body field | Value |
+| If you use | Open |
 | --- | --- |
-| `mac` | Stable device MAC as 12 hexadecimal characters. |
-| `iotType` | Integer `1` for model-selecting import. |
-| `deviceName` | Product code. `F008` is K2 Plus, `F012` is K2 Pro, and `F021` is K2. |
+| Fluidd | **Configuration → Configuration Files** |
+| Mainsail | **Machine → Config Files** |
 
-The reply must contain `code: 0` and a nonempty `result.tbToken`. The issued `tbToken` is the credential used for later MQTT sessions. The local file path does not appear in the request.
+Open **`k2-unlocked-services`**. Drag the downloaded `.tk` file into that folder, beside `creality-bridge.cfg`. Leave the file name as it is. You don't need to open or edit either file.
 
-A separate key-import format posts `{"machineCode":"<TK key>"}` to `/api/cxy/v2/device/importDevice` and expects `result.tbToken`, `result.deviceName`, `result.iotType`, and `result.regionId`. This variant was checked with local fixtures. Live acceptance was confirmed for the model-selecting exchange above.
+## 3. Open Creality Bridge on the touchscreen
 
-When a fresh import response includes a MAC address or model, the bridge saves a match flag alongside the existing credentials. A missing or non-string identity field leaves its flag absent. These flags describe the import response only. The configured identity remains the identity used in the MQTT declaration.
+Tap the **gear** icon, select **Software**, then scroll down and tap **Creality Bridge**.
+
+![Software tab with Creality Bridge at the bottom](../images/software.png)
+
+Turn on **Creality Bridge** if it’s off.
+
+![Creality Bridge switch before it is turned on](../images/bridge-off.png)
+
+## 4. Register the printer
+
+Tap **Register with Creality Cloud** and wait for the button to change.
+
+![Register with Creality Cloud button below the three switches](../images/register.png)
+
+When you see **Delete Creality Cloud registration**, your printer is registered. Leave that button alone. Bridge removes the uploaded key after saving the registration.
+
+![Registered printer with the Creality Cloud switch still off](../images/registered.png)
+
+## 5. Turn on Creality Cloud
+
+Turn on **Creality Cloud** to allow remote access. You can switch it off again without losing your registration.
+
+![Creality Cloud switched on](../images/cloud-on.png)
+
+If the printer cannot find the key, check that there is exactly one `.tk` file in **`k2-unlocked-services`**. Close and reopen the Creality Bridge page, then try again.

@@ -1,37 +1,25 @@
 ![K2 Unlocked](https://raw.githubusercontent.com/carmanspb/k2-unlocked/main/assets/banner.png)
 
+# Creality Bridge
 
-<h1 align="center"> K2 Unlocked • Creality Bridge </h1>
+Creality Bridge connects [K2 Unlocked](https://github.com/carmanspb/k2-unlocked) printers to Creality Print on your local network and Creality Cloud for remote access. You can use either service by itself, or both together. Local printing works without a Cloud account.
 
-The Creality Bridge is a component of [K2 Unlocked](https://github.com/carmanspb/k2-unlocked). It was created so people who switch their K2 printer to K2 Unlocked can keep using Creality Print over their local network and Creality Cloud for remote access.
+## User guides
 
-The bridge uses Moonraker to submit print jobs, monitor and control prints, and read CFS status. The K2 Unlocked camera service owns live video. The bridge relays Creality Cloud signaling to that service. Creality Print LAN integration is planned.
+- [Register your printer with Creality Cloud](docs/creality-cloud/registration.md)
+- [Connect your printer to Creality Print](docs/creality-print/connect.md)
 
+## Developer reference
 
-## Configure the bridge
-
-On K2 Unlocked, edit `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg`.
-For a local build, copy [config.example.cfg](config.example.cfg) to `config.local.cfg`.
-Enter your model, MAC address without separators, and firmware version. If you use
-Creality Print, set `bind` under `[lan]` to the printer's private IPv4 address.
-
-Use one `key = value` per line, without quotes. Put comments on their own lines
-starting with `#` or `;`. Use `true` or `false` for switches and separate
-`download_hosts` with commas. Relative paths start in the CFG file's directory.
-
-Run `./creality-bridge -config config.local.cfg` to validate a local copy.
-See [Cloud registration](docs/creality-cloud/registration.md) for the key file.
-
-### Upgrading from JSON
-
-Keep the original JSON for rollback. Copy your values into the CFG template,
-putting top-level settings under `[bridge]` and nested controls under
-`[printer.controls]`. Keep the same `state_directory` to reuse your registration.
-You can still pass the original JSON to `-config` or set `bridge_config` in
-`/etc/conf.d/k2-creality-bridge` to its absolute path.
+- [Operating modes and resource use](docs/operating-modes.md)
+- [Packaged defaults and PC testing](docs/configuration.md)
+- [Creality Print LAN protocol](docs/creality-print/lan.md)
+- [Documentation index](docs/README.md)
+- [API reference](docs/api.md)
+- [Creality Cloud protocol](docs/creality-cloud/README.md)
+- [Build and verification](docs/creality-cloud/verification.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## Affiliation
-K2 Unlocked  is an independent open-source project for Creality K2 printers.
-Creality has no affiliation with K2 Unlocked and does not endorse it.
-K2 Unlocked does not bundle proprietary Creality code, scripts, or binaries.
-The printer's controllers and MCUs continue to run the Creality firmware already installed on them.
+
+K2 Unlocked is an independent open-source project. Creality has no affiliation with the project and does not endorse it. Bridge does not bundle proprietary Creality code, scripts or binaries. See [go.mod](go.mod) for the Go libraries used by Bridge.

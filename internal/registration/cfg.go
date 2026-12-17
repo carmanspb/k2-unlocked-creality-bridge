@@ -40,6 +40,9 @@ func parseCFG(data []byte, cfg *Config) error {
 			return fmt.Errorf("line %d: %w", i+1, err)
 		}
 	}
+	if seen["lan"] && cfg.LAN.Bind == "" {
+		cfg.LAN.Bind = AutoBind
+	}
 	return nil
 }
 

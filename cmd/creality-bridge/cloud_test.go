@@ -144,8 +144,8 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	}
 	var lanServer *httptest.Server
 	if rejectedTopic == "" && !oversized && !legacyLimits {
-		backend.lan = &lanService{ctx: ctx, cfg: cfg, backend: backend}
-		lanServer = httptest.NewServer(http.HandlerFunc(backend.lan.websocket))
+		backend.lan.Store(&lanService{ctx: ctx, cfg: cfg, backend: backend})
+		lanServer = httptest.NewServer(http.HandlerFunc(backend.lan.Load().websocket))
 		defer lanServer.Close()
 	}
 	connectLAN := func() *websocket.Conn {
