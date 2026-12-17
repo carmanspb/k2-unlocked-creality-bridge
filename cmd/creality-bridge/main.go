@@ -17,6 +17,7 @@ import (
 func main() {
 	configPath := flag.String("config", "", "path to bridge configuration CFG (legacy JSON supported)")
 	register := flag.Bool("register", false, "register with Creality Cloud or verify saved credentials")
+	managed := flag.Bool("managed", false, "run independent Creality Print and Cloud services with local touchscreen controls")
 	run := flag.Bool("run", false, "run the Creality Cloud status service using saved credentials")
 	lanOnly := flag.Bool("lan-only", false, "run Creality Print LAN service without connecting to Creality Cloud")
 	checkBackend := flag.Bool("check-backend", false, "verify the configured Moonraker backend is ready")
@@ -33,13 +34,25 @@ func main() {
 		logger.Error("configuration rejected", "error", err)
 		os.Exit(2)
 	}
-	if !*register && !*checkBackend && !*checkCamera && !*run && !*lanOnly {
+	if *managed && (*register || *run || *lanOnly || *checkBackend || *checkCamera) {
+		logger.Error("-managed cannot be combined with other actions")
+		os.Exit(2)
+	}
+	if !*managed && !*register && !*checkBackend && !*checkCamera && !*run && !*lanOnly {
 		logger.Info("configuration valid")
 		return
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if *managed {
+		b := managedBridge{cfg: cfg, logger: logger}
+		if err := b.serve(ctx, managementPath); err != nil {
+			logger.Error("managed Bridge stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *checkBackend {
 		if err := checkMoonraker(ctx, cfg); err != nil {
 			logger.Error("Moonraker check failed", "error", err)

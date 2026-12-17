@@ -79,12 +79,13 @@ func startLAN(ctx context.Context, cfg registration.Config, backend *moonraker) 
 		stop()
 		return nil, err
 	}
-	backend.lan = lan
+	backend.lan.Store(lan)
 	wsServer := &http.Server{Handler: http.HandlerFunc(lan.websocket), ReadHeaderTimeout: 5 * time.Second}
 	go wsServer.Serve(ws)
 	go httpServer.Serve(httpListener)
 	return func() {
 		stop()
+		backend.lan.CompareAndSwap(lan, nil)
 		stopCamera()
 		wsServer.Close()
 		ws.Close()
@@ -261,13 +262,22 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	}
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	var poll <-chan time.Time
+	var ticker *time.Ticker
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 	var updates <-chan struct{}
 	var revision uint64
 	sendStatus := func(force bool) error {
 		status, nextRevision, nextUpdates := l.sampleAndWatch(ctx)
 		updates = nextUpdates
+		if ticker == nil {
+			ticker = time.NewTicker(time.Second)
+			poll = ticker.C
+		}
 		if !force && nextRevision == revision {
 			return nil
 		}
@@ -296,8 +306,8 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 			if sendStatus(false) != nil {
 				return
 			}
-		case <-ticker.C:
-			if updates != nil && sendStatus(false) != nil {
+		case <-poll:
+			if sendStatus(false) != nil {
 				return
 			}
 		}

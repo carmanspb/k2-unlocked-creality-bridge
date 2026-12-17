@@ -199,7 +199,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		Controls: registration.ControlConfig{BackendProfile: profile},
 	}}
 	l := &lanService{ctx: ctx, cfg: cfg, backend: backend}
-	backend.lan = l
+	backend.lan.Store(l)
 	httpServer := httptest.NewServer(l.httpHandler())
 	defer httpServer.Close()
 	wsServer := httptest.NewServer(http.HandlerFunc(l.websocket))

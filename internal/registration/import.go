@@ -25,8 +25,9 @@ const importPath = "/api/cxy/v2/device/user/importDevice"
 type Result string
 
 const (
-	Registered Result = "registered"
-	Reused     Result = "credentials_reused"
+	Registered    Result = "registered"
+	CleanupNeeded Result = "registered_key_cleanup_needed"
+	Reused        Result = "credentials_reused"
 )
 
 // Register imports the configured TK key once and reuses matching saved credentials.
@@ -64,6 +65,7 @@ func register(ctx context.Context, cfg Config, client *http.Client) (Result, err
 	if err != nil {
 		return "", err
 	}
+	original, _ := os.Lstat(path)
 	data, err := readRegularFile(path, false)
 	if err != nil {
 		return "", errors.New("could not read the exported TK file")
@@ -78,6 +80,13 @@ func register(ctx context.Context, cfg Config, client *http.Client) (Result, err
 	}
 	if err := saveCredentials(cfg, result); err != nil {
 		return "", errors.New("Cloud accepted registration but credentials could not be saved reliably; verify device and local state before retrying")
+	}
+	saved, err := loadCredentials(cfg)
+	if err != nil || saved != result.Token {
+		return "", errors.New("could not verify saved Cloud credentials")
+	}
+	if cfg.keyDirectory != "" && !removeImportedKey(path, original, data) {
+		return CleanupNeeded, nil
 	}
 	return Registered, nil
 }
@@ -103,12 +112,12 @@ func (cfg Config) registrationKeyPath() (string, error) {
 			continue
 		}
 		if key != "" {
-			return "", errors.New("multiple TK files found; leave only one .tk file beside the Bridge configuration")
+			return "", errMultipleKeys
 		}
 		key = filepath.Join(cfg.keyDirectory, entry.Name())
 	}
 	if key == "" {
-		return "", errors.New("place one .tk file beside the Bridge configuration")
+		return "", errNoKey
 	}
 	return key, nil
 }

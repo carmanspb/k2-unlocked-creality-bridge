@@ -48,10 +48,6 @@ func brokerURL(cfg registration.CloudConfig) (string, error) {
 }
 
 func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger) error {
-	broker, err := brokerURL(cfg.Cloud)
-	if err != nil {
-		return err
-	}
 	backend, err := newMoonraker(cfg.MoonrakerURL)
 	if err != nil {
 		return err
@@ -62,22 +58,44 @@ func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger)
 		return err
 	}
 	defer stopLAN()
-	if cfg.Printer.MediaPort != 0 {
-		listener, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.Printer.MediaPort))
-		if err != nil {
-			return err
-		}
-		media := &http.Server{Handler: backend.serveMedia(cfg.Printer.TimelapseRoot),
-			ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute}
-		defer media.Close()
-		go func() { _ = media.Serve(listener) }()
-	}
-	token, release, err := registration.OpenSession(cfg)
+	run, err := prepareCloud(cfg, backend, logger)
 	if err != nil {
 		return err
 	}
-	defer release()
+	return run(ctx)
+}
 
+// Acquire the session and listener before acknowledging a Cloud switch.
+func prepareCloud(cfg registration.Config, backend *moonraker, logger *slog.Logger) (func(context.Context) error, error) {
+	broker, err := brokerURL(cfg.Cloud)
+	if err != nil {
+		return nil, err
+	}
+	token, release, err := registration.OpenSession(cfg)
+	if err != nil {
+		return nil, err
+	}
+	var listener net.Listener
+	if cfg.Printer.MediaPort != 0 {
+		listener, err = net.Listen("tcp", ":"+strconv.Itoa(cfg.Printer.MediaPort))
+		if err != nil {
+			release()
+			return nil, err
+		}
+	}
+	return func(ctx context.Context) error {
+		defer release()
+		if listener != nil {
+			defer listener.Close()
+			media := &http.Server{Handler: backend.serveMedia(cfg.Printer.TimelapseRoot), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute}
+			defer media.Close()
+			go func() { _ = media.Serve(listener) }()
+		}
+		return serveCloud(ctx, cfg, backend, broker, token, logger)
+	}, nil
+}
+
+func serveCloud(ctx context.Context, cfg registration.Config, backend *moonraker, broker, token string, logger *slog.Logger) error {
 	transfers := newCloudTransfers(cfg.Cloud.DownloadHosts, backend, logger)
 	defer transfers.close()
 	dispatcher := &rpcDispatcher{backend: backend, cfg: cfg, transfers: transfers, completed: make(map[string]rpcReply)}
@@ -309,19 +327,15 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	dispatcher.cfg.ChamberHeater = ""
 	dispatcher.backendCompatible = false
 	dispatcher.mu.Unlock()
-	if lan := backend.lan; lan != nil {
-		lan.mu.Lock()
-		lan.cloud = true
-		lan.cloudRefresh = dispatcher.statusRefresh
-		lan.mu.Unlock()
-		defer func() {
+	defer func() {
+		if lan := backend.lan.Load(); lan != nil {
 			lan.mu.Lock()
 			lan.cloud = false
 			lan.cloudRefresh = nil
 			lan.sampled = time.Time{}
 			lan.mu.Unlock()
-		}()
-	}
+		}
+	}()
 	*readyAt = time.Now()
 	close(subscriptionsReady)
 	logger.Info("Creality Cloud MQTT connected", "model", cfg.ModelCode(), "region", cfg.Cloud.Region)
@@ -352,7 +366,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
 		attrs, telemetry, err := snapshotWithOpenSlots(ctx, backend, chamber, probe, &openSlots)
 		if errors.Is(err, errBackendProfileMismatch) {
-			if lan := backend.lan; lan != nil {
+			if lan := backend.lan.Load(); lan != nil {
 				lan.mu.Lock()
 				lan.recordStatus(chamber, nil, nil, err)
 				lan.mu.Unlock()
@@ -402,8 +416,10 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		}
-		if lan := backend.lan; lan != nil {
+		if lan := backend.lan.Load(); lan != nil {
 			lan.mu.Lock()
+			lan.cloud = true
+			lan.cloudRefresh = dispatcher.statusRefresh
 			lan.limits = limits
 			lan.recordStatus(chamber, attrs, telemetry, err)
 			lan.mu.Unlock()
@@ -504,7 +520,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
 		interval := statusInterval
-		if lan := backend.lan; lan != nil {
+		if lan := backend.lan.Load(); lan != nil {
 			interval = lan.statusInterval(interval)
 		}
 		if err := waitStatusPoll(ctx, dispatcher.statusRefresh, pollStarted, interval); err != nil {

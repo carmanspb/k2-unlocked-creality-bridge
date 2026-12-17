@@ -1,22 +1,21 @@
 # Creality Print LAN for K2 Plus
 
-Add an opt-in LAN configuration to the bridge configuration. Bind it to the
-printer's private IPv4 address. TCP 80 requires permission to bind a privileged
-port on a typical Linux host. Enable discovery on a multicast-capable interface.
+Set the printer's private IPv4 address in `creality-bridge.cfg`. For example,
 
-```json
-"lan": {
-  "bind": "192.168.1.25",
-  "discovery": true
-}
+```ini
+[lan]
+bind = 192.168.1.25
+http_port = 8081
+discovery = true
+camera = true
 ```
 
-Use the same service and backend profile for Creality Print and Creality Cloud.
-Start it with the usual `-run` flag. For a PC emulator without Cloud credentials,
-use `-lan-only`. Set `lan.discovery_only` to `true` to expose only discovery and `/info`.
-For a Device view rollout, remove `lan.discovery_only` and set `lan.read_only` to
-`true` to expose status and file reads with control and upload disabled.
-If a local forwarder owns TCP 80, set `lan.http_port` to its upstream port.
+Turn on Creality Print in [managed mode](../README.md). Use `-lan-only` for
+standalone testing without Cloud credentials. Disable `camera` and set `discovery_only = true`
+to limit Print to discovery and `/info`. For monitoring without uploads or
+controls, remove `discovery_only` and set `read_only = true`. The desktop client
+probes TCP 80 in HTTP mode. Configure a local forwarder to the packaged
+HTTP port if needed. Binding directly to port 80 can require extra privileges.
 The LAN endpoints accept native clients on the configured
 interface. Keep that interface on a trusted network. Use a test printer identity
 and a loopback or isolated test network for emulator runs.
@@ -50,8 +49,7 @@ source and bridge behavior.
 The same process uses one Moonraker client. When Cloud MQTT subscriptions are
 acknowledged, the existing Cloud status loop feeds both transports. When Cloud
 disconnects, a LAN status consumer can refresh the shared snapshot. Closing
-the last LAN viewer ends LAN-driven refreshes. The nominal status read interval is four seconds for idle and active
-printers. New snapshots wake LAN viewers immediately, and accepted controls
+the last LAN viewer ends LAN-driven refreshes. The normal polling interval is four seconds. New snapshots wake LAN viewers immediately, and accepted controls
 can request an earlier shared status read. CFS feed and retract temporarily
 reduce the read interval to one second for up to 15 seconds. Discovery and file access don't
 start status polling.

@@ -6,7 +6,7 @@ Timelapse history is a paginated MQTT query. The reply carries JSON metadata and
 {"method":"get","params":{"getElapseInfor":1,"pageNo":1}}
 ```
 
-The correlated reply is a top-level data object. This example shows fields exercised in the PC workflow.
+The correlated reply is a top-level data object.
 
 ```json
 {
@@ -38,7 +38,7 @@ The correlated reply is a top-level data object. This example shows fields exerc
 }
 ```
 
-The PC workflow uses a PNG print preview as the cover and an MP4 clip for playback. Preview references can appear at job and clip level. A local clip uses the advertised media URL in `file`, which the viewer must be able to reach. Uploaded records can include a Cloud identifier in `cloudElapseVideoId` and the compatibility spelling `cloudElapseVideold`. The exact Cloud playback URL exchange and the app's separate save/download behavior still need validation.
+Use a PNG cover and MP4 clip for playback. Preview references can appear at job and clip level. A local clip uses the advertised media URL in `file`, which the viewer must be able to reach. Uploaded records can include a Cloud identifier in `cloudElapseVideoId` and the compatibility spelling `cloudElapseVideold`.
 
 ## Upload or remove a clip
 
@@ -50,7 +50,7 @@ The request carries a job reference and the clip reference supplied in the list.
 
 Use `cmd: "remove"` for removal. The token is optional for removal and required for upload. The RPC acknowledges the operation. A later list response reflects whether the clip was uploaded or removed.
 
-The tested Cloud upload flow sends JSON to `/api/cxy/v2/device/preSubmitTimelapse`. This example shows the request body. The digest and device identity are placeholders.
+Bridge sends JSON to `/api/cxy/v2/device/preSubmitTimelapse`. This example shows the request body. The digest and device identity are placeholders.
 
 ```json
 {
@@ -64,7 +64,7 @@ The tested Cloud upload flow sends JSON to `/api/cxy/v2/device/preSubmitTimelaps
 }
 ```
 
-The response provides `result.enough`, `result.vodCredential`, and `result.createUploadVideoRequest`. The subsequent video-storage authorization returns `UploadAddress`, `UploadAuth`, and `VideoId`. The file transfer is an object-storage PUT with MIME type `video/mp4`. The tested workflow associates the Cloud record returned during authorization with the timelapse listing. Token values and temporary storage credentials remain private.
+The response provides `result.enough`, `result.vodCredential`, and `result.createUploadVideoRequest`. The subsequent video-storage authorization returns `UploadAddress`, `UploadAuth`, and `VideoId`. The file transfer is an object-storage PUT with MIME type `video/mp4`. Bridge associates the Cloud record returned during authorization with the timelapse listing. Token values and temporary storage credentials remain private.
 
 ## Read the reply by level
 
@@ -77,9 +77,7 @@ The response provides `result.enough`, `result.vodCredential`, and `result.creat
 
 The clip URL and the cover URL identify different objects. The history reply carries neither object body. The exact HTTP headers required for seeking or downloading Cloud-hosted clips are still unverified.
 
-## Verified exchange and follow-up
-
-Cloud testing confirmed timelapse covers and playback. PC tests covered history and upload, plus a removal followed by a history response that no longer listed the clip.
+## Upload status
 
 For upload, `ctrlVideoFiles` acknowledges the request before the transfer finishes. Query history again to observe an uploaded clip with `upload:1` and a Cloud video record identifier. The original local clip reference and the Cloud record identifier carry different information. Web playback or upload acceptance does not establish the mobile app's separate save/download request.
 
@@ -89,7 +87,7 @@ Set `printer.timelapse_root` to a registered Moonraker file root and set `printe
 
 A remove request must match both the clip URL and the record ID in the current history. Moonraker handles deletion for writable entries. Cloud upload and Cloud-hosted playback use a separate authorization flow.
 
-Set `cloud.timelapse_upload` to `true` to enable manual uploads. The bridge accepts one transfer at a time and records the Cloud ID only after storage accepts the entire clip. That ID survives bridge restarts and appears in subsequent history replies alongside the local media URL. Live Cloud playback and mobile download for newly uploaded clips still need client verification.
+Set `cloud.timelapse_upload` to `true` to enable manual uploads. The bridge accepts one transfer at a time and records the Cloud ID only after storage accepts the entire clip. That ID survives bridge restarts and appears in subsequent history replies alongside the local media URL. Check playback and mobile downloads independently of upload success.
 
 With uploads enabled, a history request can also queue a PNG cover for Cloud hosting after the bridge receives a Cloud session token. The bridge submits the cover digest and printer model to `/api/cxy/v2/device/user/localPrint`, then posts the image with the returned multipart storage policy. The initial history reply uses the local cover URL. A later reply can include the Cloud print ID and the hosted URL in `thumbnail`, `preview`, and `cxy_thumbnail`. Both the local and Cloud print IDs are accepted for clip controls when paired with the exact clip URL.
 

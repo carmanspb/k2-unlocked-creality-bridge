@@ -22,19 +22,28 @@ Keep the file readable by the Bridge service account. Legacy JSON configurations
 still use the explicit `cloud.tk_file` path.
 Anyone with access to the shared configuration directory may be able to read it.
 
-Run the following as the Bridge service account on K2 Unlocked.
+Open **Software → Creality Bridge** after placing the file. Enable Bridge,
+then tap **Register with Creality Cloud**. Turn on **Creality Cloud** when
+you want remote access. For manual registration, run the following as the
+Bridge service account on K2 Unlocked.
 
 ```sh
 /usr/lib/k2-unlocked/creality-bridge/creality-bridge -config /mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg -register
 ```
 
-After registration succeeds, remove the exported key from the shared folder.
-Bridge reuses the issued credentials in the private state directory. LAN-only
-operation needs no key.
+Bridge saves and verifies the issued credentials in the private state
+directory before removing the imported CFG key. If cleanup fails, check
+the shared folder and remove the imported key manually. Legacy JSON keys
+remain in place. LAN printing needs no key.
+
+Turning off Cloud keeps the registration. Confirm **Delete Creality Cloud
+registration** to stop Cloud and remove its local credentials and media
+token. This leaves Print running if enabled. Manage any account-side
+device binding separately in the Creality Cloud app.
 
 ## Model-selecting TK import
 
-For first registration, the device client extracts the key from the exported file and sends an HTTPS POST to `/api/cxy/v2/device/user/importDevice` on the API host for its region. Creality Cloud accepted this exchange in a PC test. The key goes in the `__CXY_JWTOKEN_` header. The body contains the device MAC, integer `iotType`, and product code in `deviceName`.
+For first registration, the device client extracts the key from the exported file and sends an HTTPS POST to `/api/cxy/v2/device/user/importDevice` on the API host for its region. The key goes in the `__CXY_JWTOKEN_` header. The body contains the device MAC, integer `iotType`, and product code in `deviceName`.
 
 For a K2 Plus, the request body looks like this. The MAC is synthetic.
 
@@ -49,7 +58,5 @@ For a K2 Plus, the request body looks like this. The MAC is synthetic.
 | `deviceName` | Product code. `F008` is K2 Plus, `F012` is K2 Pro, and `F021` is K2. |
 
 The reply must contain `code: 0` and a nonempty `result.tbToken`. The issued `tbToken` is the credential used for later MQTT sessions. The local file path does not appear in the request.
-
-A separate key-import format posts `{"machineCode":"<TK key>"}` to `/api/cxy/v2/device/importDevice` and expects `result.tbToken`, `result.deviceName`, `result.iotType`, and `result.regionId`. This variant was checked with local fixtures. Live acceptance was confirmed for the model-selecting exchange above.
 
 When a fresh import response includes a MAC address or model, the bridge saves a match flag alongside the existing credentials. A missing or non-string identity field leaves its flag absent. These flags describe the import response only. The configured identity remains the identity used in the MQTT declaration.

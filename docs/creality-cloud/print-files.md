@@ -26,7 +26,7 @@ The stock-style request uses a one-based page. This example shows the request an
 }
 ```
 
-`page_size` counts the entries in this reply. Stock sends the page as attributes before adding `code` and `msg` to the RPC reply. The PC Cloud preview workflow adds `cxy_thumbnail` as a URL. PC tests also exercised a current-app `set reqGcodeFile: 0` exchange that returned `pFileList`, `retGcodeFileInfo`, and `retGcodeFileInfo2`. The separate TK plugin-style `get reqGcodeFile` uses packed origin/page and a text record format. See [Status and file messages](status-and-files.md).
+`page_size` counts the entries in this reply. Stock sends the page as attributes before adding `code` and `msg` to the RPC reply. `cxy_thumbnail` holds a preview URL. A `set reqGcodeFile: 0` response can include `pFileList`, `retGcodeFileInfo` and `retGcodeFileInfo2`. The separate TK plugin-style `get reqGcodeFile` uses packed origin/page and a text record format. See [Status and file messages](status-and-files.md).
 
 | Action | Request | Reply or follow-up |
 | --- | --- | --- |
@@ -34,8 +34,6 @@ The stock-style request uses a one-based page. This example shows the request an
 | Read file details | `{"method":"get","params":{"queryParseGCode":"/local/bracket.gcode"}}` | `state`, `url`, `filamentsList`, `filamentColorUsedList` |
 | Delete one local file | `{"method":"set","params":{"opGcodeFile":"deletebox:/local/bracket.gcode"}}` | Control acknowledgment |
 | Delete a batch | `{"method":"set","params":{"deleteLocalFiles":["/local/bracket.gcode"]}}` | Control acknowledgment |
-
-The delete forms above were exercised in PC tests. Full app behavior for file mutations, USB paths, and per-file result reporting still needs validation.
 
 ## Start a local print
 
@@ -54,19 +52,19 @@ The local selection format uses a catalog path. An existing file can be selected
 }
 ```
 
-`filamentId` identifies the print material, and `cId` identifies the selected slot in the ID-based mapping. Color/type-assisted mappings use `filamentType`, `filamentsColor`, and `cId`. Those depend on file metadata. The basic mapping shape is known, while full package preparation and physical multi-material printing still need validation.
+`filamentId` identifies the print material, and `cId` identifies the selected slot in the ID-based mapping. Color/type-assisted mappings use `filamentType`, `filamentsColor`, and `cId`. Those depend on file metadata. A valid mapping alone cannot confirm a physical filament change.
 
 ## Retrieve a Cloud-supplied print file
 
 `{"method":"set","params":{"sendFile":"https://media.example.invalid/bracket.gcode.gz"}}` requests transfer without starting a print. A Cloud print request uses `print` for the URL and can carry a `printId`, `gcodeName`, CFS options, and self-test options.
 
-The request carries a URL. The printer-side client retrieves the file body over HTTP(S) with GET. The documented stock transfer uses the filename from `Content-Disposition` and checks `x-oss-hash-crc64ecma` against the downloaded bytes before any gzip decompression. The TK plugin-style transfer uses `Content-Length` and has a separate intake contract. For a stock response with both an attachment filename and CRC64, the bridge uses the attachment filename even if the URL contains a G-code name. Other TK print downloads use the name in the URL when available and fall back to a valid attachment filename for an opaque URL. A start acknowledgment does not report that the bytes arrived or that the job started. Viewer-side download of a printer-local G-code file and its authentication still need validation.
+The request carries a URL. The printer-side client retrieves the file body over HTTP(S) with GET. The documented stock transfer uses the filename from `Content-Disposition` and checks `x-oss-hash-crc64ecma` against the downloaded bytes before any gzip decompression. The TK plugin-style transfer uses `Content-Length` and has a separate intake contract. For a stock response with both an attachment filename and CRC64, the bridge uses the attachment filename even if the URL contains a G-code name. Other TK print downloads use the name in the URL when available and fall back to a valid attachment filename for an opaque URL. A start acknowledgment does not report that the bytes arrived or that the job started.
 
 ## Where thumbnail images come from
 
-A local thumbnail can come from a slicer preview embedded in the G-code. The PC workflow reads Moonraker file metadata for thumbnail paths and serves the selected PNG. A direct LAN URL requires the viewer to reach the advertised media address.
+A local thumbnail can come from a slicer preview embedded in the G-code. Bridge reads Moonraker file metadata for thumbnail paths and serves the selected PNG. A direct LAN URL requires the viewer to reach the advertised media address.
 
-The tested Cloud preview workflow sends a JSON POST to `/api/cxy/v2/device/user/localPrint`. The request contains `printer` model metadata, `localPrintId`, `fileName`, `thumbnailMd5`, and `type`. The response supplies `result.id` and an `uploadPolicy` with a storage host and object key. A multipart POST sends the policy fields and a `file` part with MIME type `image/png`. The storage URL is then used in `cxy_thumbnail` and can also appear as `thumbnail` or `preview` in related records.
+Bridge sends a JSON POST to `/api/cxy/v2/device/user/localPrint`. The request contains `printer` model metadata, `localPrintId`, `fileName`, `thumbnailMd5`, and `type`. The response supplies `result.id` and an `uploadPolicy` with a storage host and object key. A multipart POST sends the policy fields and a `file` part with MIME type `image/png`. The storage URL is then used in `cxy_thumbnail` and can also appear as `thumbnail` or `preview` in related records.
 
 ```json
 {
@@ -79,8 +77,6 @@ The tested Cloud preview workflow sends a JSON POST to `/api/cxy/v2/device/user/
 ```
 
 The storage POST uses fields named `key`, `OSSAccessKeyId`, `policy`, `Signature`, and `callback` from the issued policy, followed by the PNG file part. The example digest above is a placeholder for the MD5 of the actual PNG bytes.
-
-Web local-file thumbnails worked in the coordinated PC workflow. Mobile local-file thumbnail display remains unverified. PNG is the format used in that workflow, while the full set of accepted image formats is unknown.
 
 ## Keep file and image references separate
 
@@ -96,10 +92,10 @@ A catalog item's `path` identifies a printer-local file. A prepare or print requ
 
 | Operation | Incoming RPC | Outgoing messages and validation |
 | --- | --- | --- |
-| Browse with thumbnails | `set reqGcodeFile: 0` | Publishes a legacy attribute update with `retGcodeFileInfo` and `retGcodeFileInfo2`, then a separate `pFileList` attribute update, then the correlated reply. The PC bundle used this flow with the Cloud website. |
-| Prepare and inspect | `set parseLocalGCodeFile`, followed by `get queryParseGCode` | Acknowledges the preparation request and returns a separate detail result with `state`, `url`, and filament metadata. PC tests exercised a ready result with `state:2`. |
-| Start a TK local job | `set opGcodeFile` with a local catalog reference | The dedicated TK local-print path publishes a normalized `opGcodeFile` attribute and a correlated acknowledgment. Later job state reports printing. PC tests exercised the separate current-app variant with print options and CFS fields. |
-| Receive a Cloud job | `set print` with a URL | PC tests covered fetching the file and submitting the job. The correlated response acknowledges admission. Download telemetry uses `dProgress`, separately from the job's `printProgress`. |
+| Browse with thumbnails | `set reqGcodeFile: 0` | Publishes a legacy attribute update with `retGcodeFileInfo` and `retGcodeFileInfo2`, then a separate `pFileList` attribute update, then the correlated reply. |
+| Prepare and inspect | `set parseLocalGCodeFile`, followed by `get queryParseGCode` | Acknowledges the preparation request and returns a separate detail result with `state`, `url`, and filament metadata. A ready result has `state:2`. |
+| Start a TK local job | `set opGcodeFile` with a local catalog reference | The dedicated TK local-print path publishes a normalized `opGcodeFile` attribute and a correlated acknowledgment. Later job state reports printing. App requests can include print options and CFS fields. |
+| Receive a Cloud job | `set print` with a URL | The correlated response acknowledges admission. Download telemetry uses `dProgress`, separately from the job's `printProgress`. |
 
 The current-app file response carries two distinct legacy forms. `retGcodeFileInfo.fileInfo` is a text record field with a capital `I`, and `retGcodeFileInfo2` is an array of richer file objects. Legacy thumbnail references can start with the literal `humbnail/`. The separate TK plugin-style listing uses a lowercase `fileinfo` field. Preserve the spelling for the selected message format.
 
@@ -119,4 +115,4 @@ The bridge accepts the stock `get pFileList` request with a positive, one-based 
 
 In app listings, names with a colon or semicolon appear in the structured file arrays. The bridge omits those entries from the delimited text fields, which have no escaping. The legacy-only TK listing rejects a refresh containing an ambiguous filename.
 
-The bridge includes `filamentColorUsedList` when the backend supplies a valid `used_mm` value for every tool in `print_info.tools`. Entries follow the same order as `filamentsList`. The PC emulator supplies these values, including the reference fixture's 1200 value. The current native Klipper mapping reports tool identity without usage length. The emulator verifies the reply shape, and client verification is still needed for the displayed units.
+The bridge includes `filamentColorUsedList` when the backend supplies a valid `used_mm` value for every tool in `print_info.tools`. Entries follow the same order as `filamentsList`. The PC emulator supplies these values, including the reference fixture's 1200 value. The current native Klipper mapping reports tool identity without usage length. Check the client’s units before displaying these values.

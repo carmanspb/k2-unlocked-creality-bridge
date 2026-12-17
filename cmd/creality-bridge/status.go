@@ -143,7 +143,7 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 			objects.Set("box", stockCFSFields)
 		case controls.BackendProfile == "k2-openklipper":
 			fields := openCFSFields
-			if backend.lan != nil {
+			if backend.lan.Load() != nil {
 				fields += ",filament_activity"
 			}
 			objects.Set("k2_cfs", fields)
@@ -215,7 +215,7 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	if job.Info.Layer != nil {
 		attributes["layer"] = *job.Info.Layer
 	}
-	if backend.lan != nil {
+	if backend.lan.Load() != nil {
 		if fraction := *status.VirtualSD.Progress; (state == 1 || state == 5) && fraction > 0 {
 			telemetry["_lanRemaining"] = int(min(*job.Duration*(1/fraction-1), float64(1<<31-1)))
 		}
@@ -360,7 +360,7 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 			}
 		}
 	}
-	if backend.lan != nil && controls.BackendProfile == "k2-openklipper" {
+	if backend.lan.Load() != nil && controls.BackendProfile == "k2-openklipper" {
 		var cfs struct {
 			Activity struct{ Action string } `json:"filament_activity"`
 		}
