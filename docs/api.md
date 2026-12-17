@@ -1,6 +1,6 @@
 # Creality Bridge API reference
 
-Use [the mode table](README.md) to see which listeners and workers run together. Print and Cloud both use `get` and `set` envelopes. Their parameter names differ. Backend profiles and CFG options limit which operations are available.
+Use [the mode table](operating-modes.md) to see which listeners and workers run together. Print and Cloud both use `get` and `set` envelopes. Their parameter names differ. Backend profiles and CFG options limit which operations are available.
 
 ## Touchscreen and local management
 

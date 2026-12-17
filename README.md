@@ -4,12 +4,20 @@
 
 Creality Bridge connects [K2 Unlocked](https://github.com/carmanspb/k2-unlocked) printers to Creality Print on your local network and Creality Cloud for remote access. You can use either service by itself, or both together. Local printing works without a Cloud account.
 
-## Documentation
+## User guides
 
-- [What runs in each mode](docs/README.md)
-- [API reference for Print, Cloud, the touchscreen and shared services](docs/api.md)
-- [Creality Print LAN protocol](docs/creality-print/lan.md) and [Creality Cloud messages](docs/creality-cloud/README.md)
-- [Build and verification](docs/creality-cloud/verification.md) and [contributing](CONTRIBUTING.md)
+- [Register your printer with Creality Cloud](docs/creality-cloud/registration.md)
+- [Configure Creality Bridge](docs/configuration.md)
+- [Connect Creality Print over your local network](docs/creality-print/lan.md)
+- [Operating modes](docs/operating-modes.md)
+
+## Developer reference
+
+- [Documentation index](docs/README.md)
+- [API reference](docs/api.md)
+- [Creality Cloud protocol](docs/creality-cloud/README.md)
+- [Build and verification](docs/creality-cloud/verification.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## Affiliation
 

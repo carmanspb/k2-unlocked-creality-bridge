@@ -1,4 +1,8 @@
-# Registration
+# Register your printer with Creality Cloud
+
+You need a Creality Cloud account for remote access. If you only print on your local network with Creality Print, you can skip registration.
+
+Before you begin, [configure Creality Bridge](../configuration.md) with your printer details.
 
 ## Get a TK file from Creality Cloud
 
@@ -13,50 +17,31 @@ The location of **Add Device** can vary by app version. [Creality’s key-file i
 
 Keep the file out of Git, logs, and issue attachments.
 
-## Register the bridge
+## Copy the key to the printer
 
-Place one exported `.tk` file beside `creality-bridge.cfg`. Any filename works,
-including uppercase `.TK`. Bridge ignores subdirectories and symbolic links.
-If several keys are present, move the others out of the folder before registering.
-Keep the file readable by the Bridge service account. Legacy JSON configurations
-still use the explicit `cloud.tk_file` path.
-Anyone with access to the shared configuration directory may be able to read it.
+Place exactly one `.tk` file beside `creality-bridge.cfg` in this folder on the printer.
 
-Open **Software → Creality Bridge** after placing the file. Enable Bridge,
-then tap **Register with Creality Cloud**. Turn on **Creality Cloud** when
-you want remote access. For manual registration, run the following as the
-Bridge service account on K2 Unlocked.
-
-```sh
-/usr/lib/k2-unlocked/creality-bridge/creality-bridge -config /mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg -register
+```text
+printer_data/config/k2-unlocked-services/
 ```
 
-Bridge saves and verifies the issued credentials in the private state
-directory before removing the imported CFG key. If cleanup fails, check
-the shared folder and remove the imported key manually. Legacy JSON keys
-remain in place. LAN printing needs no key.
+Keep the original filename. Any name ending in `.tk` or `.TK` works. Use a regular file directly in this folder. Anyone who can read the shared folder may be able to read the key.
 
-Turning off Cloud keeps the registration. Confirm **Delete Creality Cloud
-registration** to stop Cloud and remove its local credentials and media
-token. This leaves Print running if enabled. Manage any account-side
-device binding separately in the Creality Cloud app.
+## Register on the touchscreen
 
-## Model-selecting TK import
+1. Open **Software → Creality Bridge**. If the page was already open, reopen it to refresh the key status.
+2. Turn on **Creality Bridge**.
+3. Tap **Register with Creality Cloud** and wait for the button to change to **Delete Creality Cloud registration**. That means Bridge has saved the registration.
+4. Turn on **Creality Cloud** when you want remote access.
 
-For first registration, the device client extracts the key from the exported file and sends an HTTPS POST to `/api/cxy/v2/device/user/importDevice` on the API host for its region. The key goes in the `__CXY_JWTOKEN_` header. The body contains the device MAC, integer `iotType`, and product code in `deviceName`.
+Bridge verifies the saved credentials before removing the imported key. If the screen reports that cleanup failed, remove the original key from the shared folder yourself. The printer keeps its credentials in private storage.
 
-For a K2 Plus, the request body looks like this. The MAC is synthetic.
+## If registration fails
 
-```json
-{"mac":"020000000001","iotType":1,"deviceName":"F008"}
-```
+- **Key not found** — Check that the file ends in `.tk`, is readable and sits next to the CFG. Bridge ignores subfolders and symbolic links. Reopen the page after copying it.
+- **Multiple keys** — Move the other keys out of the folder, then reopen the page.
+- **Registration failed** — Check the internet connection, printer details and Cloud region before trying again.
 
-| Body field | Value |
-| --- | --- |
-| `mac` | Stable device MAC as 12 hexadecimal characters. |
-| `iotType` | Integer `1` for model-selecting import. |
-| `deviceName` | Product code. `F008` is K2 Plus, `F012` is K2 Pro, and `F021` is K2. |
+## Turn off access or remove registration
 
-The reply must contain `code: 0` and a nonempty `result.tbToken`. The issued `tbToken` is the credential used for later MQTT sessions. The local file path does not appear in the request.
-
-When a fresh import response includes a MAC address or model, the bridge saves a match flag alongside the existing credentials. A missing or non-string identity field leaves its flag absent. These flags describe the import response only. The configured identity remains the identity used in the MQTT declaration.
+Turn off **Creality Cloud** to disconnect and keep the registration for later. To remove the saved credentials and media token from this printer, tap **Delete Creality Cloud registration** and confirm. This also stops Cloud and leaves Creality Print unchanged. Manage any account-side device binding separately in the Creality Cloud app.

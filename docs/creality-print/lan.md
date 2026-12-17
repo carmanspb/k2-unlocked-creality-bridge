@@ -10,7 +10,7 @@ discovery = true
 camera = true
 ```
 
-Turn on Creality Print in [managed mode](../README.md). Use `-lan-only` for
+Turn on Creality Print in [managed mode](../operating-modes.md). Use `-lan-only` for
 standalone testing without Cloud credentials. Disable `camera` and set `discovery_only = true`
 to limit Print to discovery and `/info`. For monitoring without uploads or
 controls, remove `discovery_only` and set `read_only = true`. The desktop client

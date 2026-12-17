@@ -6,7 +6,8 @@ This reference covers two message profiles. **Stock K2** describes messages obse
 
 | Topic | What it covers |
 | --- | --- |
-| [Registration](registration.md) | How to download a TK file from the Creality Cloud app |
+| [Registration](registration.md) | Download a key, register on the touchscreen and manage Cloud access. |
+| [Registration protocol](registration-protocol.md) | Manual import, request fields and issued credentials. |
 | [Sessions and MQTT topics](session.md) | Device credentials, topic directions, and delivery behavior |
 | [Commands and replies](commands.md) | Request envelope, correlation, reply shapes, and example fields |
 | [Request field contracts](field-contracts.md) | Required fields, value types, profile differences, and replies |
