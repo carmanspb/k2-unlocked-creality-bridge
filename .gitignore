@@ -53,6 +53,9 @@ cpu.prof
 !.env.sample
 *.pem
 *.key
+/config.local.cfg
+/config.local.*.cfg
+/creality-bridge.cfg
 /config.local.json
 /config.local.*.json
 

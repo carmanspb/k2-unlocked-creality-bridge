@@ -15,6 +15,7 @@ import (
 
 // Config describes the device identity and the local paths used for registration.
 type Config struct {
+	keyDirectory  string        // CFG registration discovers a key only when no credentials exist.
 	LAN           LANConfig     `json:"lan"`
 	Printer       PrinterConfig `json:"printer"`
 	Cloud         CloudConfig   `json:"cloud"`
@@ -88,13 +89,16 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return cfg, errors.New("could not read configuration file")
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&cfg); err != nil {
-		return Config{}, errors.New("invalid configuration JSON or unknown setting")
+	if strings.EqualFold(filepath.Ext(path), ".cfg") {
+		err = parseCFG(data, &cfg)
+		cfg.keyDirectory = filepath.Dir(path)
+		// Earlier CFG templates included a fixed filename. Only JSON uses it now.
+		cfg.Cloud.TKFile = ""
+	} else {
+		err = parseLegacyJSON(data, &cfg)
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return Config{}, errors.New("configuration must contain one JSON object")
+	if err != nil {
+		return Config{}, err
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -104,13 +108,25 @@ func LoadConfig(path string) (Config, error) {
 	}
 	cfg.Printer.Controls.BackendProfile = cfg.Printer.BackendProfile
 	base := filepath.Dir(path)
-	if !filepath.IsAbs(cfg.Cloud.TKFile) {
+	if cfg.keyDirectory == "" && !filepath.IsAbs(cfg.Cloud.TKFile) {
 		cfg.Cloud.TKFile = filepath.Join(base, cfg.Cloud.TKFile)
 	}
 	if !filepath.IsAbs(cfg.StateDir) {
 		cfg.StateDir = filepath.Join(base, cfg.StateDir)
 	}
 	return cfg, nil
+}
+
+func parseLegacyJSON(data []byte, cfg *Config) error {
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(cfg); err != nil {
+		return errors.New("invalid configuration JSON or unknown setting")
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("configuration must contain one JSON object")
+	}
+	return nil
 }
 
 func (cfg Config) validate() error {
@@ -146,8 +162,11 @@ func (cfg Config) validate() error {
 	if apiHost(cfg.Cloud.Region) == "" {
 		return errors.New("cloud.region must be global or cn")
 	}
-	if strings.TrimSpace(cfg.Cloud.TKFile) == "" || strings.TrimSpace(cfg.StateDir) == "" {
-		return errors.New("cloud.tk_file and state_directory are required")
+	if cfg.keyDirectory == "" && strings.TrimSpace(cfg.Cloud.TKFile) == "" {
+		return errors.New("cloud.tk_file is required for JSON configuration")
+	}
+	if strings.TrimSpace(cfg.StateDir) == "" {
+		return errors.New("state_directory is required")
 	}
 	if cfg.Cloud.MQTTTransport != "" && cfg.Cloud.MQTTTransport != "tcp" && cfg.Cloud.MQTTTransport != "tls" {
 		return errors.New("cloud.mqtt_transport must be tcp or tls")

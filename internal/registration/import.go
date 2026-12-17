@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -58,7 +60,11 @@ func register(ctx context.Context, cfg Config, client *http.Client) (Result, err
 	if savedToken != "" {
 		return Reused, nil
 	}
-	data, err := readRegularFile(cfg.Cloud.TKFile, false)
+	path, err := cfg.registrationKeyPath()
+	if err != nil {
+		return "", err
+	}
+	data, err := readRegularFile(path, false)
 	if err != nil {
 		return "", errors.New("could not read the exported TK file")
 	}
@@ -74,6 +80,37 @@ func register(ctx context.Context, cfg Config, client *http.Client) (Result, err
 		return "", errors.New("Cloud accepted registration but credentials could not be saved reliably; verify device and local state before retrying")
 	}
 	return Registered, nil
+}
+
+func (cfg Config) registrationKeyPath() (string, error) {
+	if cfg.keyDirectory == "" {
+		return cfg.Cloud.TKFile, nil
+	}
+	entries, err := os.ReadDir(cfg.keyDirectory)
+	if err != nil {
+		return "", errors.New("could not list the Bridge configuration directory")
+	}
+	var key string
+	for _, entry := range entries {
+		if !strings.EqualFold(filepath.Ext(entry.Name()), ".tk") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return "", errors.New("could not inspect a TK file beside the Bridge configuration")
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if key != "" {
+			return "", errors.New("multiple TK files found; leave only one .tk file beside the Bridge configuration")
+		}
+		key = filepath.Join(cfg.keyDirectory, entry.Name())
+	}
+	if key == "" {
+		return "", errors.New("place one .tk file beside the Bridge configuration")
+	}
+	return key, nil
 }
 
 func readTK(data []byte) (string, error) {

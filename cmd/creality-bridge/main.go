@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	configPath := flag.String("config", "", "path to bridge configuration JSON")
+	configPath := flag.String("config", "", "path to bridge configuration CFG (legacy JSON supported)")
 	register := flag.Bool("register", false, "register with Creality Cloud or verify saved credentials")
 	run := flag.Bool("run", false, "run the Creality Cloud status service using saved credentials")
 	lanOnly := flag.Bool("lan-only", false, "run Creality Print LAN service without connecting to Creality Cloud")

@@ -13,6 +13,25 @@ The location of **Add Device** can vary by app version. [Creality’s key-file i
 
 Keep the file out of Git, logs, and issue attachments.
 
+## Register the bridge
+
+Place one exported `.tk` file beside `creality-bridge.cfg`. Any filename works,
+including uppercase `.TK`. Bridge ignores subdirectories and symbolic links.
+If several keys are present, move the others out of the folder before registering.
+Keep the file readable by the Bridge service account. Legacy JSON configurations
+still use the explicit `cloud.tk_file` path.
+Anyone with access to the shared configuration directory may be able to read it.
+
+Run the following as the Bridge service account on K2 Unlocked.
+
+```sh
+/usr/lib/k2-unlocked/creality-bridge/creality-bridge -config /mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg -register
+```
+
+After registration succeeds, remove the exported key from the shared folder.
+Bridge reuses the issued credentials in the private state directory. LAN-only
+operation needs no key.
+
 ## Model-selecting TK import
 
 For first registration, the device client extracts the key from the exported file and sends an HTTPS POST to `/api/cxy/v2/device/user/importDevice` on the API host for its region. Creality Cloud accepted this exchange in a PC test. The key goes in the `__CXY_JWTOKEN_` header. The body contains the device MAC, integer `iotType`, and product code in `deviceName`.
