@@ -33,7 +33,9 @@ The switches report active services. A running Cloud worker may still be connect
 | `cleanup_needed` | Registration succeeded. Check the shared directory and remove the original imported key if present. |
 | `already_registered`, `registration_failed`, `credentials_invalid`, `delete_failed` | Check the returned state, printer identity and private storage before retrying. |
 | `print_start_failed`, `cloud_start_failed`, `settings_failed` | Check the relevant CFG settings, ports and state directory. The other feature can continue running. |
-| `invalid_request` | Use one of the seven commands above. |
+| `invalid_request` | Use a documented control command. |
+
+The local `registration.diagnostic` command returns the sent MAC, HTTP status, and the last JSON registration response with credential fields redacted. Bridge keeps this diagnostic in memory until registration is deleted or the process restarts.
 
 After a timeout, read status before repeating an action. The control protocol exposes no config, key material, file paths or general-purpose execution. No management commands are available via LAN WebSocket or MQTT.
 

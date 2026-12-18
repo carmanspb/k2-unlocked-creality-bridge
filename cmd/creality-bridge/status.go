@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
@@ -16,27 +15,28 @@ const bridgeVersion = "0.0.1"
 const printerStatusInterval = 4 * time.Second
 
 func declaration(cfg registration.Config) map[string]any {
-	mac := strings.ToUpper(cfg.Printer.MAC)
-	serial := "K2U-" + mac
-	formatted := strings.Join([]string{mac[:2], mac[2:4], mac[4:6], mac[6:8], mac[8:10], mac[10:]}, ":")
+	formatted := cfg.Printer.FormattedMAC()
 	address := cfg.Printer.IP
 	if cfg.Printer.MediaBaseURL != "" {
 		if media, err := url.Parse(cfg.Printer.MediaBaseURL); err == nil {
 			address = media.Host
 		}
 	}
-	return map[string]any{
-		"sn": serial, "deviceSn": serial, "productionSn": serial, "factorySn": serial,
+	device := map[string]any{
 		"mac": formatted, "macAddress": formatted, "model": cfg.ModelCode(), "hostname": "K2 Unlocked bridge",
 		"netIP": address, "printerVersion": cfg.Printer.FirmwareVersion, "modelVersion": cfg.Printer.FirmwareVersion,
 		"tag": bridgeVersion, "enableAITest": 0, "enableFaultStop": 0, "firstFaultReminder": 0,
 		"darkUpgrade": 0, "support3mf": 0, "features": "[]", "camera": 0, "video": 0, "livestream": 0,
 	}
+	if serial := cfg.Printer.Serial; serial != "" {
+		for _, field := range []string{"sn", "deviceSn", "productionSn", "factorySn"} {
+			device[field] = serial
+		}
+	}
+	return device
 }
 
 type backendLimits struct {
-	MaxTarget       json.RawMessage `json:"max_target"`
-	Enable          json.RawMessage `json:"enable"`
 	Chamber         string
 	MaxTemp         float64 `json:"max_temp"`
 	MaxSpeedPercent int     `json:"variable_max_speed_percent"`
@@ -70,24 +70,6 @@ func configuredChamber(limits map[string]backendLimits, fallback string) string 
 	return ""
 }
 
-func openChamberLimit(limits map[string]backendLimits, chamber string) int {
-	supervisor := limits["hark_chamber"]
-	var target float64
-	if json.Unmarshal(supervisor.MaxTarget, &target) != nil {
-		return 0
-	}
-	switch string(supervisor.Enable) {
-	case "", "true", "1":
-	default:
-		return 0
-	}
-	maximum := min(target, limits[chamber].MaxTemp)
-	if maximum < 1 || maximum > 1000 {
-		return 0
-	}
-	return int(maximum)
-}
-
 func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {
 	limits := make(map[string]int)
 	for name, setting := range configuredBackendLimits(ctx, backend) {
@@ -116,20 +98,12 @@ type heaterReading struct {
 var jobStates = map[string]int{"standby": 0, "printing": 1, "complete": 2, "error": 3, "cancelled": 4, "paused": 5}
 
 func snapshot(ctx context.Context, backend *moonraker, chamber string, controls registration.ControlConfig) (map[string]any, map[string]int, error) {
-	return snapshotWithOpenSlots(ctx, backend, chamber, controls, nil)
-}
-
-func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber string, controls registration.ControlConfig, slots *openSlotCache) (map[string]any, map[string]int, error) {
-	now := time.Now()
 	profile := selectedBackend(controls)
 	objects := url.Values{
 		"webhooks": {"state"}, "print_stats": {"state,filename,print_duration,info"},
 		"virtual_sdcard": {"progress"}, profile.Heaters["nozzle"]: {"temperature,target"}, profile.Heaters["bed"]: {"temperature,target"},
 	}
-	if controls.OpenChamberSupervisor {
-		objects.Set("hark_chamber", "requested")
-		objects.Set("temperature_sensor chamber_temperature", "temperature")
-	} else if chamber != "" {
+	if chamber != "" {
 		objects.Set(chamber, "temperature,target")
 	}
 	pins := profile.queryPeripherals(objects)
@@ -141,23 +115,14 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 		switch {
 		case controls.BackendProfile == "stock-k2":
 			objects.Set("box", stockCFSFields)
-		case controls.BackendProfile == "k2-openklipper":
-			fields := openCFSFields
-			if backend.lan.Load() != nil {
-				fields += ",filament_activity"
-			}
-			objects.Set("k2_cfs", fields)
-			objects.Set("hark_cfs_slots", slots.queryFields(now))
 		default:
 			fields := nativeCFSFields + ",operation"
 			if controls.PeripheralProfile == "stock-k2" {
 				fields += ",cloud_cfs_settings"
+			} else {
+				fields += "," + nativeRFIDFields
 			}
 			objects.Set("box", fields)
-			if controls.BackendProfile == "" && controls.PeripheralProfile == "native-k2" {
-				objects.Set("k2_cfs", openCFSFields)
-				objects.Set("hark_cfs_slots", "slots")
-			}
 		}
 	}
 	var status struct {
@@ -223,7 +188,7 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 			telemetry["_lanTotalLayer"] = *job.Info.Total
 		}
 	}
-	if controls.BackendProfile == "k2-openklipper" {
+	if controls.BackendProfile == "k2-unlocked" {
 		// Workbench uses this flag for active jobs without a Cloud print ID.
 		active := 0
 		if job.State == "printing" || job.State == "paused" {
@@ -259,18 +224,7 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 	if err := addHeater(attributes, telemetry, "bedTemp", status.Bed); err != nil {
 		return nil, nil, err
 	}
-	if controls.OpenChamberSupervisor {
-		var sensor heaterReading
-		var supervisor struct{ Requested *float64 }
-		if json.Unmarshal(extras["temperature_sensor chamber_temperature"], &sensor) != nil ||
-			json.Unmarshal(extras["hark_chamber"], &supervisor) != nil {
-			return nil, nil, errors.New("invalid OpenKlipper chamber status")
-		}
-		sensor.Target = supervisor.Requested
-		if err := addHeater(attributes, telemetry, "boxTemp", sensor); err != nil {
-			return nil, nil, err
-		}
-	} else if chamber != "" {
+	if chamber != "" {
 		var reading heaterReading
 		if json.Unmarshal(extras[chamber], &reading) != nil {
 			return nil, nil, errors.New("invalid Moonraker chamber status")
@@ -280,11 +234,6 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 		}
 	}
 	reportPeripherals(extras, pins, attributes, telemetry)
-	if profile.FanAlias != "" {
-		if value, ok := attributes[profile.FanAlias]; ok {
-			attributes["fan"] = value
-		}
-	}
 	if controls.PeripheralProfile == "stock-k2" {
 		if settings, err := backend.readPreparationOptions(ctx); err == nil {
 			var image string
@@ -356,33 +305,19 @@ func snapshotWithOpenSlots(ctx context.Context, backend *moonraker, chamber stri
 							attributes[key] = value
 						}
 					}
+				} else {
+					var settings cfsRFIDSettings
+					if json.Unmarshal(extras["box"], &settings) == nil {
+						for key, value := range settings.cloudSettings() {
+							attributes[key] = value
+						}
+					}
 				}
-			}
-		}
-	}
-	if backend.lan.Load() != nil && controls.BackendProfile == "k2-openklipper" {
-		var cfs struct {
-			Activity struct{ Action string } `json:"filament_activity"`
-		}
-		if json.Unmarshal(extras["k2_cfs"], &cfs) == nil {
-			telemetry["_lanCFSFeedState"] = 0
-			switch cfs.Activity.Action {
-			case "load":
-				telemetry["_lanCFSFeedState"] = 1
-			case "unload":
-				telemetry["_lanCFSFeedState"] = 11
 			}
 		}
 	}
 	if controls.BackendProfile == "stock-k2" {
 		if inventory, boxes := stockCFSInventory(extras["box"]); inventory != nil {
-			publishLegacyCFS(attributes, inventory, boxes)
-		}
-	}
-	if _, nativeBox := attributes["autoRefill"]; !nativeBox && (controls.BackendProfile == "k2-openklipper" ||
-		controls.BackendProfile == "" && controls.NativeCFS && controls.PeripheralProfile == "native-k2") {
-		profile := slots.resolve(ctx, backend, extras["hark_cfs_slots"], now)
-		if inventory, boxes := slots.wireInventory(extras["k2_cfs"], profile); inventory != nil {
 			publishLegacyCFS(attributes, inventory, boxes)
 		}
 	}

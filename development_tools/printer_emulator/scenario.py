@@ -78,6 +78,7 @@ class PrinterScenario(PCSimulatorTransport):
         self.app_status={}
         if cfs_schema == 'native-v1':
             self._status['box']['cloud_cfs_settings'] = dict(cAutoFeed=0, cSelfTest=0, cAutoUpdateFilament=0)
+            self._status['box'].update(rfid_insert_reading_enabled=False, rfid_startup_reading_enabled=False)
         self.filament_operation=None
         self.last_filament_operation=None
         self.options={}
@@ -299,7 +300,7 @@ class PrinterScenario(PCSimulatorTransport):
             }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
-        unavailable = self.inactive_peripherals | {'k2_cfs', 'hark_cfs_slots', 'fan_generic exhaust_fan'}
+        unavailable = self.inactive_peripherals
         if path == '/printer/objects/query' and valid_status_query(params) and unavailable.intersection(params):
             params = {key: value for key, value in params.items() if key not in unavailable}
             if not params:
@@ -498,6 +499,10 @@ class PrinterScenario(PCSimulatorTransport):
                 self.loaded_override = 'R1A' if first == 4 else 'T1' + 'ABCD'[first]
                 self.advance(self.elapsed)
                 return result
+            rfid = re.fullmatch(r'_BOX_SET_RFID_(INSERT|STARTUP)_READING ENABLE=([01])', script)
+            if rfid and self.schema == 'native-v1':
+                self._status['box'][f'rfid_{rfid[1].lower()}_reading_enabled'] = rfid[2] == '1'
+                return {'result': 'ok'}
             preload = {
                 'BOX_SET_PRE_LOADING ACTION=CLOSE': ('cAutoFeed', 0),
                 'BOX_SET_PRE_LOADING ACTION=OPEN': ('cAutoFeed', 1),

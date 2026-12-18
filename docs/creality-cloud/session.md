@@ -18,6 +18,19 @@ The stock K2 Plus session used MQTT 3.1.1, a persistent session, a 10-second kee
 
 Set `mqtt_transport` in `[cloud]` to `tcp` for plaintext TCP 1883 or `tls` for TLS 8883. Plaintext MQTT exposes session credentials and messages to observers on the network. Verify broker support before relying on TLS.
 
+## Device identity
+
+The bridge sends a client ID of `K2Unlocked-<registration-mac>` in MQTT CONNECT and uses the token issued at import as the username. A MAC-only client ID remains untested. See [TK import](registration-protocol.md#model-selecting-tk-import) for how Creality assigns the Cloud device ID.
+
+The bridge publishes these fields on `v1/devices/me/attributes` after connecting.
+
+| Fields | Value |
+| --- | --- |
+| `sn`, `deviceSn`, `productionSn`, `factorySn` | The factory serial from K2 System, when available. The app displayed this value as **SN**. |
+| `mac`, `macAddress` | The registration MAC in uppercase, colon-separated form. The app's MAC field stayed empty in the observed test with these attributes present. |
+| `hostname` | `K2 Unlocked bridge`. |
+| `netIP` | The advertised LAN address or configured media host and port. |
+
 ## Reconnect and message delivery
 
 Bridge sends a fresh status snapshot after reconnect. It rejects retained RPC requests.

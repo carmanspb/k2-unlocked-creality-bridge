@@ -4,8 +4,8 @@
 
 The [packaged CFG](../packaging/creality-bridge.cfg) ships without a printer identity or fixed IP. Installation places it in `printer_data/config/k2-unlocked-services/`. The packaged service needs no manual settings for local discovery or registration.
 
-- OpenRC asks K2 System for `factory.model` before dropping privileges. The helper reads no user configuration. The service receives the validated model in `K2_BRIDGE_MODEL`.
-- Bridge uses the Ethernet MAC, falling back to Wi-Fi when Ethernet is unavailable. Choosing the identity independently of the active connection prevents a route change from changing the registration.
+- OpenRC asks K2 System for `factory.model` and `factory.serial` before dropping privileges. The helpers read no user configuration. The service receives the factory model and serial in `K2_BRIDGE_MODEL` and `K2_BRIDGE_SERIAL`. If the serial is unavailable, the bridge leaves serial fields out of its Cloud reports.
+- For new registrations, Bridge reads the Wi-Fi MAC and falls back to Ethernet if Wi-Fi has no valid address. An existing registration keeps its original Cloud MAC in private state, so it survives changes to the network interfaces. The factory serial comes from K2 System at startup.
 - Bridge reads `/etc/k2-unlocked/firmware-version`. Images without a version file report `K2 Unlocked`.
 - The packaged `[lan]` section enables automatic address selection. nginx proxies HTTP from port 80 to loopback port 8081. WebSocket, local camera signaling and discovery follow the active private IPv4 address on Ethernet or Wi-Fi. The service listens for network changes only while Print is enabled.
 

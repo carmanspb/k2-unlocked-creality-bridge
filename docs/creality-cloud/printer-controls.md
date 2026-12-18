@@ -20,9 +20,9 @@ The TK job profile sends job identity and state as attributes, and percentage an
 | 4 | Cancelled |
 | 5 | Paused |
 
-For OpenKlipper, the bridge reports `mcu_is_print: 1` when Moonraker reports printing or paused and `0` otherwise. Workbench uses this flag for jobs without a Cloud print ID. The bridge sends it as an attribute and alongside progress and elapsed time in live telemetry. The bridge also sends `TotalLayer` when Moonraker reports a total and `printStartTime` as Unix seconds when an active history entry matches the current file. The bridge caches the start time for the active job.
+For K2 Unlocked, the bridge reports `mcu_is_print: 1` when Moonraker reports printing or paused and `0` otherwise. Workbench uses this flag for jobs without a Cloud print ID. The bridge sends it as an attribute and alongside progress and elapsed time in live telemetry. The bridge also sends `TotalLayer` when Moonraker reports a total and `printStartTime` as Unix seconds when an active history entry matches the current file. The bridge caches the start time for the active job.
 
-`connect` is a separate availability attribute. `connect:0` indicates an unavailable backend. OpenKlipper reports estimated seconds remaining in `printLeftTime`, based on elapsed print time and Moonraker file progress. It reports zero while the estimate is unavailable or the job is inactive.
+`connect` is a separate availability attribute. `connect:0` indicates an unavailable backend. K2 Unlocked reports estimated seconds remaining in `printLeftTime`, based on elapsed print time and Moonraker file progress. It reports zero while the estimate is unavailable or the job is inactive.
 
 ## Pause, resume, and stop
 
@@ -51,9 +51,8 @@ Send the listed key and value under `params` in a `set` RPC. For example, settin
 | Side or auxiliary fan | `auxiliaryFanPct: 50` | `auxiliaryFanPct` |
 | Chamber light | `led: 1` or `100` for on, `0` for off, and `2`–`99` for brightness | `led_state` |
 
-After Moonraker accepts a fan command, the bridge includes the measured fan value in a subsequent status publication even when it matches the last reported value. For OpenKlipper, `fan` and `caseFanPct` route to the exhaust fan through `M106 P1`. The explicit model and auxiliary fan fields use `M106 P0` and `M106 P2`. The `fan` readback mirrors the measured exhaust speed.
+After Moonraker accepts a fan command, the bridge includes the measured fan value in a subsequent status publication even when it matches the last reported value.
 
-OpenKlipper uses a 200% fallback for speed and flow when Moonraker provides no override settings. The fallback matches the Fluidd sliders. Advertised backend limits take precedence.
 
 
 Temperatures are integer degrees Celsius. Fan settings are integer percentages from 0 to 100. The backend profile determines which fan the `fan` alias controls.

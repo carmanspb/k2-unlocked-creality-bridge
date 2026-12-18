@@ -18,7 +18,7 @@
       "topic": "v1/devices/me/rpc/response/1",
       "body": {
         "cmd": "getElapseInfor",
-        "sn": "K2U-020000000001",
+        "sn": "A0123456789BCD",
         "pageNo": 1,
         "content": [
           {
@@ -66,7 +66,7 @@
       "topic": "v1/devices/me/rpc/response/2",
       "body": {
         "cmd": "getElapseInfor",
-        "sn": "K2U-020000000001",
+        "sn": "A0123456789BCD",
         "pageNo": 2,
         "content": [],
         "total_pages": 1,

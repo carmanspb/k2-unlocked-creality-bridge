@@ -16,6 +16,7 @@ import (
 
 func main() {
 	factory := flag.Bool("factory-model", false, "read the model for OpenRC without loading the configuration")
+	serial := flag.Bool("factory-serial", false, "read the factory serial for OpenRC")
 	configPath := flag.String("config", "", "path to bridge configuration CFG (legacy JSON supported)")
 	register := flag.Bool("register", false, "register with Creality Cloud or verify saved credentials")
 	managed := flag.Bool("managed", false, "run independent Creality Print and Cloud services with local touchscreen controls")
@@ -35,6 +36,16 @@ func main() {
 		os.Stdout.WriteString(model + "\n")
 		return
 	}
+	if *serial {
+		value, err := factorySerial("/run/k2-unlocked/system.sock")
+		if err != nil {
+			logger.Error("cannot read printer serial from K2 System")
+			os.Exit(1)
+		}
+		os.Stdout.WriteString(value + "\n")
+		return
+	}
+
 	if *configPath == "" || flag.NArg() != 0 {
 		logger.Error("provide -config with a configuration path")
 		os.Exit(2)
@@ -85,7 +96,7 @@ func main() {
 			"answerer", capabilities.Answerer, "offerer", capabilities.Offerer, "local_turn", capabilities.LocalTURN)
 	}
 	if *register {
-		result, err := registration.Register(ctx, cfg)
+		result, err := registration.Register(ctx, cfg, nil)
 		if err != nil {
 			logger.Error("registration failed", "error", err)
 			os.Exit(1)

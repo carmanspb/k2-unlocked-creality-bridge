@@ -42,10 +42,11 @@ start_pre() {
         eerror "Creality Bridge requires taskset, $bridge_binary and $bridge_config."
         return 1
     fi
-    # Read only the model while OpenRC has access to K2 System. Never
+    # Read factory identity while OpenRC has access to K2 System. Never
     # parse the editable CFG or touch credentials as root.
     K2_BRIDGE_MODEL=$("$bridge_binary" -factory-model) || K2_BRIDGE_MODEL=""
-    export K2_BRIDGE_MODEL
+    K2_BRIDGE_SERIAL=$("$bridge_binary" -factory-serial) || K2_BRIDGE_SERIAL=""
+	export K2_BRIDGE_MODEL K2_BRIDGE_SERIAL
     if [ "$bridge_mode" = managed ]; then
         # Inherit the touchscreen group only on the control socket. The
         # Bridge process keeps its own primary group and private state.

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -397,6 +398,35 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		readback.Result.CSelfTest != 1 || readback.Result.CAutoUpdateFilament == nil || *readback.Result.CAutoUpdateFilament != 0 {
 		t.Fatalf("unexpected CFS settings readback: %s", reply)
 	}
+
+	controls.PeripheralProfile = "native-k2"
+	for i, step := range []struct {
+		key                       string
+		value, insertion, startup int
+	}{
+		{"cAutoFeed", 1, 1, 0},
+		{"cSelfTest", 1, 1, 1},
+		{"cAutoFeed", 0, 0, 1},
+		{"cSelfTest", 0, 0, 0},
+	} {
+		command := fmt.Sprintf(`{"method":"set","params":{%q:%d}}`, step.key, step.value)
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 100+i*2), false, []byte(command))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("native RFID setting rejected: %s", reply)
+		}
+		attrs, _, err := snapshot(ctx, backend, "", *controls)
+		if err != nil || attrs["cAutoFeed"] != step.insertion || attrs["cSelfTest"] != step.startup {
+			t.Fatalf("unexpected native RFID status: %v, %v", attrs, err)
+		}
+		_, reply, _ = dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 101+i*2), false, []byte(`{"method":"get","params":{"cfsInfo":1}}`))
+		var readback struct{ Result map[string]json.RawMessage }
+		if json.Unmarshal(reply, &readback) != nil ||
+			string(readback.Result["cAutoFeed"]) != strconv.Itoa(step.insertion) ||
+			string(readback.Result["cSelfTest"]) != strconv.Itoa(step.startup) {
+			t.Fatalf("unexpected native cfsInfo reply: %s", reply)
+		}
+	}
+	controls.PeripheralProfile = "stock-k2"
 
 	for index, step := range []struct {
 		request string

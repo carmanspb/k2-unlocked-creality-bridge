@@ -11,19 +11,21 @@ import (
 // The private control loop owns all transitions. Both transports share a single
 // Moonraker client, but neither owns the lifetime of the other.
 type managedBridge struct {
-	cfg         registration.Config
-	logger      *slog.Logger
-	backend     *moonraker
-	modes       registration.Modes
-	stopPrint   func()
-	cancelCloud context.CancelFunc
-	cloudDone   chan error
+	cfg                    registration.Config
+	logger                 *slog.Logger
+	backend                *moonraker
+	modes                  registration.Modes
+	stopPrint              func()
+	cancelCloud            context.CancelFunc
+	cloudDone              chan error
+	registrationDiagnostic *registration.ImportDiagnostic
 }
 
 type bridgeReply struct {
 	registration.Modes
-	Registration registration.Status `json:"registration"`
-	Error        string              `json:"error,omitempty"`
+	Registration           registration.Status            `json:"registration"`
+	RegistrationDiagnostic *registration.ImportDiagnostic `json:"registration_diagnostic,omitempty"`
+	Error                  string                         `json:"error,omitempty"`
 }
 
 func (b *managedBridge) start(ctx context.Context, cloud bool) error {
@@ -127,7 +129,7 @@ func (b *managedBridge) switchMode(ctx context.Context, cloud, enabled bool) str
 
 func (b *managedBridge) operation(ctx context.Context, cmd string) string {
 	switch cmd {
-	case "status":
+	case "status", "registration.diagnostic":
 		return ""
 	case "print.on", "print.off":
 		return b.switchMode(ctx, false, cmd == "print.on")
@@ -137,7 +139,11 @@ func (b *managedBridge) operation(ctx context.Context, cmd string) string {
 		if b.cloudDone != nil {
 			return "already_registered"
 		}
-		result, err := registration.Register(ctx, b.cfg)
+		var diagnostic registration.ImportDiagnostic
+		result, err := registration.Register(ctx, b.cfg, &diagnostic)
+		if diagnostic.HTTPStatus != 0 {
+			b.registrationDiagnostic = &diagnostic
+		}
 		if err != nil {
 			return "registration_failed"
 		}
@@ -152,6 +158,7 @@ func (b *managedBridge) operation(ctx context.Context, cmd string) string {
 		if err := registration.DeleteRegistration(b.cfg); err != nil {
 			return "delete_failed"
 		}
+		b.registrationDiagnostic = nil
 		return ""
 	default:
 		return "invalid_request"
@@ -181,5 +188,9 @@ func (b *managedBridge) handle(ctx context.Context, cmd string) bridgeReply {
 			failure = "cloud_start_failed"
 		}
 	}
-	return bridgeReply{Modes: registration.Modes{Print: b.stopPrint != nil, Cloud: b.cloudDone != nil}, Registration: status, Error: failure}
+	reply := bridgeReply{Modes: registration.Modes{Print: b.stopPrint != nil, Cloud: b.cloudDone != nil}, Registration: status, Error: failure}
+	if cmd == "registration.diagnostic" {
+		reply.RegistrationDiagnostic = b.registrationDiagnostic
+	}
+	return reply
 }

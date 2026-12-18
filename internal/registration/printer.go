@@ -12,7 +12,7 @@ func (cfg *Config) printerDefaults(model string, readFile func(string) ([]byte, 
 		p.Model = map[string]string{"K2Plus": "K2 Plus", "K2Pro": "K2 Pro", "K2": "K2"}[model]
 	}
 	if p.MAC == "" {
-		for _, iface := range []string{"eth0", "wlan0"} {
+		for _, iface := range []string{"wlan0", "eth0"} {
 			data, err := readFile("/sys/class/net/" + iface + "/address")
 			if err != nil {
 				continue
@@ -20,6 +20,7 @@ func (cfg *Config) printerDefaults(model string, readFile func(string) ([]byte, 
 			mac := strings.ReplaceAll(strings.TrimSpace(string(data)), ":", "")
 			if macPattern.MatchString(mac) && mac != "000000000000" {
 				p.MAC = mac
+				cfg.automaticMAC = true
 				break
 			}
 		}
