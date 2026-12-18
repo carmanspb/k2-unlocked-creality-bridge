@@ -14,20 +14,20 @@ The printer-side client opens an outbound MQTT connection. The table shows messa
 | Send, TK | `v1/devices/me/telemetry` | Telemetry array |
 | Send, stock K2 | `v1/devices/me/telemetry/<sequence>` | Numbered telemetry publication |
 
-The stock K2 Plus session used MQTT 3.1.1, a persistent session, a 10-second keepalive, and QoS 0. The TK compatibility profile uses a clean session, a 30-second keepalive, and QoS 1 for outgoing reports and RPC replies. A TK PUBACK confirms broker receipt. The stock numbered telemetry path can receive a separate application response on that same numbered topic.
+Stock K2 Plus uses MQTT 3.1.1, a persistent session, a 10-second keepalive, and QoS 0. The TK compatibility profile uses a clean session, a 30-second keepalive, and QoS 1 for outgoing reports and RPC replies. A TK PUBACK confirms broker receipt. The stock numbered telemetry path can receive a separate application response on that same numbered topic.
 
 Set `mqtt_transport` in `[cloud]` to `tcp` for plaintext TCP 1883 or `tls` for TLS 8883. Plaintext MQTT exposes session credentials and messages to observers on the network. Verify broker support before relying on TLS.
 
 ## Device identity
 
-The bridge sends a client ID of `K2Unlocked-<registration-mac>` in MQTT CONNECT and uses the token issued at import as the username. A MAC-only client ID remains untested. See [TK import](registration-protocol.md#model-selecting-tk-import) for how Creality assigns the Cloud device ID.
+The bridge sends a client ID of `K2Unlocked-<registration-mac>` in MQTT CONNECT and uses the token issued at import as the username. See [TK import](registration-protocol.md#model-selecting-tk-import) for how Creality assigns the Cloud device ID.
 
 The bridge publishes these fields on `v1/devices/me/attributes` after connecting.
 
 | Fields | Value |
 | --- | --- |
 | `sn`, `deviceSn`, `productionSn`, `factorySn` | The bridge serial, `K2U-<MAC>`, with 12 uppercase hexadecimal MAC digits. The app displays it as **SN**. |
-| `mac`, `macAddress` | The registration MAC in uppercase, colon-separated form. The app's MAC field stayed empty in the observed test with these attributes present. |
+| `mac`, `macAddress` | The registration MAC in uppercase, colon-separated form. |
 | `hostname` | `K2 Unlocked bridge`. |
 | `netIP` | The advertised LAN address or configured media host and port. |
 

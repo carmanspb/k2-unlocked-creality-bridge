@@ -22,25 +22,22 @@ For a K2 Plus, the request body looks like this. The MAC is synthetic.
 
 | Body field | Value |
 | --- | --- |
-| `mac` | Stable device MAC as 12 lowercase hexadecimal characters in the tested printer configuration. |
-| `macAddress` | Same compact device MAC as `mac` in the current bridge. See the live test results below. |
+| `mac` | Stable device MAC as 12 lowercase hexadecimal characters. |
+| `macAddress` | Same compact device MAC as `mac`. |
 | `iotType` | Integer `1` for model-selecting import. |
 | `deviceName` | Product code. `F008` is K2 Plus, `F012` is K2 Pro, and `F021` is K2. |
 
 The reply must contain `code: 0` and a nonempty `result.tbToken`. The issued `tbToken` is the credential used for later MQTT sessions. The local file path does not appear in the request.
 
-## Observed Cloud response
+## Device identity and diagnostics
 
-In live K2 Plus imports, Creality returned the device ID shown in the app as `result.deviceName`. It also returned a separate UUID in `result.tbId`, an empty `result.iotId`, and integer `result.iotType: 2`. The request's `deviceName` held the product code and its `iotType` was `1`.
+The import response supplies the Cloud device ID in `result.deviceName`.
+When present, `result.tbId` identifies the broker record. The bridge retains
+the registration MAC for MQTT, including when Cloud returns an empty
+`macAddress`. See [MQTT device identity](session.md#device-identity) for the
+serial and MAC fields published after connection.
 
-| HTTPS request | Observed result |
-| --- | --- |
-| Compact lowercase `mac` alone | Import succeeded. The response's `macAddress` was an empty string. |
-| Compact lowercase `mac` and uppercase colon-separated `macAddress` | Import succeeded. The response's `macAddress` and the app's MAC field stayed empty. |
-| Both fields as compact lowercase hex | Import succeeded. The response's `macAddress` stayed empty. |
-
-The HTTPS reply arrives before MQTT connects. These tests leave compact uppercase hex and omission of the original `mac` field unverified. They also leave the source of the app's MAC field unverified.
-
-The bridge saves a comparison flag for string MAC and model fields in the reply. An empty MAC string produces a mismatch. Missing or non-string fields leave the corresponding flag absent. The bridge retains its original registration MAC for MQTT. A live test confirmed that the app used the published serial for **SN**. The bridge publishes its synthetic `K2U-<MAC>` serial to keep that field distinct from stock firmware. See [MQTT device identity](session.md#device-identity).
-
-For a fresh test, read the redacted HTTPS JSON reply through the local [registration diagnostic](../api.md#touchscreen-and-local-management). The bridge keeps the response in memory for the current process.
+The local [registration diagnostic](../api.md#touchscreen-and-local-management)
+returns a redacted import response for the current bridge process. It
+includes comparison flags when the response supplies string MAC and model
+fields. An empty MAC string produces a mismatch.

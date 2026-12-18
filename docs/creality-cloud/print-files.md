@@ -80,7 +80,7 @@ The storage POST uses fields named `key`, `OSSAccessKeyId`, `policy`, `Signature
 
 ## Keep file and image references separate
 
-A catalog item's `path` identifies a printer-local file. A prepare or print request uses a local-file reference derived from that identity. The stock `thumbnail` field can contain a printer-side image path. The Cloud preview extension `cxy_thumbnail` contains the URL used for image retrieval. `print` and `sendFile` can carry inbound download URLs. These fields serve different directions and should be documented separately in any fixture.
+A catalog item's `path` identifies a printer-local file. A prepare or print request uses a local-file reference derived from that identity. The stock `thumbnail` field can contain a printer-side image path. The Cloud preview extension `cxy_thumbnail` contains the URL used for image retrieval. `print` and `sendFile` can carry inbound download URLs.
 
 | Transfer | Where the reference comes from | What crosses HTTP |
 | --- | --- | --- |
@@ -98,7 +98,19 @@ A catalog item's `path` identifies a printer-local file. A prepare or print requ
 | Start a TK local job | `set opGcodeFile` with a local catalog reference | The dedicated TK local-print path publishes a normalized `opGcodeFile` attribute and a correlated acknowledgment. Later job state reports printing. App requests can include print options and CFS fields. |
 | Receive a Cloud job | `set print` with a URL | The correlated response acknowledges admission. Download telemetry uses `dProgress`, separately from the job's `printProgress`. |
 
-The File Manager form uses integer Unix timestamps in its text records and returns an empty `fileinfo` string with the requested page number when there are no more files. The separate preview-aware response carries two legacy forms. `retGcodeFileInfo.fileInfo` is a text record field with a capital `I`, and `retGcodeFileInfo2` is an array of richer file objects. Legacy thumbnail references can start with the literal `humbnail/`. The separate TK plugin-style listing uses a lowercase `fileinfo` field. In a live K2 Plus test, the web **Local File** tab rendered preview URLs supplied by `get pFileList`. The **File Manager** drawer listed the files from `set reqGcodeFile` with generic icons. Adding `retGcodeFileInfo2` or the legacy `fileInfo` thumbnail records to that attribute update did not change the icons. The bridge keeps the File Manager reply in the verified text-only format. The Creality Cloud web File Manager reads only `retGcodeFileInfo.fileinfo` and uses records with exactly four colon-separated fields (folder, filename, size, and timestamp). Its parser leaves the row thumbnail empty. The structured `pFileList` reader uses `cxy_thumbnail`. A fifth field in the text record would cause the web File Manager to skip that file.
+For each File Manager page, the bridge publishes `retGcodeFileInfo` before
+sending the RPC acknowledgment. The web client then reads the
+`retGcodeFileInfo` attribute from Creality Cloud and parses its lowercase
+`fileinfo` string. Each record contains four colon-separated fields (folder,
+filename, byte size, and integer Unix timestamp). The bridge returns an empty
+`fileinfo` string with the requested page number at the end of the catalog.
+The File Manager displays generic file icons.
+
+The web **Local File** tab uses `get pFileList` and reads preview URLs from
+`cxy_thumbnail`. The preview-aware `get reqGcodeFile` reply can also include
+the capitalized `retGcodeFileInfo.fileInfo` record string and the structured
+`retGcodeFileInfo2` array. Legacy thumbnail references can start with the
+literal `humbnail/`.
 
 The bridge's local file path uses the Moonraker G-code catalog. Set `printer.media_port` to serve thumbnails through the bridge. The bridge reads candidate PNG paths from Moonraker metadata. Local and downloaded Cloud jobs support the app print envelope with a print ID and an empty filament list. With native CFS enabled, an empty list leaves material selection to the printer. For a nonempty slot mapping, enable native CFS and send `enableCfs:1`. The bridge submits `BOX_PRINT_INFO` through Moonraker to inspect the file. It requires a destination for every inspected tool and rejects missing or ambiguous material matches. It then submits one `BOX_PRINT_START` command with the complete map. Klipper validates the file and the live slot state before starting. Local print starts can record an enabled self-test option when the PC emulator accepts it. The emulator records the option for client verification. Cloud-download starts with self-test enabled are rejected before transfer. For Cloud downloads, the stock value `enableSelfTest:-1` leaves self-test untouched. The stock envelope can also carry an empty `gcodeName` or `printId`.
 
@@ -116,4 +128,4 @@ The bridge accepts the stock `get pFileList` request with a positive, one-based 
 
 In app listings, names with a colon or semicolon appear in the structured file arrays. The bridge omits those entries from the delimited text fields, which have no escaping. The legacy-only TK listing rejects a refresh containing an ambiguous filename.
 
-The bridge includes `filamentColorUsedList` when the backend supplies a valid `used_mm` value for every tool in `print_info.tools`. Entries follow the same order as `filamentsList`. The PC emulator supplies these values, including the reference fixture's 1200 value. The current native Klipper mapping reports tool identity without usage length. Check the client’s units before displaying these values.
+The bridge includes `filamentColorUsedList` when the backend supplies a valid `used_mm` value for every tool in `print_info.tools`. Entries follow the same order as `filamentsList`. The current native Klipper mapping reports tool identity without usage length. Check the client’s units before displaying these values.

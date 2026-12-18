@@ -28,7 +28,7 @@ The bridge polls Moonraker for Cloud status after the Creality Cloud MQTT connec
 }
 ```
 
-The stock K2 `cfsList` result carries accessory, rack, and material information. For files, `get pFileList` takes an integer page number. Observed replies include `pFileList`, `page_size`, and `total_page`. Each entry includes `file_create_time`, `file_size`, `name`, `path`, and `thumbnail`.
+The stock K2 `cfsList` result carries accessory, rack, and material information. For files, `get pFileList` takes an integer page number. Replies include `pFileList`, `page_size`, and `total_page`. Each entry includes `file_create_time`, `file_size`, `name`, `path`, and `thumbnail`.
 
 The TK plugin-style file list uses `get reqGcodeFile`. Its integer argument packs the origin in the upper 16 bits and a zero-based page in the lower 16 bits. Local files use origin zero and up to five entries per page. The result uses `retGcodeFileInfo` with `tf`, `fileinfo`, and `pageindex`. The `fileinfo` string contains records of the form `/local:<name>:<size>:<modified>;`. This format has local test coverage. Client support for this variant varies by profile.
 

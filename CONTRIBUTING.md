@@ -8,7 +8,7 @@ to `main` through a separate merge-commit PR for stable releases. Follow the [sh
 
 ## Protocol changes
 
-Identify the client, printer model, firmware version, and source of each wire behavior you document. Record source observations and verified behavior separately. Use sanitized fixtures to test the protocol path affected by the change. Keep real credentials, device identifiers, packet captures, and vendor firmware out of commits and CI logs. Preserve upstream licenses and attribution when importing code.
+Document the supported client and backend profiles, message fields, and bridge behavior. Include protocol examples with synthetic values. Use sanitized fixtures to test the protocol path affected by the change. Keep real credentials, device identifiers, packet captures, and vendor firmware out of commits and CI logs. Preserve upstream licenses and attribution when importing code.
 
 ## Verification
 

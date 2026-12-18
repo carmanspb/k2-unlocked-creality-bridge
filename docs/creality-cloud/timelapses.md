@@ -71,15 +71,15 @@ The response provides `result.enough`, `result.vodCredential`, and `result.creat
 | Location | Fields and meaning |
 | --- | --- |
 | History reply | `pageNo`, `total_pages`, and `totalPrint` describe pagination. `content` contains the print records. |
-| Print record | `printId` identifies the job. `gcodeFile` and `gcodeName` label it. `start` and `end` use the illustrated date/time strings. Timezone interpretation is unverified. |
+| Print record | `printId` identifies the job. `gcodeFile` and `gcodeName` label it. `start` and `end` use the illustrated date/time strings. |
 | Clip record | `file` is the media reference, `name` the filename, `duration` the clip length, `size` the byte count, and `upload` the upload status. |
 | Cover reference | `thumbnail` can appear both on the print and on each clip. A Cloud preview URL can also appear as `preview` or `cxy_thumbnail`. |
 
-The clip URL and the cover URL identify different objects. The history reply carries neither object body. The exact HTTP headers required for seeking or downloading Cloud-hosted clips are still unverified.
+The clip URL and the cover URL identify different objects. The history reply carries neither object body.
 
 ## Upload status
 
-For upload, `ctrlVideoFiles` acknowledges the request before the transfer finishes. Query history again to observe an uploaded clip with `upload:1` and a Cloud video record identifier. The original local clip reference and the Cloud record identifier carry different information. Web playback or upload acceptance does not establish the mobile app's separate save/download request.
+For upload, `ctrlVideoFiles` acknowledges the request before the transfer finishes. Query history again to observe an uploaded clip with `upload:1` and a Cloud video record identifier. The original local clip reference and the Cloud record identifier carry different information.
 
 ## Local media from Moonraker
 
@@ -87,7 +87,7 @@ Set `printer.timelapse_root` to a registered Moonraker file root and set `printe
 
 A remove request must match both the clip URL and the record ID in the current history. Moonraker handles deletion for writable entries. Cloud upload and Cloud-hosted playback use a separate authorization flow.
 
-Set `cloud.timelapse_upload` to `true` to enable manual uploads. The bridge accepts one transfer at a time and records the Cloud ID only after storage accepts the entire clip. That ID survives bridge restarts and appears in subsequent history replies alongside the local media URL. Check playback and mobile downloads independently of upload success.
+Set `cloud.timelapse_upload` to `true` to enable manual uploads. The bridge accepts one transfer at a time and records the Cloud ID only after storage accepts the entire clip. That ID survives bridge restarts and appears in subsequent history replies alongside the local media URL.
 
 With uploads enabled, a history request can also queue a PNG cover for Cloud hosting after the bridge receives a Cloud session token. The bridge submits the cover digest and printer model to `/api/cxy/v2/device/user/localPrint`, then posts the image with the returned multipart storage policy. The initial history reply uses the local cover URL. A later reply can include the Cloud print ID and the hosted URL in `thumbnail`, `preview`, and `cxy_thumbnail`. Both the local and Cloud print IDs are accepted for clip controls when paired with the exact clip URL.
 
