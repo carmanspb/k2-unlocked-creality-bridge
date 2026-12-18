@@ -22,18 +22,14 @@ func declaration(cfg registration.Config) map[string]any {
 			address = media.Host
 		}
 	}
-	device := map[string]any{
+	serial := cfg.Printer.CloudSerial()
+	return map[string]any{
+		"sn": serial, "deviceSn": serial, "productionSn": serial, "factorySn": serial,
 		"mac": formatted, "macAddress": formatted, "model": cfg.ModelCode(), "hostname": "K2 Unlocked bridge",
 		"netIP": address, "printerVersion": cfg.Printer.FirmwareVersion, "modelVersion": cfg.Printer.FirmwareVersion,
 		"tag": bridgeVersion, "enableAITest": 0, "enableFaultStop": 0, "firstFaultReminder": 0,
 		"darkUpgrade": 0, "support3mf": 0, "features": "[]", "camera": 0, "video": 0, "livestream": 0,
 	}
-	if serial := cfg.Printer.Serial; serial != "" {
-		for _, field := range []string{"sn", "deviceSn", "productionSn", "factorySn"} {
-			device[field] = serial
-		}
-	}
-	return device
 }
 
 type backendLimits struct {

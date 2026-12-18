@@ -24,6 +24,7 @@ type cfsAPIReply struct {
 		Brand, Name, Material, Color string
 		NozzleMin                    *string `json:"temperature_min"`
 		NozzleMax                    *string `json:"temperature_max"`
+		TargetTemperature            *int    `json:"target_temperature"`
 		PressureAdvance              *string `json:"pressure_advance"`
 		EditStatus                   *int    `json:"edit_status"`
 	}
@@ -220,6 +221,10 @@ func (d *rpcDispatcher) slotDetail(ctx context.Context, raw json.RawMessage) []b
 		if value != nil {
 			fields[key] = *value
 		}
+	}
+	if profile.NozzleMin == nil && profile.NozzleMax == nil && profile.TargetTemperature != nil && *profile.TargetTemperature >= 5 {
+		fields["nozzleTempMin"] = strconv.Itoa(*profile.TargetTemperature - 5)
+		fields["nozzleTempMax"] = strconv.Itoa(*profile.TargetTemperature)
 	}
 	if profile.EditStatus != nil {
 		fields["editStatus"] = *profile.EditStatus

@@ -26,7 +26,7 @@ The bridge publishes these fields on `v1/devices/me/attributes` after connecting
 
 | Fields | Value |
 | --- | --- |
-| `sn`, `deviceSn`, `productionSn`, `factorySn` | The factory serial from K2 System, when available. The app displayed this value as **SN**. |
+| `sn`, `deviceSn`, `productionSn`, `factorySn` | The bridge serial, `K2U-<MAC>`, with 12 uppercase hexadecimal MAC digits. The app displays it as **SN**. |
 | `mac`, `macAddress` | The registration MAC in uppercase, colon-separated form. The app's MAC field stayed empty in the observed test with these attributes present. |
 | `hostname` | `K2 Unlocked bridge`. |
 | `netIP` | The advertised LAN address or configured media host and port. |

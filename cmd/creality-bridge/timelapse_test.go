@@ -44,7 +44,7 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	bridge := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
-		Printer: registration.PrinterConfig{MAC: "020000000001", Serial: "A0123456789BCD", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid"},
+		Printer: registration.PrinterConfig{MAC: "020000000001", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid"},
 	}}
 	type clip struct {
 		File, Thumbnail string
@@ -222,12 +222,12 @@ func TestTimelapseRetainsHistoryCoverWithoutSourceGcode(t *testing.T) {
 
 func TestPCTimelapseHistoryWithoutMedia(t *testing.T) {
 	d := &rpcDispatcher{cfg: registration.Config{Printer: registration.PrinterConfig{
-		MAC: "020000000001", Serial: "A0123456789BCD", Controls: registration.ControlConfig{PeripheralProfile: "stock-k2"},
+		MAC: "020000000001", Controls: registration.ControlConfig{PeripheralProfile: "stock-k2"},
 	}}}
 	for index, page := range []int{1, 65535} {
 		body := fmt.Sprintf(`{"method":"get","params":{"getElapseInfor":1,"pageNo":%d}}`, page)
 		_, reply, attributes := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, index+1), false, []byte(body))
-		expected := fmt.Sprintf(`{"cmd":"getElapseInfor","content":[],"pageNo":%d,"sn":"A0123456789BCD","totalPrint":0,"total_pages":0}`, page)
+		expected := fmt.Sprintf(`{"cmd":"getElapseInfor","content":[],"pageNo":%d,"sn":"K2U-020000000001","totalPrint":0,"total_pages":0}`, page)
 		if string(reply) != expected || len(attributes) != 0 {
 			t.Fatalf("page %d returned %s, attributes=%s", page, reply, attributes)
 		}
@@ -266,7 +266,7 @@ func TestTKAppTimelapseHistoryReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &rpcDispatcher{backend: backend, cfg: registration.Config{Printer: registration.PrinterConfig{
-		MAC: "020000000001", Serial: "A0123456789BCD", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid",
+		MAC: "020000000001", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid",
 	}}}
 	for i := 0; i < len(fixture.Steps); i += 2 {
 		request, response := fixture.Steps[i], fixture.Steps[i+1]

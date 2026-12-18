@@ -51,7 +51,7 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 					t.Error("profile edit lacks expected revision, topology, or changed fields")
 				}
 			}
-			fmt.Fprint(w, `{"result":{"ok":true,"api_version":1,"revision":"fixture-revision","topology":"fixture-topology","profile":{"brand":"Example","name":"Blue PLA","material":"PLA","color":"3366FF"}}}`)
+			fmt.Fprint(w, `{"result":{"ok":true,"api_version":1,"revision":"fixture-revision","topology":"fixture-topology","profile":{"brand":"Example","name":"Blue PLA","material":"PLA","color":"3366FF","target_temperature":220}}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -80,14 +80,15 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 	} {
 		topic, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(step.body))
 		var value struct {
-			Code           *int
-			FilamentsColor string
+			Code                         *int
+			FilamentsColor               string
+			NozzleTempMin, NozzleTempMax string
 		}
 		if topic == "" || json.Unmarshal(reply, &value) != nil || value.Code == nil || *value.Code != step.code {
 			t.Fatalf("unexpected reply: %s", reply)
 		}
-		if i == 2 && value.FilamentsColor != "#FF3366FF" {
-			t.Errorf("unexpected profile color: %s", reply)
+		if i == 2 && (value.FilamentsColor != "#FF3366FF" || value.NozzleTempMin != "215" || value.NozzleTempMax != "220") {
+			t.Errorf("unexpected profile readback: %s", reply)
 		}
 	}
 	close(calls)

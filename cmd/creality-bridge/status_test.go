@@ -14,11 +14,11 @@ import (
 func TestDeviceDeclaration(t *testing.T) {
 	report := declaration(registration.Config{
 		Printer: registration.PrinterConfig{
-			Model: "K2 Plus", Serial: "A0123456789BCD", MAC: "020000000001", IP: "192.0.2.10", FirmwareVersion: "1.1.8.0",
+			Model: "K2 Plus", MAC: "020000000001", IP: "192.0.2.10", FirmwareVersion: "1.1.8.0",
 		},
 	})
 	for field, expected := range map[string]any{
-		"model": "F008", "sn": "A0123456789BCD", "deviceSn": "A0123456789BCD", "productionSn": "A0123456789BCD", "factorySn": "A0123456789BCD", "macAddress": "02:00:00:00:00:01",
+		"model": "F008", "sn": "K2U-020000000001", "deviceSn": "K2U-020000000001", "productionSn": "K2U-020000000001", "factorySn": "K2U-020000000001", "macAddress": "02:00:00:00:00:01",
 		"netIP": "192.0.2.10", "printerVersion": "1.1.8.0", "modelVersion": "1.1.8.0", "camera": 0,
 	} {
 		if report[field] != expected {

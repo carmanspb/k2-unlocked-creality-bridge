@@ -41,6 +41,6 @@ In live K2 Plus imports, Creality returned the device ID shown in the app as `re
 
 The HTTPS reply arrives before MQTT connects. These tests leave compact uppercase hex and omission of the original `mac` field unverified. They also leave the source of the app's MAC field unverified.
 
-The bridge saves a comparison flag for string MAC and model fields in the reply. An empty MAC string produces a mismatch. Missing or non-string fields leave the corresponding flag absent. The bridge retains its original registration MAC for MQTT. The app displayed the printer's factory serial in **SN** after the bridge published it. See [MQTT device identity](session.md#device-identity).
+The bridge saves a comparison flag for string MAC and model fields in the reply. An empty MAC string produces a mismatch. Missing or non-string fields leave the corresponding flag absent. The bridge retains its original registration MAC for MQTT. A live test confirmed that the app used the published serial for **SN**. The bridge publishes its synthetic `K2U-<MAC>` serial to keep that field distinct from stock firmware. See [MQTT device identity](session.md#device-identity).
 
 For a fresh test, read the redacted HTTPS JSON reply through the local [registration diagnostic](../api.md#touchscreen-and-local-management). The bridge keeps the response in memory for the current process.

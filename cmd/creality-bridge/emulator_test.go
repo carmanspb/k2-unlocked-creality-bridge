@@ -77,7 +77,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		dispatcher.cfg.Printer.MediaBaseURL = endpoint.Media
 		t.Run("local file thumbnails", func(t *testing.T) {
 			_, reply, attrs := dispatcher.dispatch(ctx, requestPrefix+"37", false,
-				[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+				[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 			var catalog struct {
 				Code  *int
 				Files []struct {
@@ -137,7 +137,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				t.Fatalf("rename returned %s, attributes=%q", reply, attrs)
 			}
 			_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"142", false,
-				[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+				[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 			if json.Unmarshal(reply, &catalog) != nil || len(catalog.Files) != 3 || strings.Contains(string(reply), `"name":"fixture_multicolor.gcode"`) {
 				t.Fatalf("catalog did not reflect rename: %s", reply)
 			}

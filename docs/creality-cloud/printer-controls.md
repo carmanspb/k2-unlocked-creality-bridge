@@ -71,6 +71,10 @@ Fan percentages and LED state describe reported settings. This example contains 
 
 `stop:1` cancels a print or pending transfer. Bridge accepts `stop:0` and `stop:2` without action. Check job status after cancellation. For speed changes, read `curFeedratePct`. Flow has its own control, `setFlowratePct`.
 
+## Manual movement on K2 Unlocked
+
+The bridge forwards single `G28`, `G0`, and `G1` commands from Cloud `gcodeCmd` RPCs directly to Moonraker, including moves with an extruder axis or feed rate. Klipper handles motion validation. Cloud `autohome:0` forwards `G28`.
+
 ## Manual movement on the PC emulator
 
 With the stock K2 peripheral profile, the bridge accepts `set gcodeCmd` for `G28`, `G28 X Y`, `G28 Z`, and bounded single-axis `G0` or `G1` requests. The simulator interprets the requested coordinate as absolute, checks its axis limits and rejects movement during printing. The bridge requires the backend to advertise `cloud_manual_motion.enabled` in its configuration settings before dispatch. The PC emulator advertises this capability. The native printer backend does not.

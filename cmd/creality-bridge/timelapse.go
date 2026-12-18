@@ -65,15 +65,11 @@ func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]jso
 		}
 		items = append(items, item)
 	}
-	reply := map[string]any{
-		"cmd":    "getElapseInfor",
+	body, err := json.Marshal(map[string]any{
+		"cmd": "getElapseInfor", "sn": d.cfg.Printer.CloudSerial(),
 		"pageNo": page, "total_pages": (len(files) + size - 1) / size, "totalPrint": len(files),
 		"content": items,
-	}
-	if d.cfg.Printer.Serial != "" {
-		reply["sn"] = d.cfg.Printer.Serial
-	}
-	body, err := json.Marshal(reply)
+	})
 	if err != nil || len(body) > maxRPCBody {
 		return controlReply(false)
 	}

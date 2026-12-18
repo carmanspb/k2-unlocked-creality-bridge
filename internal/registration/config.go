@@ -44,7 +44,6 @@ func (lan LANConfig) InfoPort() int {
 }
 
 type PrinterConfig struct {
-	Serial          string        `json:"-"`
 	BackendProfile  string        `json:"backend_profile"`
 	CommandsProfile string        `json:"commands_profile"`
 	CameraPort      int           `json:"camera_port"`
@@ -87,11 +86,7 @@ var mediaRootPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var macPattern = regexp.MustCompile(`^[0-9A-Fa-f]{12}$`)
 
 func LoadConfig(path string) (Config, error) {
-	cfg, err := loadConfig(path, os.Getenv("K2_BRIDGE_MODEL"), os.ReadFile)
-	if err == nil && cfg.Printer.BackendProfile == "k2-unlocked" {
-		cfg.Printer.Serial = os.Getenv("K2_BRIDGE_SERIAL")
-	}
-	return cfg, err
+	return loadConfig(path, os.Getenv("K2_BRIDGE_MODEL"), os.ReadFile)
 }
 
 func loadConfig(path, factoryModel string, readFile func(string) ([]byte, error)) (Config, error) {
@@ -332,4 +327,9 @@ func readRegularFile(path string, private bool) ([]byte, error) {
 func (p PrinterConfig) FormattedMAC() string {
 	address, _ := hex.DecodeString(p.MAC)
 	return strings.ToUpper(net.HardwareAddr(address).String())
+}
+
+// CloudSerial is the bridge identity advertised separately from the factory serial.
+func (p PrinterConfig) CloudSerial() string {
+	return "K2U-" + strings.ToUpper(p.MAC)
 }
