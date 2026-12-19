@@ -75,10 +75,10 @@ Fan percentages and LED state describe reported settings. This example contains 
 
 The bridge forwards single `G28`, `G0`, and `G1` commands from Cloud `gcodeCmd` RPCs directly to Moonraker, including moves with an extruder axis or feed rate. Klipper handles motion validation. Cloud `autohome:0` forwards `G28`.
 
-## Manual movement on the PC emulator
+## Emulator movement and print preparation
 
 With the stock K2 peripheral profile, the bridge accepts `set gcodeCmd` for `G28`, `G28 X Y`, `G28 Z`, and bounded single-axis `G0` or `G1` requests. The simulator interprets the requested coordinate as absolute, checks its axis limits and rejects movement during printing. The bridge requires the backend to advertise `cloud_manual_motion.enabled` in its configuration settings before dispatch. The PC emulator advertises this capability. The native printer backend does not.
 
-The PC emulator accepts standalone `enableSelfTest`, `autoLeveling`, and `chatteringOpt` options with integer values 0 or 1. It also accepts `autoLeveling` and `chatteringOpt` in a single request. The stock K2 peripheral profile forwards these simulated settings to the emulator’s preparation endpoint. After backend acknowledgment, the bridge publishes the settings before the RPC reply. This workflow records the choices for app testing. A real print-start self-test, leveling, or vibration compensation requires a native backend operation.
+The PC emulator accepts standalone `enableSelfTest`, `autoLeveling`, and `chatteringOpt` options with integer values 0 or 1. It also accepts `autoLeveling` and `chatteringOpt` in a single request. The stock K2 peripheral profile forwards these simulated settings to the emulator’s preparation endpoint. After backend acknowledgment, the bridge publishes the settings before the RPC reply. A real print-start self-test, leveling, or vibration compensation requires a native backend operation.
 
 A local print-start request with `enableSelfTest:1` records the simulated option before starting the file when the PC emulator accepts it. If the preparation endpoint rejects the option, the bridge rejects the start. The Cloud-download print-start path still requires the self-test option to be disabled.

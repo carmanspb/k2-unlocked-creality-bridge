@@ -54,7 +54,7 @@ This example shows the inventory data with one populated slot.
 
 ## Box environment and dryer status
 
-Humidity belongs to the box at `cfsList[].humidity`. In the app test, sending `45` displayed **45%** for the box. A slot and the external holder have no humidity field in this inventory format. Each attached box can report its own reading.
+Humidity belongs to the box at `cfsList[].humidity`. A value of `45` represents 45% relative humidity. A slot and the external holder have no humidity field in this inventory format. Each attached box can report its own reading.
 
 Supported controllers can also supply the optional `cfsList[].materialBinStatus` array. Each entry uses integer fields. The example is one entry from that array.
 
@@ -79,7 +79,7 @@ Supported controllers can also supply the optional `cfsList[].materialBinStatus`
 | --- | --- |
 | `addr`, `num` | Controller address and bin number |
 | `temperature`, `targetTemp` | Bin temperature reading and target |
-| `dryAndHumidity` | Controller humidity field inside the bin record. The outer `humidity` is the field confirmed in the app. |
+| `dryAndHumidity` | Controller humidity field for the bin. Use the outer `humidity` field for box humidity. |
 | `totalTime`, `leftTime`, `progress` | Drying duration, remaining time, and progress fields. The bridge relays the controller values. |
 | `mode`, `autoDryEnable`, `autoHumidityEnable`, `humidityFanOn` | Controller mode and automatic drying, humidity control, and fan fields. The bridge relays these as controller values. |
 
@@ -130,7 +130,7 @@ The detail includes `cId`, `editStatus`, and the material fields below. The edit
 | Enable automatic refill | `{"method":"set","params":{"autoRefill":1}}` |
 | Disable automatic refill | `{"method":"set","params":{"autoRefill":0}}` |
 
-RFID and feed requests have acknowledgments and later state changes. Inventory shows attachment, selection, and RFID state. `feedState` reports activity. A terminal activity code can also follow cleanup after failure, so it does not by itself establish successful loading. Slot edits, refill changes, and filament operations have PC coverage. Check the backend readback for actual slot state.
+RFID and feed requests have acknowledgments and later state changes. Inventory shows attachment, selection, and RFID state. `feedState` reports activity. A terminal activity code can also follow cleanup after failure, so it does not by itself establish successful loading. Check the backend readback for actual slot state.
 
 For print-time assignment payloads, see [Start a local print](print-files.md#start-a-local-print).
 
@@ -156,11 +156,11 @@ Use integer 0 or 1 for `cAutoFeed` and `cSelfTest`. The settings fields describe
 
 The bridge detects CFS through the backend’s versioned `box` object. The bridge publishes live inventory with printer status and handles `get cfsList` using a fresh backend query. It forwards the refill toggle to the native CFS runout-swap setting. The controller owns material matching and the eventual spool change. Cloud inventory also reports `same_material` groups for attached physical slots with matching material and color and a positive reported level. These groups describe inventory even when automatic refill is off.
 
-The native inventory provides box humidity and optional box temperature, per-slot material and color, the selected slot, and optional RFID percentage. A native percentage of 62 is represented as `filamentProgress: 0.62` in the TK report. A missing reading stays absent. The external holder's existence does not establish that a spool is attached. The native backend currently supplies no vendor RFID identifier or dryer activity code through this inventory path.
+The native inventory provides box humidity and optional box temperature, per-slot material and color, the selected slot, and optional RFID percentage. A native percentage of 62 is represented as `filamentProgress: 0.62` in the TK report. A missing reading stays absent. The external holder's existence does not establish that a spool is attached. Vendor RFID identifiers and dryer activity codes are absent from the native inventory.
 
 Slot details, RFID refresh, and load/unload use the shared native CFS API through Moonraker. Cloud acknowledges an accepted submission. Inventory reports the resulting slot selection independently. The API supplies a topology value with each new operation and a revision for each profile update, so a stale update fails instead of overwriting a changed slot.
 
-RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. The PC emulator used slot `state:1` while a simulated read was pending and returned it to `0` afterward. The bridge reproduces this transition when a physical slot supplies `rfid_refresh_active`, as the PC emulator does. Treat `rfidState` as a raw backend value.
+RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. When a physical slot supplies `rfid_refresh_active`, the bridge reports slot `state:1` while the read is active and `state:0` otherwise. Treat `rfidState` as a raw backend value.
 
 The bridge supports edits to the nozzle range and pressure advance when the backend profile advertises all three fields. Native profile edits support material, name, brand, and RGB color. For native slot readback, the bridge reports the effective nozzle target as the maximum and five degrees below it as the minimum. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
 

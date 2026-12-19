@@ -23,7 +23,7 @@ These synthetic scenarios describe selected Creality Cloud message sequences. Th
 4. Compare the transcript with the fixture from this directory.
 
 ```sh
-python3 check_transcript.py tk-local-print.json observed.json
+python3 check_transcript.py tk-local-print.json replay.json
 ```
 
 An `exact` step checks the complete JSON value. A `subset` step checks all listed fields recursively and allows extra object fields. Array lengths and element order remain exact in both modes. For example, a fixture with two slots expects two slots. JSON types matter, so `true` does not match `1`.

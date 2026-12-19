@@ -1,7 +1,7 @@
 # Verify Creality Bridge
 
 Use synthetic identities, files and broker credentials for host checks. Keep
-real tokens, printer identifiers and captures out of logs and fixtures.
+real tokens, printer identifiers, and private diagnostic data out of shared logs and fixtures.
 The emulator exercises the protocol without moving hardware.
 
 ## Local checks
