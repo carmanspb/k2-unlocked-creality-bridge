@@ -20,9 +20,9 @@ The TK job profile sends job identity and state as attributes, and percentage an
 | 4 | Cancelled |
 | 5 | Paused |
 
-For OpenKlipper, the bridge reports `mcu_is_print: 1` when Moonraker reports printing or paused and `0` otherwise. Workbench uses this flag for jobs without a Cloud print ID. The bridge sends it as an attribute and alongside progress and elapsed time in live telemetry. The bridge also sends `TotalLayer` when Moonraker reports a total and `printStartTime` as Unix seconds when an active history entry matches the current file. The bridge caches the start time for the active job.
+For K2 Unlocked, the bridge reports `mcu_is_print: 1` when Moonraker reports printing or paused and `0` otherwise. Workbench uses this flag for jobs without a Cloud print ID. The bridge sends it as an attribute and alongside progress and elapsed time in live telemetry. The bridge also sends `TotalLayer` when Moonraker reports a total and `printStartTime` as Unix seconds when an active history entry matches the current file. The bridge caches the start time for the active job.
 
-`connect` is a separate availability attribute. `connect:0` indicates an unavailable backend. OpenKlipper reports estimated seconds remaining in `printLeftTime`, based on elapsed print time and Moonraker file progress. It reports zero while the estimate is unavailable or the job is inactive.
+`connect` is a separate availability attribute. `connect:0` indicates an unavailable backend. K2 Unlocked reports estimated seconds remaining in `printLeftTime`, based on elapsed print time and Moonraker file progress. It reports zero while the estimate is unavailable or the job is inactive.
 
 ## Pause, resume, and stop
 
@@ -51,9 +51,8 @@ Send the listed key and value under `params` in a `set` RPC. For example, settin
 | Side or auxiliary fan | `auxiliaryFanPct: 50` | `auxiliaryFanPct` |
 | Chamber light | `led: 1` or `100` for on, `0` for off, and `2`–`99` for brightness | `led_state` |
 
-After Moonraker accepts a fan command, the bridge includes the measured fan value in a subsequent status publication even when it matches the last reported value. For OpenKlipper, `fan` and `caseFanPct` route to the exhaust fan through `M106 P1`. The explicit model and auxiliary fan fields use `M106 P0` and `M106 P2`. The `fan` readback mirrors the measured exhaust speed.
+After Moonraker accepts a fan command, the bridge includes the measured fan value in a subsequent status publication even when it matches the last reported value.
 
-OpenKlipper uses a 200% fallback for speed and flow when Moonraker provides no override settings. The fallback matches the Fluidd sliders. Advertised backend limits take precedence.
 
 
 Temperatures are integer degrees Celsius. Fan settings are integer percentages from 0 to 100. The backend profile determines which fan the `fan` alias controls.
@@ -72,10 +71,14 @@ Fan percentages and LED state describe reported settings. This example contains 
 
 `stop:1` cancels a print or pending transfer. Bridge accepts `stop:0` and `stop:2` without action. Check job status after cancellation. For speed changes, read `curFeedratePct`. Flow has its own control, `setFlowratePct`.
 
-## Manual movement on the PC emulator
+## Manual movement on K2 Unlocked
+
+The bridge forwards single `G28`, `G0`, and `G1` commands from Cloud `gcodeCmd` RPCs directly to Moonraker, including moves with an extruder axis or feed rate. Klipper handles motion validation. Cloud `autohome:0` forwards `G28`.
+
+## Emulator movement and print preparation
 
 With the stock K2 peripheral profile, the bridge accepts `set gcodeCmd` for `G28`, `G28 X Y`, `G28 Z`, and bounded single-axis `G0` or `G1` requests. The simulator interprets the requested coordinate as absolute, checks its axis limits and rejects movement during printing. The bridge requires the backend to advertise `cloud_manual_motion.enabled` in its configuration settings before dispatch. The PC emulator advertises this capability. The native printer backend does not.
 
-The PC emulator accepts standalone `enableSelfTest`, `autoLeveling`, and `chatteringOpt` options with integer values 0 or 1. It also accepts `autoLeveling` and `chatteringOpt` in a single request. The stock K2 peripheral profile forwards these simulated settings to the emulator’s preparation endpoint. After backend acknowledgment, the bridge publishes the settings before the RPC reply. This workflow records the choices for app testing. A real print-start self-test, leveling, or vibration compensation requires a native backend operation.
+The PC emulator accepts standalone `enableSelfTest`, `autoLeveling`, and `chatteringOpt` options with integer values 0 or 1. It also accepts `autoLeveling` and `chatteringOpt` in a single request. The stock K2 peripheral profile forwards these simulated settings to the emulator’s preparation endpoint. After backend acknowledgment, the bridge publishes the settings before the RPC reply. A real print-start self-test, leveling, or vibration compensation requires a native backend operation.
 
 A local print-start request with `enableSelfTest:1` records the simulated option before starting the file when the PC emulator accepts it. If the preparation endpoint rejects the option, the bridge rejects the start. The Cloud-download print-start path still requires the self-test option to be disabled.

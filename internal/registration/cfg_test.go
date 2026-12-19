@@ -109,8 +109,11 @@ func TestCFGKeyDiscovery(t *testing.T) {
 func TestPrinterIdentityOverrides(t *testing.T) {
 	cfg := Config{}
 	cfg.printerDefaults("K2Pro", func(path string) ([]byte, error) {
-		if path == "/sys/class/net/wlan0/address" {
+		switch path {
+		case "/sys/class/net/wlan0/address":
 			return []byte("02:00:00:00:00:02"), nil
+		case "/sys/class/net/eth0/address":
+			return []byte("02:00:00:00:00:01"), nil
 		}
 		return nil, os.ErrNotExist
 	})

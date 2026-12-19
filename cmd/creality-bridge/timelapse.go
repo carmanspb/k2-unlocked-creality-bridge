@@ -66,7 +66,7 @@ func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]jso
 		items = append(items, item)
 	}
 	body, err := json.Marshal(map[string]any{
-		"cmd": "getElapseInfor", "sn": "K2U-" + strings.ToUpper(d.cfg.Printer.MAC),
+		"cmd": "getElapseInfor", "sn": d.cfg.Printer.CloudSerial(),
 		"pageNo": page, "total_pages": (len(files) + size - 1) / size, "totalPrint": len(files),
 		"content": items,
 	})

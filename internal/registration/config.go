@@ -1,9 +1,11 @@
 package registration
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -15,6 +17,7 @@ import (
 
 // Config describes the device identity and the local paths used for registration.
 type Config struct {
+	automaticMAC  bool
 	keyDirectory  string        // CFG registration discovers a key only when no credentials exist.
 	LAN           LANConfig     `json:"lan"`
 	Printer       PrinterConfig `json:"printer"`
@@ -56,13 +59,12 @@ type PrinterConfig struct {
 }
 
 type ControlConfig struct {
-	OpenChamberSupervisor bool   `json:"-"`
-	BackendProfile        string `json:"-"`
-	NativeCFS             bool   `json:"native_cfs"`
-	CFSModel              string `json:"cfs_model"`
-	PeripheralProfile     string `json:"peripheral_profile"`
-	MaxSpeedPercent       int    `json:"max_speed_percent"`
-	MaxFlowPercent        int    `json:"max_flow_percent"`
+	BackendProfile    string `json:"-"`
+	NativeCFS         bool   `json:"native_cfs"`
+	CFSModel          string `json:"cfs_model"`
+	PeripheralProfile string `json:"peripheral_profile"`
+	MaxSpeedPercent   int    `json:"max_speed_percent"`
+	MaxFlowPercent    int    `json:"max_flow_percent"`
 }
 
 type CloudConfig struct {
@@ -221,9 +223,9 @@ func (cfg Config) validate() error {
 		return errors.New("printer.controls.cfs_model must be a printable accessory model")
 	}
 	switch cfg.Printer.BackendProfile {
-	case "", "stock-k2", "k2-openklipper", "k2-unlocked":
+	case "", "stock-k2", "k2-unlocked":
 	default:
-		return errors.New("printer.backend_profile must be stock-k2, k2-openklipper, or k2-unlocked")
+		return errors.New("printer.backend_profile must be stock-k2 or k2-unlocked")
 	}
 	if cfg.Printer.BackendProfile != "" && (cfg.Printer.CommandsProfile != "" || controls.PeripheralProfile != "") {
 		return errors.New("printer.backend_profile cannot be combined with a legacy commands profile")
@@ -320,4 +322,14 @@ func readRegularFile(path string, private bool) ([]byte, error) {
 		return nil, errors.New("file is empty, unreadable, or too large")
 	}
 	return data, nil
+}
+
+func (p PrinterConfig) FormattedMAC() string {
+	address, _ := hex.DecodeString(p.MAC)
+	return strings.ToUpper(net.HardwareAddr(address).String())
+}
+
+// CloudSerial is the bridge identity advertised separately from the factory serial.
+func (p PrinterConfig) CloudSerial() string {
+	return "K2U-" + strings.ToUpper(p.MAC)
 }

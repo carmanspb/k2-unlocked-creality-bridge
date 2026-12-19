@@ -275,9 +275,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 		}
 	}
 	initial := readPublication()
-	// Sanitized device_declaration output from the Python PC profile, plus
-	// its status-source fields. Heater limits arrive once Moonraker is ready.
-	const offline = `{"camera":1,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":0}`
+	// The initial declaration advertises video before signaling connects.
+	// Heater limits arrive once Moonraker is ready.
+	const offline = `{"camera":1,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":1}`
 	if initial.TopicName != attributesTopic || string(initial.Payload) != offline {
 		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
@@ -513,7 +513,7 @@ func TestStatusPollCanWakeForAnAcceptedControl(t *testing.T) {
 	}
 }
 
-func TestOpenKlipperJobTimingUsesMatchingHistoryOnce(t *testing.T) {
+func TestJobStartTimingUsesMatchingHistoryOnce(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -527,7 +527,7 @@ func TestOpenKlipperJobTimingUsesMatchingHistoryOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var timing openKlipperJobTiming
+	var timing jobStartTiming
 	now := time.Unix(200, 0)
 	attrs := map[string]any{"print": "job.gcode", "state": 1}
 	timing.add(context.Background(), backend, attrs, 3, now)

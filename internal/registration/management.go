@@ -20,7 +20,7 @@ type Status struct {
 }
 
 func RegistrationStatus(cfg Config) (Status, error) {
-	token, err := loadCredentials(cfg)
+	token, err := loadCredentials(&cfg)
 	if err != nil {
 		return Status{KeyStatus: "unavailable"}, err
 	}

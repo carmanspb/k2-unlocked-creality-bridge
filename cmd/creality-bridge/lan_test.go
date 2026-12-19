@@ -382,7 +382,7 @@ func TestLANViewersShareStatusNotifications(t *testing.T) {
 		t.Fatal("a refresh request was reported as a new snapshot")
 	}
 	service.mu.Lock()
-	service.recordStatus("", nil, map[string]int{"_lanCFSFeedState": 11}, nil)
+	service.recordStatus("", map[string]any{"feedState": 11}, nil, nil)
 	service.mu.Unlock()
 	select {
 	case <-next:

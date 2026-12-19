@@ -33,7 +33,7 @@ Tap **Register with Creality Cloud** and wait for the button to change.
 
 ![Register with Creality Cloud button below the three switches](../images/register.png)
 
-When you see **Delete Creality Cloud registration**, your printer is registered. Leave that button alone. Bridge removes the uploaded key after saving the registration.
+When you see **Delete Creality Cloud registration**, your printer is registered. Bridge removes the uploaded key after saving the registration.
 
 ![Registered printer with the Creality Cloud switch still off](../images/registered.png)
 

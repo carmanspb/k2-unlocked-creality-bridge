@@ -71,7 +71,7 @@ func prepareCloud(cfg registration.Config, backend *moonraker, logger *slog.Logg
 	if err != nil {
 		return nil, err
 	}
-	token, release, err := registration.OpenSession(cfg)
+	token, release, err := registration.OpenSession(&cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	const maxQueuedBytes = 256 * 1024
 	const maxTopicBytes = 1024
 	incoming := make(chan mqtt.Message, 64)
-	if cfg.Printer.BackendProfile == "k2-openklipper" {
+	if cfg.Printer.BackendProfile == "k2-unlocked" {
 		dispatcher.statusRefresh = make(chan struct{}, 1)
 	}
 	var queuedBytes atomic.Int64
@@ -343,17 +343,18 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	device := declaration(cfg)
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		device["camera"] = 1
+		// Advertise video before a viewer requests a signaling session.
+		device["video"] = 1
 	}
 	lastAttributes := make(map[string]any)
 	backendReady := false
 	var chamber string
 	var limits map[string]backendLimits
-	var openSlots openSlotCache
 	var compatible bool
 	lastTelemetry := make(map[string]int)
 	var previewFile, printImage string
 	var previewUntil time.Time
-	var jobTiming openKlipperJobTiming
+	var jobTiming jobStartTiming
 	for {
 		select {
 		case <-dispatcher.statusRefresh:
@@ -364,7 +365,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		fanReadbacks := dispatcher.fanReadbacks.Swap(0)
 		probe := controls
 		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
-		attrs, telemetry, err := snapshotWithOpenSlots(ctx, backend, chamber, probe, &openSlots)
+		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
 		if errors.Is(err, errBackendProfileMismatch) {
 			if lan := backend.lan.Load(); lan != nil {
 				lan.mu.Lock()
@@ -382,14 +383,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if err != nil {
 			backendReady = false
 			limits = nil
-			controls.OpenChamberSupervisor = false
 			chamber = ""
-			openSlots = openSlotCache{}
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
 		} else if !backendReady {
 			limits = configuredBackendLimits(ctx, backend)
 			if limits != nil {
-				controls.MaxSpeedPercent, controls.MaxFlowPercent = profile.overrideLimits(limits)
+				controls.MaxSpeedPercent, controls.MaxFlowPercent = limits["gcode_macro _k2_override_limits"].overrideLimits()
 			}
 			if _, discovered := limits["gcode_macro _k2_override_limits"]; !discovered && controls.BackendProfile == "" {
 				controls.MaxSpeedPercent = cfg.Printer.Controls.MaxSpeedPercent
@@ -403,11 +402,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			backendReady = limits != nil
 			if found := configuredChamber(limits, profile.Heaters["chamber"]); found != "" {
-				probe.OpenChamberSupervisor = controls.BackendProfile == "k2-openklipper" && openChamberLimit(limits, found) > 0
-				report, readings, chamberErr := snapshotWithOpenSlots(ctx, backend, found, probe, &openSlots)
+				report, readings, chamberErr := snapshot(ctx, backend, found, probe)
 				if chamberErr == nil {
 					chamber = found
-					controls.OpenChamberSupervisor = probe.OpenChamberSupervisor
 					attrs, telemetry = report, readings
 					_, controls.NativeCFS = attrs["autoRefill"]
 					controls.NativeCFS = probe.NativeCFS && controls.NativeCFS
@@ -426,7 +423,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		delete(telemetry, "_lanRemaining")
 		delete(telemetry, "_lanTotalLayer")
-		delete(telemetry, "_lanCFSFeedState")
 		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls
@@ -434,7 +430,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			dispatcher.backendCompatible = compatible
 			dispatcher.mu.Unlock()
 		}
-		if err == nil && controls.BackendProfile == "k2-openklipper" {
+		if err == nil && controls.BackendProfile == "k2-unlocked" {
 			jobTiming.add(ctx, backend, attrs, telemetry["printJobTime"], pollStarted)
 		}
 		if relative, ok := attrs["printFileImg"].(string); ok {
@@ -464,7 +460,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if attrs != nil {
 			maps.Copy(attrs, device)
 			if dispatcher.video != nil && dispatcher.video.online.Load() {
-				attrs["video"], attrs["livestream"] = 1, 1
+				attrs["livestream"] = 1
 			}
 		}
 		var delta map[string]int
@@ -501,11 +497,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 		}
 		dispatcher.addFanReadback(fanReadbacks, attrs, changed)
-		if profile.FanAlias != "" {
-			if value, ok := changed[profile.FanAlias]; ok {
-				changed["fan"] = value
-			}
-		}
 		if len(changed) != 0 {
 			body, err := json.Marshal(changed)
 			if err != nil {
@@ -529,25 +520,25 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 }
 
-// Resolve the actual start time once per OpenKlipper job. Older Moonraker
+// Resolve the actual start time once per active job. Older Moonraker
 // installations may lack history, so retry without adding a hot-path request.
-type openKlipperJobTiming struct {
+type jobStartTiming struct {
 	file    string
 	elapsed int
 	start   int64
 	retryAt time.Time
 }
 
-func (j *openKlipperJobTiming) add(ctx context.Context, backend *moonraker, attrs map[string]any, elapsed int, now time.Time) {
+func (j *jobStartTiming) add(ctx context.Context, backend *moonraker, attrs map[string]any, elapsed int, now time.Time) {
 	file, _ := attrs["print"].(string)
 	state, _ := attrs["state"].(int)
 	if state != 1 && state != 5 {
-		*j = openKlipperJobTiming{}
+		*j = jobStartTiming{}
 		attrs["printStartTime"] = int64(0)
 		return
 	}
 	if file != j.file || elapsed < j.elapsed {
-		*j = openKlipperJobTiming{file: file}
+		*j = jobStartTiming{file: file}
 	}
 	j.elapsed = elapsed
 	if j.start == 0 && !now.Before(j.retryAt) {

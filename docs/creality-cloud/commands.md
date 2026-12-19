@@ -39,4 +39,4 @@ The target is the requested setting. The measured temperature appears separately
 
 A redelivered MQTT request can carry the same topic ID and body as the original. While the original reply is cached, Bridge replays it for identical requests and rejects a different payload with the same ID. A transport reconnect can occur while an action's outcome is still unknown.
 
-Stock-style failures include a code and message, for example `{"code":-1,"msg":"not support the key"}`. The TK control envelope uses `{"code":-1}`. Stock CFS inventory and slot-detail successes are data-only. The TK versions carry the fields at the root and repeat the data under `result`. The timelapse list is a top-level data reply in the PC app flow.
+Stock-style failures include a code and message, for example `{"code":-1,"msg":"not support the key"}`. The TK control envelope uses `{"code":-1}`. Stock CFS inventory and slot-detail successes are data-only. The TK versions carry the fields at the root and repeat the data under `result`. The timelapse list returns a top-level data object.

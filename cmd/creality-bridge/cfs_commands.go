@@ -24,6 +24,7 @@ type cfsAPIReply struct {
 		Brand, Name, Material, Color string
 		NozzleMin                    *string `json:"temperature_min"`
 		NozzleMax                    *string `json:"temperature_max"`
+		TargetTemperature            *int    `json:"target_temperature"`
 		PressureAdvance              *string `json:"pressure_advance"`
 		EditStatus                   *int    `json:"edit_status"`
 	}
@@ -125,7 +126,7 @@ func (d *rpcDispatcher) cfsCommand(ctx context.Context, params map[string]json.R
 		return false
 	}
 
-	changes := make(map[string]string, 4)
+	changes := make(map[string]any, 7)
 	for _, field := range []struct {
 		cloud, native string
 		limit         int
@@ -150,22 +151,33 @@ func (d *rpcDispatcher) cfsCommand(ctx context.Context, params map[string]json.R
 		}
 		changes[field.native] = *value
 	}
-	if string(params["nozzleTempMin"]) != `""` || string(params["nozzleTempMax"]) != `""` || string(params["cPressureAdvance"]) != `""` {
-		low, minimum, lowOK := cfsProfileNumber(params["nozzleTempMin"], 500)
-		high, maximum, highOK := cfsProfileNumber(params["nozzleTempMax"], 500)
-		pressure, _, pressureOK := cfsProfileNumber(params["cPressureAdvance"], 10)
-		if !lowOK || !highOK || !pressureOK || minimum > maximum {
-			return false
-		}
-		changes["temperature_min"], changes["temperature_max"], changes["pressure_advance"] = low, high, pressure
-	}
 	profile, err := d.backend.cfsAPI(ctx, "profile", map[string]any{"slot": slot})
 	if err != nil || profile.Topology == "" || profile.Revision == "" {
 		return false
 	}
-	if _, includesTemperatures := changes["temperature_min"]; includesTemperatures &&
-		(profile.Profile.NozzleMin == nil || profile.Profile.NozzleMax == nil || profile.Profile.PressureAdvance == nil) {
-		return false
+	if string(params["nozzleTempMin"]) != `""` || string(params["nozzleTempMax"]) != `""` || string(params["cPressureAdvance"]) != `""` {
+		low, minimum, lowOK := cfsProfileNumber(params["nozzleTempMin"], 500)
+		high, maximum, highOK := cfsProfileNumber(params["nozzleTempMax"], 500)
+		pressure, _, pressureOK := cfsProfileNumber(params["cPressureAdvance"], 10)
+		switch {
+		case profile.Profile.NozzleMin != nil && profile.Profile.NozzleMax != nil && profile.Profile.PressureAdvance != nil:
+			if !lowOK || !highOK || !pressureOK || minimum > maximum {
+				return false
+			}
+			changes["temperature_min"], changes["temperature_max"], changes["pressure_advance"] = low, high, pressure
+		case profile.Profile.NozzleMin == nil && profile.Profile.NozzleMax == nil &&
+			profile.Profile.PressureAdvance == nil && profile.Profile.TargetTemperature != nil:
+			target := int(maximum)
+			if !highOK || float64(target) != maximum || string(params["cPressureAdvance"]) != `""` ||
+				(string(params["nozzleTempMin"]) != `""` && (!lowOK || minimum > maximum)) {
+				return false
+			}
+			if target != *profile.Profile.TargetTemperature {
+				changes["target_temp"] = target
+			}
+		default:
+			return false
+		}
 	}
 	_, err = d.backend.cfsAPI(ctx, "profile", map[string]any{
 		"slot": slot, "changes": changes, "if_revision": profile.Revision, "topology": profile.Topology,
@@ -220,6 +232,10 @@ func (d *rpcDispatcher) slotDetail(ctx context.Context, raw json.RawMessage) []b
 		if value != nil {
 			fields[key] = *value
 		}
+	}
+	if profile.NozzleMin == nil && profile.NozzleMax == nil && profile.TargetTemperature != nil && *profile.TargetTemperature >= 5 {
+		fields["nozzleTempMin"] = strconv.Itoa(*profile.TargetTemperature - 5)
+		fields["nozzleTempMax"] = strconv.Itoa(*profile.TargetTemperature)
 	}
 	if profile.EditStatus != nil {
 		fields["editStatus"] = *profile.EditStatus

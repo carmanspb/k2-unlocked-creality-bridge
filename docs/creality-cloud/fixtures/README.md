@@ -17,15 +17,15 @@ These synthetic scenarios describe selected Creality Cloud message sequences. Th
 
 ## Replay a scenario
 
-1. Configure a test backend using the fixture's `setup` text. The `profile` identifies the expected codec. `tk-app` means the TK profile with the app message variants exercised in PC tests.
+1. Configure a test backend using the fixture's `setup` text. The `profile` identifies the expected codec. `tk-app` means the TK profile with app-specific message variants.
 2. Inject each `cloud` step as an MQTT publication. Before sending the next request, collect the expected `device` messages in order. For asynchronous steps, drive the simulated backend until it reaches the state in the fixture.
 3. Save the selected exchange to a JSON document with the same `profile` and a `steps` array containing `side`, `topic`, and `body`. Leave unrelated status messages out of this transcript. In a live session, status updates can interleave with RPCs. Apply ordering assertions to the selected exchange.
 4. Compare the transcript with the fixture from this directory.
 
 ```sh
-python3 check_transcript.py tk-local-print.json observed.json
+python3 check_transcript.py tk-local-print.json replay.json
 ```
 
 An `exact` step checks the complete JSON value. A `subset` step checks all listed fields recursively and allows extra object fields. Array lengths and element order remain exact in both modes. For example, a fixture with two slots expects two slots. JSON types matter, so `true` does not match `1`.
 
-These fixtures cover selected MQTT messages. They require a harness to supply backend state, negotiate video, serve HTTP fixture responses, and record messages. Cloud playback URL negotiation, mobile media downloads, and unverified dryer messages are outside these fixtures.
+These fixtures cover selected MQTT messages. They require a harness to supply backend state, negotiate video, serve HTTP fixture responses, and record messages.

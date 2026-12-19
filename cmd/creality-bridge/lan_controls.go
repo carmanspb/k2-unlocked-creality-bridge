@@ -33,7 +33,7 @@ func (l *lanService) control(ctx context.Context, key string, raw json.RawMessag
 	if l.cfg.ChamberHeater != "" {
 		cfg.ChamberHeater = l.cfg.ChamberHeater
 	}
-	cfg.Printer.Controls.MaxSpeedPercent, cfg.Printer.Controls.MaxFlowPercent = profile.overrideLimits(limits)
+	cfg.Printer.Controls.MaxSpeedPercent, cfg.Printer.Controls.MaxFlowPercent = limits["gcode_macro _k2_override_limits"].overrideLimits()
 	cfg.Printer.Controls.NativeCFS = profile.CFSSchema == "native-v1"
 	dispatcher := rpcDispatcher{cfg: cfg, backend: l.backend}
 	raw = bytes.TrimSpace(raw)
@@ -76,17 +76,8 @@ func (l *lanService) control(ctx context.Context, key string, raw json.RawMessag
 		default:
 			return false
 		}
-		if profile.CFSSchema == "openklipper" {
-			return l.openCFSFeed(ctx, key, raw)
-		}
 		return lanCFSControl(ctx, &dispatcher, key, raw)
 	case "boxConfig":
-		if profile.CFSSchema == "openklipper" {
-			known, idle := l.openRefillConfig(ctx)
-			changed, value, valid := lanCFSSettingChange(raw, known)
-			return valid && idle && (changed == "" || l.backend.script(ctx,
-				fmt.Sprintf("SET_GCODE_VARIABLE MACRO=_RUNOUT_REFILL VARIABLE=enabled VALUE=%d", value)) == nil)
-		}
 		known, _ := status["boxConfig"].(map[string]int)
 		changed, value, valid := lanCFSSettingChange(raw, known)
 		return valid && (changed == "" || dispatcher.setting(ctx, changed, strconv.Itoa(value)))
@@ -209,85 +200,6 @@ func lanCFSControl(ctx context.Context, d *rpcDispatcher, key string, raw json.R
 		}
 	}
 	return d.cfsCommand(ctx, params)
-}
-
-func (l *lanService) openCFSFeed(ctx context.Context, key string, raw json.RawMessage) bool {
-	if key != "feedInOrOut" {
-		return false
-	}
-	var request struct{ BoxID, MaterialID, IsFeed *int }
-	if json.Unmarshal(raw, &request) != nil || request.BoxID == nil || request.MaterialID == nil ||
-		request.IsFeed == nil || (*request.IsFeed != 0 && *request.IsFeed != 1) ||
-		*request.BoxID < 0 || *request.BoxID > 1 || *request.MaterialID < 0 || *request.MaterialID > 3 ||
-		(*request.BoxID == 0 && *request.MaterialID != 0) {
-		return false
-	}
-	var state struct {
-		readiness
-		openCFS
-		Job    struct{ State string } `json:"print_stats"`
-		Sensor struct {
-			Detected *bool `json:"filament_detected"`
-		} `json:"filament_switch_sensor filament_sensor"`
-	}
-	if l.backend.query(ctx, url.Values{
-		"webhooks": {"state"}, "print_stats": {"state"}, "k2_cfs": {openCFSFields},
-		"hark_cfs_slots": {"slots"}, "filament_switch_sensor filament_sensor": {"filament_detected"},
-	}, &state) != nil || state.Webhooks.State != "ready" || state.Sensor.Detected == nil {
-		return false
-	}
-	switch state.Job.State {
-	case "standby", "complete", "cancelled":
-	default:
-		return false
-	}
-	var command string
-	switch {
-	case *request.IsFeed == 0 && state.Box.ActiveSlot != "":
-		command = "CFS_UNLOAD_ACTIVE CONFIRM=1"
-	case *request.IsFeed == 0 && *state.Sensor.Detected:
-		command = "UNLOAD_FILAMENT"
-	case *request.IsFeed == 1 && *request.BoxID == 0:
-		if state.Box.ActiveSlot == "" && *state.Sensor.Detected && state.Profile.Slots["E"].Type != "" {
-			command = "LOAD_FILAMENT"
-		}
-	case *request.IsFeed == 1:
-		slot := string(rune('A' + *request.MaterialID))
-		loaded := state.Profile.Slots[slot].Loaded
-		if state.Box.Online != nil && *state.Box.Online && loaded != nil && *loaded &&
-			(!*state.Sensor.Detected || state.Box.ActiveSlot != "") {
-			command = "CFS_LOAD_SLOT SLOT=" + slot + " CONFIRM=1"
-		}
-	}
-	if command == "" {
-		return false
-	}
-	// Start readbacks even if Moonraker is still waiting for the command
-	// response. A timeout leaves the outcome unknown, so never resend it.
-	l.requestStatusRefresh(true)
-	return l.backend.script(ctx, command) == nil
-}
-
-func (l *lanService) openRefillConfig(ctx context.Context) (map[string]int, bool) {
-	var state struct {
-		readiness
-		Job    struct{ State string }     `json:"print_stats"`
-		Refill map[string]json.RawMessage `json:"gcode_macro _RUNOUT_REFILL"`
-	}
-	if l.backend.query(ctx, url.Values{"webhooks": {"state"}, "print_stats": {"state"},
-		"gcode_macro _RUNOUT_REFILL": {"enabled"}}, &state) != nil || state.Webhooks.State != "ready" {
-		return nil, false
-	}
-	var value int
-	switch string(state.Refill["enabled"]) {
-	case "1", "1.0", "true":
-		value = 1
-	case "0", "0.0", "false":
-	default:
-		return nil, false
-	}
-	return map[string]int{"autoRefill": value},
-		state.Job.State == "standby" || state.Job.State == "complete" || state.Job.State == "cancelled"
 }
 
 func lanCFSSettingChange(raw json.RawMessage, known map[string]int) (string, int, bool) {

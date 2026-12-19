@@ -85,7 +85,7 @@ func main() {
 			"answerer", capabilities.Answerer, "offerer", capabilities.Offerer, "local_turn", capabilities.LocalTURN)
 	}
 	if *register {
-		result, err := registration.Register(ctx, cfg)
+		result, err := registration.Register(ctx, cfg, nil)
 		if err != nil {
 			logger.Error("registration failed", "error", err)
 			os.Exit(1)

@@ -35,7 +35,6 @@ type lanService struct {
 	updates        chan struct{}
 	refreshPending bool
 	fastUntil      time.Time
-	slots          openSlotCache
 	limits         map[string]backendLimits
 	covers         map[string]lanTimelapseCover
 }
@@ -357,11 +356,6 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 				}
 			}
 		}
-		if l.cfg.Printer.BackendProfile == "k2-openklipper" && string(req.Params["boxConfig"]) == "1" {
-			if config, _ := l.openRefillConfig(ctx); config != nil {
-				reply["boxConfig"] = config
-			}
-		}
 		if len(reply) != 0 {
 			return reply
 		}
@@ -377,11 +371,6 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 				default:
 					if l.control(ctx, key, raw) {
 						l.requestStatusRefresh(key == "feedInOrOut")
-						if key == "boxConfig" && l.cfg.Printer.BackendProfile == "k2-openklipper" {
-							if config, _ := l.openRefillConfig(ctx); config != nil {
-								return map[string]any{"boxConfig": config}
-							}
-						}
 						return nil
 					}
 					return failure(400, "LAN control rejected or unsupported by this backend")
@@ -575,8 +564,7 @@ func (l *lanService) sampleAndWatch(ctx context.Context) (map[string]any, uint64
 		if chamber == "" {
 			chamber = configuredChamber(l.limits, profile.Heaters["chamber"])
 		}
-		controls.OpenChamberSupervisor = controls.BackendProfile == "k2-openklipper" && openChamberLimit(l.limits, chamber) > 0
-		attrs, telemetry, err := snapshotWithOpenSlots(ctx, l.backend, chamber, controls, &l.slots)
+		attrs, telemetry, err := snapshot(ctx, l.backend, chamber, controls)
 		l.recordStatus(chamber, attrs, telemetry, err)
 	}
 	if l.updates == nil {
@@ -597,12 +585,6 @@ func (l *lanService) recordStatus(chamber string, attrs map[string]any, telemetr
 		for field, object := range map[string]string{
 			"maxNozzleTemp": profile.Heaters["nozzle"], "maxBedTemp": profile.Heaters["bed"], "maxBoxTemp": chamber,
 		} {
-			if field == "maxBoxTemp" && l.cfg.Printer.BackendProfile == "k2-openklipper" {
-				if limit := openChamberLimit(l.limits, object); limit > 0 {
-					l.status[field] = limit
-				}
-				continue
-			}
 			if value := l.limits[object].MaxTemp; value >= 1 && value <= 1000 {
 				l.status[field] = int(value)
 			}
@@ -643,9 +625,6 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 		if current, ok := telemetry[edge[0]]; ok {
 			frame[edge[1]], frame[edge[2]] = current, attrs[edge[0]+"2"]
 		}
-	}
-	if activity, ok := telemetry["_lanCFSFeedState"]; ok {
-		frame["feedState"] = activity
 	}
 	boxConfig := make(map[string]int)
 	for _, key := range []string{"autoRefill", "cAutoFeed", "cSelfTest", "cAutoUpdateFilament", "ignoreColorAutoFeed"} {

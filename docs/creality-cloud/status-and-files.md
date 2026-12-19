@@ -10,7 +10,7 @@ Telemetry carries measurements. Attributes carry properties such as heater targe
 
 The TK profile publishes an array on its telemetry topic, even for a single record. Attributes use a JSON object.
 
-The bridge polls Moonraker for Cloud status after the Creality Cloud MQTT connection and its required subscriptions are established. Polling continues for the lifetime of that session, regardless of app requests, and stops when the session disconnects. The regular interval is four seconds while idle and while printing. The OpenKlipper profile checks the CFS slot revision on routine polls. It rereads the full slot profiles when the revision changes and on the first poll after 30 seconds. An accepted OpenKlipper temperature, fan, light, or override command can wake the next status poll, with a minimum of one second between reads triggered by commands. The bridge publishes changed fields to Creality Cloud. These intervals govern bridge reporting, while the app controls when users see the updates.
+The bridge polls Moonraker for Cloud status after the Creality Cloud MQTT connection and its required subscriptions are established. Polling continues for the lifetime of that session, regardless of app requests, and stops when the session disconnects. The regular interval is four seconds while idle and while printing. An accepted K2 Unlocked temperature, fan, light, or override command can wake the next status poll, with a minimum of one second between reads triggered by commands. The bridge publishes changed fields to Creality Cloud. These intervals govern bridge reporting, while the app controls when users see the updates.
 
 ```json
 [
@@ -28,7 +28,7 @@ The bridge polls Moonraker for Cloud status after the Creality Cloud MQTT connec
 }
 ```
 
-The stock K2 `cfsList` result carries accessory, rack, and material information. For files, `get pFileList` takes an integer page number. Observed replies include `pFileList`, `page_size`, and `total_page`. Each entry includes `file_create_time`, `file_size`, `name`, `path`, and `thumbnail`.
+The stock K2 `cfsList` result carries accessory, rack, and material information. For files, `get pFileList` takes an integer page number. Replies include `pFileList`, `page_size`, and `total_page`. Each entry includes `file_create_time`, `file_size`, `name`, `path`, and `thumbnail`.
 
 The TK plugin-style file list uses `get reqGcodeFile`. Its integer argument packs the origin in the upper 16 bits and a zero-based page in the lower 16 bits. Local files use origin zero and up to five entries per page. The result uses `retGcodeFileInfo` with `tf`, `fileinfo`, and `pageindex`. The `fileinfo` string contains records of the form `/local:<name>:<size>:<modified>;`. This format has local test coverage. Client support for this variant varies by profile.
 
