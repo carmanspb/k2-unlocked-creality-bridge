@@ -162,7 +162,12 @@ Slot details, RFID refresh, and load/unload use the shared native CFS API throug
 
 RFID refresh has no native progress percentage. The `box_api` result can report outcomes such as `applied`, `no_tag`, or `unmapped` once the read and metadata handling resolve. `filamentProgress` describes spool level. When a physical slot supplies `rfid_refresh_active`, the bridge reports slot `state:1` while the read is active and `state:0` otherwise. Treat `rfidState` as a raw backend value.
 
-The bridge supports edits to the nozzle range and pressure advance when the backend profile advertises all three fields. Native profile edits support material, name, brand, and RGB color. For native slot readback, the bridge reports the effective nozzle target as the maximum and five degrees below it as the minimum. The shared API cannot store per-slot nozzle minimum, nozzle maximum, or pressure advance. Send empty strings for those three fields when editing a native profile. A request with a value for any unsupported field is rejected before the profile changes.
+The bridge supports edits to the nozzle range and pressure advance when the backend profile advertises all three fields. Native profile edits support material, name, brand, and RGB color. For native slot readback, the bridge reports the effective nozzle target as the maximum and five degrees below it as the minimum. A changed Cloud maximum sets the native slot’s `target_temp`. Moonraker
+validates the target against the extruder’s service temperature limits. When
+Cloud echoes the current maximum, the bridge sends no temperature override.
+The native driver resets the previous target override when the material type changes. The native backend stores one target temperature.
+The reported minimum is derived from that target, and `cPressureAdvance`
+must be empty for edits to native profiles.
 
 The bridge includes the native material profile's `cBrandName` and `name` when available in the slot or external holder inventory. These fields come from backend readback, so an acknowledged edit still needs a later inventory update before the new values appear.
 
