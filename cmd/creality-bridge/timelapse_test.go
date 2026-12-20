@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"os"
 	"reflect"
 	"testing"
@@ -303,6 +304,29 @@ func TestTimelapseDurationAndMP4Download(t *testing.T) {
 		case "/server/files/list":
 			fmt.Fprintf(w, `{"result":[{"path":%q,"size":%d,"permissions":"r"}]}`, name, len(video))
 		case "/server/files/timelapse/" + name:
+			if r.Header.Get("Range") == "bytes=0-7,4096-4103" {
+				parts := multipart.NewWriter(w)
+				w.Header().Set("Content-Type", "multipart/byteranges; boundary="+parts.Boundary())
+				w.WriteHeader(http.StatusPartialContent)
+				for _, offset := range []int{0, 4096} {
+					part, err := parts.CreatePart(textproto.MIMEHeader{
+						"Content-Range": {fmt.Sprintf("bytes %d-%d/%d", offset, offset+7, len(video))},
+						"Content-Type":  {"application/octet-stream"},
+					})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if _, err := part.Write(video[offset : offset+8]); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				if err := parts.Close(); err != nil {
+					t.Error(err)
+				}
+				return
+			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(video))
 		default:
