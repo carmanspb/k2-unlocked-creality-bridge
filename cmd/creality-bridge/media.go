@@ -63,7 +63,9 @@ func (m *moonraker) serveMedia(timelapseRoot string) http.Handler {
 				w.Header().Set(key, value)
 			}
 		}
-		if strings.EqualFold(path.Ext(name), ".mp4") && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+		if strings.EqualFold(path.Ext(name), ".mp4") &&
+			(resp.StatusCode == http.StatusOK ||
+				resp.StatusCode == http.StatusPartialContent && resp.Header.Get("Content-Range") != "") {
 			w.Header().Set("Content-Type", "video/mp4")
 			w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": path.Base(name)}))
 		}

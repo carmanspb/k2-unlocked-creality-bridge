@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -362,6 +363,32 @@ func TestTimelapseDurationAndMP4Download(t *testing.T) {
 		disposition, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
 		if err != nil || disposition != "inline" || params["filename"] != name || resp.Header.Get("Content-Type") != "video/mp4" {
 			t.Fatalf("unexpected media headers: %v", resp.Header)
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodGet, clip.File, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", "bytes=0-7,4096-4103")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	contentType, params, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || resp.StatusCode != http.StatusPartialContent || contentType != "multipart/byteranges" {
+		t.Fatalf("unexpected multipart response: %s %v", resp.Status, resp.Header)
+	}
+	parts := multipart.NewReader(resp.Body, params["boundary"])
+	for _, want := range [][]byte{video[:8], video[4096:4104]} {
+		part, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(part)
+		if err != nil || !bytes.Equal(body, want) {
+			t.Fatalf("unexpected multipart range: %x, %v", body, err)
 		}
 	}
 }
