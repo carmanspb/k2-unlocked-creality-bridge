@@ -301,10 +301,12 @@ func TestTimelapseHistoryUsesHostedCoverWithFilePreviews(t *testing.T) {
 		Cloud:    registration.CloudConfig{FilePreviews: true},
 		Printer:  registration.PrinterConfig{MediaBaseURL: "http://media.invalid", TimelapseRoot: root},
 	}
+	duration := 3.0
 	clip := timelapseFile{
 		gcodeFile: gcodeFile{Path: "sample.mp4", Size: 128, Modified: 1},
 		Gcode:     "sample.gcode",
 		cover:     "sample.png",
+		Duration:  &duration,
 	}
 	gcode := gcodeFile{Path: "sample.gcode", Size: 32, Modified: 1}
 	id := mediaRecordID("gcodes", gcode)

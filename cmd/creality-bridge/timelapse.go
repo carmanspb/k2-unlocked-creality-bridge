@@ -130,8 +130,10 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 	}
 	name := path.Base(clip.Path)
 	media := map[string]any{"file": target, "name": name, "size": clip.Size, "upload": 0}
-	if clip.Duration != nil && *clip.Duration >= 0 && *clip.Duration <= 1<<31-1 {
-		media["duration"] = int(*clip.Duration)
+	if clip.Duration != nil && *clip.Duration > 0 && *clip.Duration <= 1<<31-1 {
+		media["duration"] = max(1, int(*clip.Duration))
+	} else if duration := d.backend.timelapseDuration(wait, root, clip.Path, clip.Size); duration > 0 {
+		media["duration"] = duration
 	}
 	id := mediaRecordID(root, clip.gcodeFile)
 	if d.cfg.Cloud.TimelapseUpload && d.uploader != nil {
