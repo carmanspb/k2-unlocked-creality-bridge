@@ -54,15 +54,16 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		Printer: registration.PrinterConfig{MAC: "020000000001", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid"},
 	}}
 	type clip struct {
-		File, Thumbnail string
-		CxyThumbnail    string `json:"cxy_thumbnail"`
-		Duration        int
+		File, Thumbnail, Preview string
+		CxyThumbnail             string `json:"cxy_thumbnail"`
+		Duration                 int
 	}
 	var page struct {
 		Cmd     string
 		Total   int `json:"totalPrint"`
 		Content []struct {
 			PrintID      string
+			Preview      string
 			CxyThumbnail string `json:"cxy_thumbnail"`
 			Elapsefiles  []clip
 		}
@@ -75,7 +76,8 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 	item := page.Content[0]
 	media := item.Elapsefiles[0]
 	if media.File != "http://media.example.invalid/timelapse/day/part%20+%20lid.mp4" ||
-		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.jpg" || media.Duration != 3 || item.CxyThumbnail != media.Thumbnail || media.CxyThumbnail != media.Thumbnail {
+		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.jpg" || media.Duration != 3 || item.CxyThumbnail != media.Thumbnail || media.CxyThumbnail != media.Thumbnail ||
+		item.Preview != media.Thumbnail || media.Preview != media.Thumbnail {
 		t.Fatalf("unexpected media: %+v", media)
 	}
 	bridge.cfg.StateDir = t.TempDir()

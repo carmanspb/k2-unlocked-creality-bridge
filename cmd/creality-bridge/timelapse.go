@@ -168,9 +168,6 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 			if preview.URL != "" {
 				item["printId"] = preview.ID
 				thumbnail, localPreview = preview.URL, preview.URL
-				for _, field := range []string{"preview", "cxy_thumbnail"} {
-					item[field], media[field] = preview.URL, preview.URL
-				}
 			}
 		}
 	}
@@ -184,12 +181,12 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 		item["start"], item["end"] = clip.Start, clip.End
 	}
 	if thumbnail != "" {
-		item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
 		item["cxy_thumbnail"], media["cxy_thumbnail"] = thumbnail, thumbnail
-		if localPreview != "" {
-			for _, field := range []string{"thumbnail", "preview"} {
-				item[field], media[field] = localPreview, localPreview
-			}
+		if localPreview == "" {
+			localPreview = thumbnail
+		}
+		for _, field := range []string{"thumbnail", "preview"} {
+			item[field], media[field] = localPreview, localPreview
 		}
 	}
 	if thumbnail == "" && relativeFile(clip.HistoryThumbnail) {
