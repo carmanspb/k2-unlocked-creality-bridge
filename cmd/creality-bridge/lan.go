@@ -246,7 +246,7 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	})
 	requests := make(chan lanRequest)
 	go func() {
-		defer cancel()
+		defer close(requests)
 		for {
 			var req lanRequest
 			if err := conn.ReadJSON(&req); err != nil {
@@ -277,6 +277,7 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	}()
 	var updates <-chan struct{}
 	var revision uint64
+	var printMatch lanPrintMatch
 	sendStatus := func(force bool) error {
 		status, nextRevision, nextUpdates := l.sampleAndWatch(ctx)
 		updates = nextUpdates
@@ -294,13 +295,16 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case req := <-requests:
+		case req, ok := <-requests:
+			if !ok {
+				return
+			}
 			if req.Method == "get" && string(req.Params["reqGcodeFile"]) == "1" {
 				if sendStatus(true) != nil {
 					return
 				}
 			}
-			reply := l.request(ctx, req)
+			reply := l.request(ctx, req, &printMatch)
 			if reply != nil && write(reply) != nil {
 				return
 			}
@@ -320,7 +324,7 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any {
+func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *lanPrintMatch) map[string]any {
 	failure := func(code int, message string) map[string]any {
 		return map[string]any{"err": map[string]any{"errcode": code, "key": 0, "value": message}}
 	}
@@ -367,7 +371,7 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 		if len(req.Params) == 1 {
 			for key, raw := range req.Params {
 				switch key {
-				case "pause", "stop", "opGcodeFile":
+				case "pause", "stop", "opGcodeFile", "colorMatch", "multiColorPrint":
 				default:
 					if l.control(ctx, key, raw) {
 						l.requestStatusRefresh(key == "feedInOrOut")
@@ -385,19 +389,32 @@ func (l *lanService) request(ctx context.Context, req lanRequest) map[string]any
 			err = l.backend.printAction(ctx, "resume")
 		case len(req.Params) == 1 && string(req.Params["stop"]) == "1":
 			err = l.backend.printAction(ctx, "cancel")
+		case len(req.Params) == 1 && req.Params["colorMatch"] != nil:
+			match, ok := decodeLANPrintMatch(req.Params["colorMatch"])
+			*printMatch = match
+			if !ok {
+				return failure(400, "Invalid CFS tool-to-slot assignment")
+			}
+			return nil
+		case len(req.Params) == 1 && req.Params["multiColorPrint"] != nil:
+			match := *printMatch
+			*printMatch = lanPrintMatch{}
+			if !match.matchesStart(req.Params["multiColorPrint"]) {
+				return failure(400, "Multicolor print requires matching CFS assignments and calibration disabled")
+			}
+			err = l.backend.startPrint(ctx, match.file, match.assignments)
 		case len(req.Params) == 1 || (len(req.Params) == 2 && string(req.Params["enableSelfTest"]) == "0"):
 			if len(req.Params) == 1 && req.Params["opGcodeFile"] == nil {
 				return failure(400, "Unsupported LAN command")
 			}
-			file, valid := localFile(req.Params["opGcodeFile"], "printprt:")
-			if !valid {
-				var command string
-				_ = json.Unmarshal(req.Params["opGcodeFile"], &command)
-				file, valid = strings.CutPrefix(command, "printprt:/usr/data/printer_data/gcodes/")
-			}
-			if !valid || !relativeFile(file) || !strings.EqualFold(path.Ext(file), ".gcode") {
+			var command string
+			_ = json.Unmarshal(req.Params["opGcodeFile"], &command)
+			filename, valid := strings.CutPrefix(command, "printprt:")
+			file := lanPrintFile(filename)
+			if !valid || file == "" {
 				return failure(400, "Unsupported LAN command or invalid print path")
 			}
+			*printMatch = lanPrintMatch{}
 			err = l.backend.startPrint(ctx, file, nil)
 		default:
 			return failure(400, "Unsupported LAN command or print option")

@@ -33,7 +33,7 @@ func TestLANHistoryIsAvailableInReadOnlyMode(t *testing.T) {
 	}
 	service := &lanService{backend: backend, cfg: registration.Config{LAN: registration.LANConfig{ReadOnly: true}}}
 	reply := service.request(context.Background(), lanRequest{Method: "get",
-		Params: map[string]json.RawMessage{"reqHistory": json.RawMessage("1")}})
+		Params: map[string]json.RawMessage{"reqHistory": json.RawMessage("1")}}, &lanPrintMatch{})
 	history, ok := reply["historyList"].([]lanHistoryRecord)
 	if !ok || len(history) != 2 || history[0] != (lanHistoryRecord{
 		ID: "000012", Filename: gcodeRoot + "fixture.gcode", Start: 100, Duration: 25, Finished: 1, Size: 123,
