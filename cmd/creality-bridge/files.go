@@ -28,6 +28,8 @@ type gcodeFile struct {
 
 type gcodeMetadata struct {
 	Filename   string
+	Size       int64
+	Modified   float64
 	Thumbnails []struct {
 		RelativePath string `json:"relative_path"`
 		Width        int
@@ -613,8 +615,16 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 		return "", ""
 	}
 	relative := d.backend.thumbnailPath(ctx, name)
-	if relative == "" {
+	target := d.previewURL(relative)
+	if target == "" {
 		return "", ""
+	}
+	return "humbnail/" + relative, target
+}
+
+func (d *rpcDispatcher) previewURL(relative string) string {
+	if relative == "" {
+		return ""
 	}
 	segments := strings.Split(relative, "/")
 	for i, segment := range segments {
@@ -622,14 +632,21 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 	}
 	target, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, "gcodes", strings.Join(segments, "/"))
 	if err != nil {
-		return "", ""
+		return ""
 	}
-	return "humbnail/" + relative, target
+	return target
 }
 
 func (m *moonraker) thumbnailPath(ctx context.Context, name string) string {
 	metadata, err := m.gcodeMetadata(ctx, name)
-	if err != nil || len(metadata.Thumbnails) > 32 {
+	if err != nil {
+		return ""
+	}
+	return metadata.thumbnailPath()
+}
+
+func (metadata gcodeMetadata) thumbnailPath() string {
+	if len(metadata.Thumbnails) > 32 {
 		return ""
 	}
 	var selected string
@@ -653,5 +670,5 @@ func (m *moonraker) thumbnailPath(ctx context.Context, name string) string {
 	if selected == "" {
 		return ""
 	}
-	return path.Join(path.Dir(name), selected)
+	return path.Join(path.Dir(metadata.Filename), selected)
 }

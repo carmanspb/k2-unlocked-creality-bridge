@@ -352,8 +352,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var limits map[string]backendLimits
 	var compatible bool
 	lastTelemetry := make(map[string]int)
-	var previewFile, printImage string
-	var previewUntil time.Time
+	var jobPreview cloudJobPreview
 	var jobTiming jobStartTiming
 	for {
 		select {
@@ -441,15 +440,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		} else if err == nil && cfg.Printer.MediaBaseURL != "" {
-			filename, _ := attrs["print"].(string)
-			if filename == "" {
-				previewFile, printImage = "", ""
-			} else if filename != previewFile || time.Now().After(previewUntil) {
-				previewFile = filename
-				_, printImage = dispatcher.preview(ctx, filename)
-				previewUntil = time.Now().Add(30 * time.Second)
-			}
-			attrs["printFileImg"] = printImage
+			attrs["printFileImg"] = jobPreview.image(ctx, dispatcher, attrs, telemetry["printJobTime"], pollStarted)
 		}
 		if progress, available := dispatcher.transfers.downloadProgress(); available {
 			if telemetry == nil {
@@ -518,6 +509,42 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			return err
 		}
 	}
+}
+
+type cloudJobPreview struct {
+	file, localURL, previewID string
+	active                    bool
+	elapsed                   int
+	refreshAt                 time.Time
+}
+
+func (p *cloudJobPreview) image(ctx context.Context, d *rpcDispatcher, attrs map[string]any, elapsed int, now time.Time) string {
+	file, _ := attrs["print"].(string)
+	if file == "" {
+		*p = cloudJobPreview{}
+		return ""
+	}
+	state, _ := attrs["state"].(int)
+	active := state == jobStates["printing"] || state == jobStates["paused"]
+	if file != p.file || (active && (!p.active || elapsed < p.elapsed)) || !now.Before(p.refreshAt) {
+		*p = cloudJobPreview{file: file, refreshAt: now.Add(30 * time.Second)}
+		if metadata, err := d.backend.gcodeMetadata(ctx, file); err == nil {
+			p.localURL = d.previewURL(metadata.thumbnailPath())
+			if metadata.Size > 0 && metadata.Modified > 0 {
+				p.previewID = mediaRecordID("gcodes", gcodeFile{Path: file, Size: metadata.Size, Modified: metadata.Modified})
+			}
+		}
+	}
+	p.active, p.elapsed = active, elapsed
+	if active && p.localURL != "" && p.previewID != "" && d.cfg.Cloud.FilePreviews && d.uploader != nil && d.video != nil {
+		// Queue the upload without blocking live status or print controls.
+		preview := d.uploader.queuePreview(ctx, p.previewID, file, d.video.currentToken(),
+			d.uploader.localPreview(p.localURL))
+		if preview.URL != "" {
+			return preview.URL
+		}
+	}
+	return p.localURL
 }
 
 // Resolve the actual start time once per active job. Older Moonraker

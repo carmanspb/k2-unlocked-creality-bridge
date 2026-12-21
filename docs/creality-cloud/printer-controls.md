@@ -22,6 +22,11 @@ The TK job profile sends job identity and state as attributes, and percentage an
 
 For K2 Unlocked, the bridge reports `mcu_is_print: 1` when Moonraker reports printing or paused and `0` otherwise. Workbench uses this flag for jobs without a Cloud print ID. The bridge sends it as an attribute and alongside progress and elapsed time in live telemetry. The bridge also sends `TotalLayer` when Moonraker reports a total and `printStartTime` as Unix seconds when an active history entry matches the current file. The bridge caches the start time for the active job.
 
+The bridge resolves `printFileImg` from the active G-code file's Moonraker
+thumbnail. With `cloud.file_previews` enabled and a Cloud media token
+available, it also queues that image for hosting and reports the hosted URL
+when ready. A file without an embedded thumbnail clears the previous image.
+
 `connect` is a separate availability attribute. `connect:0` indicates an unavailable backend. K2 Unlocked reports estimated seconds remaining in `printLeftTime`, based on elapsed print time and Moonraker file progress. It reports zero while the estimate is unavailable or the job is inactive.
 
 ## Pause, resume, and stop
