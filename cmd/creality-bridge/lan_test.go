@@ -60,7 +60,7 @@ func TestLANReadOnlyRejectsMutations(t *testing.T) {
 		{"pause": json.RawMessage("1")},
 		{"opGcodeFile": json.RawMessage(`"printprt:/mnt/UDISK/printer_data/gcodes/sample.gcode"`)},
 	} {
-		reply := service.request(context.Background(), lanRequest{Method: "set", Params: params})
+		reply := service.request(context.Background(), lanRequest{Method: "set", Params: params}, &lanPrintMatch{})
 		if failure, ok := reply["err"].(map[string]any); !ok || failure["errcode"] != 403 {
 			t.Fatalf("read-only control returned %+v", reply)
 		}

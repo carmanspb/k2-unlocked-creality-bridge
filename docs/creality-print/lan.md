@@ -35,13 +35,23 @@ The LAN interface supports the exchanges below.
 | Upload | HTTP multipart POST to TCP 80 `/upload/<encoded filename>` with a `file` part. The desktop client checks the response body for `OK`. The bridge returns it after Moonraker acknowledges the G-code. Upload has a 512 MiB file limit. |
 | Local files and thumbnails | The catalog uses `retGcodeFileInfo2`. The desktop client constructs an HTTP URL under `/downloads/humbnail/`, retaining the legacy spelling. The bridge also serves `/downloads/thumbnail/` and `/downloads/original/current_print_image.png`. It resolves the thumbnail through Moonraker file metadata. |
 | Print controls | A spool-holder print sends `opGcodeFile: "printprt:<path>"` with optional `enableSelfTest:0`. The bridge accepts the slicer's `/usr/data/printer_data/gcodes/` and the stock K2's `/mnt/UDISK/printer_data/gcodes/` aliases. Pause and resume use `pause:1` and `pause:0`. Cancel uses `stop:1`. Moonraker changes appear in the next status frame. |
+| CFS print assignment | Creality Print and Orca's CrealityPrint host send `colorMatch` followed by `multiColorPrint` on the same WebSocket. The bridge binds the assignment to the file and consumes it once. It resolves the slicer's one-based tool labels and the selected CFS box and slot against the native Klipper inventory. |
 | Heater and light controls | `nozzleTempControl`, `bedTempControl:{num:0,val:...}`, `boxTempControl`, and `lightSw` use the selected backend profile's commands and heater limits. The three fan switches and the desktop's bounded fan-speed commands use the same profile mappings. |
 | Movement | The Device view sends `autohome` for XY or Z homing and `setPosition` for single-axis jogs. The bridge checks for a ready, inactive printer before issuing a jog or homing command. Klipper enforces axis limits and homing. |
 | CFS controls | `feedInOrOut`, `refreshBox`, `modifyMaterial`, and `boxConfig` map to operations supported by the backend. K2 Unlocked uses the versioned CFS API. |
-| Errors | Rejected HTTP uploads return an HTTP error. Rejected WebSocket commands use the client-readable `err` object with `errcode`, `key`, and `value`. Bridge error codes and text are synthetic. Unsupported commands include print calibration flags, multicolor print assignment, and profile-specific operations that the configured backend cannot execute. |
+| Errors | Rejected HTTP uploads return an HTTP error. Rejected WebSocket commands use the client-readable `err` object with `errcode`, `key`, and `value`. Bridge error codes and text are synthetic. Unsupported commands include print calibration flags and profile-specific operations that the configured backend cannot execute. |
 | Records | `reqHistory:1` returns Moonraker's latest 100 history entries in `historyList` with filenames, timestamps, duration, and completion state. The view supports read-only access. |
 | Timelapse catalog | The Device tab sends `reqElapseVideoList:1` and expects a flat `elapseVideoList` with the clip name, video path, start time, and duration. The bridge lists the configured Moonraker timelapse root. |
 | Camera | The desktop sends Base64-encoded JSON containing an SDP offer over HTTP POST to TCP 8000 `/call/webrtc_local`. The answer uses the same encoding and contains an SDP answer. Secure mode uses the advertised video port and can pass a token. Set `lan.camera` to enable the HTTP adapter with the configured camera service. The bridge keeps the camera WebSocket open for the negotiated session and allows up to four LAN viewers. Capture, encoding, and WebRTC media delivery belong to the camera service. |
+
+For example, these two requests start a file that uses logical tool
+`T1` (the slicer's label is `T1B`) with filament from box 1, slot D.
+The assignments must cover the tools used in the file.
+
+```json
+{"method":"set","params":{"colorMatch":{"path":"/mnt/UDISK/printer_data/gcodes/part.gcode","list":[{"id":"T1B","type":"PLA","color":"#123456","boxId":1,"materialId":3}]}}}
+{"method":"set","params":{"multiColorPrint":{"gcode":"/mnt/UDISK/printer_data/gcodes/part.gcode","enableSelfTest":0}}}
+```
 
 The same process uses one Moonraker client. When Cloud MQTT subscriptions are
 acknowledged, the existing Cloud status loop feeds both transports. When Cloud
