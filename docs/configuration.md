@@ -13,6 +13,12 @@ The packaged Cloud configuration enables file rename, hosted file previews and m
 
 Cloud media can remain reachable with Print off. See the [media access rules](api.md#cloud-media) and [operating modes](operating-modes.md).
 
+### LAN upload storage
+
+Creality Bridge stages LAN G-code uploads in `/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/lan-uploads/` on the printer. To use another directory, set `upload_directory` in the `[lan]` section of `creality-bridge.cfg` and restart Creality Bridge. Use a persistent directory writable by the `creality-bridge` service account.
+
+After Bridge receives the complete upload, Moonraker saves the G-code in `printer_data/gcodes/`. Bridge deletes its staging file when the request finishes, including when the upload fails. If you omit `upload_directory`, Bridge uses `lan-uploads` inside `state_directory`.
+
 ## PC testing and overrides
 
 For an emulator use explicit model, MAC, firmware version and a test bind address. Explicit values in an existing file override detected values. See [LAN testing](creality-print/lan.md). Restart Bridge after editing the file.
