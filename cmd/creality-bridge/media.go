@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -29,7 +30,7 @@ func (m *moonraker) serveMedia(timelapseRoot string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		endpoint, err := url.JoinPath(m.baseURL, "server/files", root, (&url.URL{Path: name}).EscapedPath())
+		endpoint, err := m.mediaURL(root, name)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -62,6 +63,12 @@ func (m *moonraker) serveMedia(timelapseRoot string) http.Handler {
 				w.Header().Set(key, value)
 			}
 		}
+		if strings.EqualFold(path.Ext(name), ".mp4") &&
+			(resp.StatusCode == http.StatusOK ||
+				resp.StatusCode == http.StatusPartialContent && resp.Header.Get("Content-Range") != "") {
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": path.Base(name)}))
+		}
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(resp.StatusCode)
@@ -69,6 +76,10 @@ func (m *moonraker) serveMedia(timelapseRoot string) http.Handler {
 			_, _ = io.Copy(w, resp.Body)
 		}
 	})
+}
+
+func (m *moonraker) mediaURL(root, name string) (string, error) {
+	return url.JoinPath(m.baseURL, "server/files", root, (&url.URL{Path: name}).EscapedPath())
 }
 
 func mediaFile(requestPath, timelapseRoot string) (root, name string) {

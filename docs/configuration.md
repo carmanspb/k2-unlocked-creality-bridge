@@ -9,6 +9,8 @@ The [packaged CFG](../packaging/creality-bridge.cfg) ships without a printer ide
 - Bridge reads `/etc/k2-unlocked/firmware-version`. Images without a version file report `K2 Unlocked`.
 - The packaged `[lan]` section enables automatic address selection. nginx proxies HTTP from port 80 to loopback port 8081. WebSocket, local camera signaling and discovery follow the active private IPv4 address on Ethernet or Wi-Fi. The service listens for network changes only while Print is enabled.
 
+The packaged Cloud configuration enables file rename, hosted file previews and manual timelapse upload. Creality Print discovery and camera access are also enabled by the packaged configuration.
+
 Cloud media can remain reachable with Print off. See the [media access rules](api.md#cloud-media) and [operating modes](operating-modes.md).
 
 ## PC testing and overrides
