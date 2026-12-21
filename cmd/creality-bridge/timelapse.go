@@ -148,14 +148,15 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 	}
 	item := map[string]any{"printId": printID, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
 		"elapsefiles": []map[string]any{media}}
-	var thumbnail, localPreview string
+	var thumbnail, localPreview, coverName string
+	previewID := id
 	if clip.cover != "" {
 		thumbnail, _ = url.JoinPath(d.cfg.Printer.MediaBaseURL, root, (&url.URL{Path: clip.cover}).EscapedPath())
 	}
 	if relativeFile(clip.Gcode) && strings.EqualFold(path.Ext(clip.Gcode), ".gcode") {
 		item["gcodeFile"] = clip.Gcode
 		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
-		previewID := id
+		coverName = clip.Gcode
 		if thumbnail == "" || d.cfg.Cloud.FilePreviews {
 			if _, gcodeCover := d.preview(ctx, clip.Gcode); gcodeCover != "" {
 				thumbnail = gcodeCover
@@ -163,12 +164,20 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 				previewID = d.timelapsePreviewID(ctx, id, clip)
 			}
 		}
-		if thumbnail != "" && (d.cfg.Cloud.FilePreviews || d.cfg.Cloud.TimelapseUpload) && d.uploader != nil && d.video != nil {
-			preview := d.uploader.previewForReply(ctx, wait, previewID, thumbnail, clip.Gcode, d.video.currentToken())
-			if preview.URL != "" {
-				item["printId"] = preview.ID
-				thumbnail, localPreview = preview.URL, preview.URL
-			}
+	}
+	if d.uploader != nil && d.video != nil {
+		var preview cloudPreview
+		token := d.video.currentToken()
+		if coverName != "" && thumbnail != "" && (d.cfg.Cloud.FilePreviews || d.cfg.Cloud.TimelapseUpload) {
+			preview = d.uploader.previewForReply(ctx, wait, previewID, thumbnail, coverName, token)
+		} else if d.cfg.Cloud.FilePreviews {
+			preview = d.uploader.previewForReplyWithLoader(ctx, wait, id, clip.Path, token, func(ctx context.Context) []byte {
+				return d.backend.timelapseCover(ctx, root, clip)
+			})
+		}
+		if preview.URL != "" {
+			item["printId"] = preview.ID
+			thumbnail, localPreview = preview.URL, preview.URL
 		}
 	}
 	if clip.GcodeName != "" && len(clip.GcodeName) <= 255 && !strings.ContainsAny(clip.GcodeName, "\r\n\x00") {

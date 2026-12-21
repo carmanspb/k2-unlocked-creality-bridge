@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -22,11 +24,12 @@ type cloudPreview struct {
 }
 
 type previewJob struct {
-	ctx                     context.Context
-	id, source, name, token string
+	ctx             context.Context
+	id, name, token string
+	load            func(context.Context) []byte
 }
 
-func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token string) cloudPreview {
+func (u *timelapseUploads) queuePreview(ctx context.Context, id, name, token string, load func(context.Context) []byte) cloudPreview {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	cached := u.previews[id]
@@ -39,7 +42,7 @@ func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token 
 			return cached
 		}
 	}
-	u.previewQueue = append(u.previewQueue, previewJob{ctx, id, source, name, token})
+	u.previewQueue = append(u.previewQueue, previewJob{ctx, id, name, token, load})
 	if u.previewDone == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
@@ -51,7 +54,11 @@ func (u *timelapseUploads) preview(ctx context.Context, id, source, name, token 
 
 // previewForReply gives the hosted image a bounded chance to reach the first reply.
 func (u *timelapseUploads) previewForReply(ctx, waitCtx context.Context, id, source, name, token string) cloudPreview {
-	preview := u.preview(ctx, id, source, name, token)
+	return u.previewForReplyWithLoader(ctx, waitCtx, id, name, token, u.localPreview(source))
+}
+
+func (u *timelapseUploads) previewForReplyWithLoader(ctx, waitCtx context.Context, id, name, token string, load func(context.Context) []byte) cloudPreview {
+	preview := u.queuePreview(ctx, id, name, token, load)
 	if preview.URL != "" || !safeUploadText(token, 8192) {
 		return preview
 	}
@@ -80,7 +87,7 @@ func (u *timelapseUploads) runPreviews(ctx context.Context, done chan struct{}, 
 		if job.ctx.Err() == nil {
 			requestCtx, cancel := context.WithTimeout(job.ctx, 15*time.Second)
 			stopRequest := context.AfterFunc(ctx, cancel)
-			result = u.uploadPreview(requestCtx, job.id, job.source, job.name, job.token)
+			result = u.uploadPreview(requestCtx, job.id, job.name, job.token, job.load)
 			stopRequest()
 			cancel()
 		}
@@ -120,25 +127,59 @@ func (u *timelapseUploads) previewMatches(id, supplied string) bool {
 	return id == supplied || (supplied != "" && u.previews[id].ID == supplied)
 }
 
-func (u *timelapseUploads) uploadPreview(ctx context.Context, id, source, name, token string) cloudPreview {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+const maxPreviewBytes = 2 * 1024 * 1024
+
+func cloudPreviewPNG(data []byte) []byte {
+	if len(data) > maxPreviewBytes {
+		return nil
+	}
+	if bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+		return data
+	}
+
+	// Bound decoded memory before converting native timelapse JPEG covers.
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 1<<20 {
+		return nil
+	}
+	cover, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
-		return cloudPreview{}
+		return nil
 	}
-	local := *u.local
-	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := local.Do(req)
-	if err != nil {
-		return cloudPreview{}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, cover); err != nil || encoded.Len() > maxPreviewBytes {
+		return nil
 	}
-	const limit = 2 * 1024 * 1024
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > limit {
-		resp.Body.Close()
-		return cloudPreview{}
+	return encoded.Bytes()
+}
+
+func (u *timelapseUploads) localPreview(source string) func(context.Context) []byte {
+	return func(ctx context.Context) []byte {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+		if err != nil {
+			return nil
+		}
+		local := *u.local
+		local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		resp, err := local.Do(req)
+		if err != nil {
+			return nil
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.ContentLength > maxPreviewBytes {
+			return nil
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxPreviewBytes+1))
+		if err != nil {
+			return nil
+		}
+		return data
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	resp.Body.Close()
-	if err != nil || len(data) > limit || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+}
+
+func (u *timelapseUploads) uploadPreview(ctx context.Context, id, name, token string, load func(context.Context) []byte) cloudPreview {
+	data := cloudPreviewPNG(load(ctx))
+	if len(data) == 0 {
 		return cloudPreview{}
 	}
 	model := u.cfg.ModelCode()
@@ -156,7 +197,7 @@ func (u *timelapseUploads) uploadPreview(ctx context.Context, id, source, name, 
 	if u.cfg.Cloud.Region == "cn" {
 		host = "api.crealitycloud.cn"
 	}
-	req, err = http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/api/cxy/v2/device/user/localPrint", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/api/cxy/v2/device/user/localPrint", bytes.NewReader(body))
 	if err != nil {
 		return cloudPreview{}
 	}
@@ -205,7 +246,7 @@ func (u *timelapseUploads) uploadPreview(ctx context.Context, id, source, name, 
 		return cloudPreview{}
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	resp, err = u.cloud.Do(req)
+	resp, err := u.cloud.Do(req)
 	if err != nil {
 		return cloudPreview{}
 	}

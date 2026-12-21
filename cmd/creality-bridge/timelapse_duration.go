@@ -16,11 +16,27 @@ func (m *moonraker) timelapseDuration(ctx context.Context, root, name string, si
 		return 0
 	}
 
-	var movie bool
-	for offset, end, boxes := int64(0), size, 0; end-offset >= 8 && boxes < 32; boxes++ {
+	read := func(offset int64, dst []byte) bool {
+		return m.readMediaRange(ctx, endpoint, size, offset, dst)
+	}
+	start, end := findMP4Box(read, 0, size, "moov")
+	start, end = findMP4Box(read, start, end, "mvhd")
+	if end-start < 20 {
+		return 0
+	}
+	payload := make([]byte, min(end-start, 32))
+	if !read(start, payload) {
+		return 0
+	}
+	return movieHeaderSeconds(payload)
+}
+
+// findMP4Box returns the payload bounds of a direct child box.
+func findMP4Box(read func(int64, []byte) bool, offset, end int64, name string) (int64, int64) {
+	for boxes := 0; end-offset >= 8 && boxes < 32; boxes++ {
 		var header [8]byte
-		if !m.readMediaRange(ctx, endpoint, size, offset, header[:]) {
-			return 0
+		if !read(offset, header[:]) {
+			break
 		}
 		length := uint64(binary.BigEndian.Uint32(header[:4]))
 		headerSize := int64(len(header))
@@ -29,36 +45,21 @@ func (m *moonraker) timelapseDuration(ctx context.Context, root, name string, si
 			length = uint64(end - offset)
 		case 1:
 			var extended [8]byte
-			if end-offset < 16 || !m.readMediaRange(ctx, endpoint, size, offset+8, extended[:]) {
-				return 0
+			if end-offset < 16 || !read(offset+8, extended[:]) {
+				return 0, 0
 			}
 			length = binary.BigEndian.Uint64(extended[:])
 			headerSize += int64(len(extended))
 		}
 		if length < uint64(headerSize) || length > uint64(end-offset) {
-			return 0
+			break
 		}
-
-		switch string(header[4:]) {
-		case "moov":
-			if !movie {
-				movie = true
-				end = offset + int64(length)
-				offset += headerSize
-				continue
-			}
-		case "mvhd":
-			if movie {
-				payload := make([]byte, min(int64(length)-headerSize, 32))
-				if len(payload) < 20 || !m.readMediaRange(ctx, endpoint, size, offset+headerSize, payload) {
-					return 0
-				}
-				return movieHeaderSeconds(payload)
-			}
+		if string(header[4:]) == name {
+			return offset + headerSize, offset + int64(length)
 		}
 		offset += int64(length)
 	}
-	return 0
+	return 0, 0
 }
 
 func movieHeaderSeconds(payload []byte) int {
