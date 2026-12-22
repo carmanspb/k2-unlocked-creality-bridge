@@ -242,6 +242,8 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 	} else if len(fields) != 3 {
 		return false
 	}
+	d.backend.timelapseMu.Lock()
+	defer d.backend.timelapseMu.Unlock()
 	files, valid := d.timelapseFiles(ctx)
 	if !valid {
 		return false

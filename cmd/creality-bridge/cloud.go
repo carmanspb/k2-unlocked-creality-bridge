@@ -110,7 +110,17 @@ func serveCloud(ctx context.Context, cfg registration.Config, backend *moonraker
 	}
 	if cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
 		dispatcher.uploader = newTimelapseUploads(cfg, token, backend.client, logger)
-		defer dispatcher.uploader.close()
+		backend.timelapseMu.Lock()
+		backend.timelapseUploader = dispatcher.uploader
+		backend.timelapseMu.Unlock()
+		defer func() {
+			dispatcher.uploader.close()
+			backend.timelapseMu.Lock()
+			if backend.timelapseUploader == dispatcher.uploader {
+				backend.timelapseUploader = nil
+			}
+			backend.timelapseMu.Unlock()
+		}()
 	}
 
 	delay := 5 * time.Second
@@ -414,6 +424,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		}
+		if err == nil {
+			backend.reportCFSReadback(ctx, attrs)
+		}
 		if lan := backend.lan.Load(); lan != nil {
 			lan.mu.Lock()
 			lan.cloud = true
@@ -424,6 +437,8 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		delete(telemetry, "_lanRemaining")
 		delete(telemetry, "_lanTotalLayer")
+		delete(telemetry, "_lanHomedAxes")
+		reportCloudCFSError(attrs, lastAttributes)
 		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls
@@ -508,6 +523,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
 		interval := statusInterval
+		if backend.cfsReadback.active() {
+			interval = min(interval, time.Second)
+		}
 		if lan := backend.lan.Load(); lan != nil {
 			interval = lan.statusInterval(interval)
 		}

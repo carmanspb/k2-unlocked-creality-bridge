@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -314,7 +316,17 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			phase := 0
+			if req.Method == "set" && len(req.Params) == 1 && req.Params["feedInOrOut"] != nil {
+				phase, _ = lanFilamentCommand(req.Params["feedInOrOut"])
+				if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
+					return
+				}
+			}
 			reply := l.request(ctx, req, &printMatch)
+			if phase != 0 && reply["err"] != nil {
+				reply["feedState"] = l.filamentReadback()
+			}
 			if reply != nil && write(reply) != nil {
 				return
 			}
@@ -334,31 +346,32 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func lanFailure(code int, message string) map[string]any {
+	return map[string]any{"err": map[string]any{"errcode": code, "key": 0, "value": message}}
+}
+
 func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *lanPrintMatch) map[string]any {
-	failure := func(code int, message string) map[string]any {
-		return map[string]any{"err": map[string]any{"errcode": code, "key": 0, "value": message}}
-	}
 	switch req.Method {
 	case "get":
 		reply := make(map[string]any)
 		if string(req.Params["reqGcodeFile"]) == "1" || string(req.Params["reqGcodeList"]) == "1" {
 			files, err := l.listFiles(ctx)
 			if err != nil {
-				return failure(503, "Moonraker file listing unavailable")
+				return lanFailure(503, "Moonraker file listing unavailable")
 			}
 			reply["retGcodeFileInfo2"] = files
 		}
 		if string(req.Params["reqHistory"]) == "1" {
 			records, err := l.history(ctx)
 			if err != nil {
-				return failure(503, "Moonraker print history unavailable")
+				return lanFailure(503, "Moonraker print history unavailable")
 			}
 			reply["historyList"] = records
 		}
 		if string(req.Params["reqElapseVideoList"]) == "1" {
 			clips, ok := l.listTimelapses(ctx)
 			if !ok {
-				return failure(503, "Moonraker timelapse listing unavailable")
+				return lanFailure(503, "Moonraker timelapse listing unavailable")
 			}
 			reply["elapseVideoList"] = clips
 		}
@@ -376,18 +389,36 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 		return nil
 	case "set":
 		if l.cfg.LAN.ReadOnly {
-			return failure(403, "LAN printer controls are disabled")
+			if len(req.Params) == 1 && req.Params["refreshBox"] != nil {
+				return rfidLANReply(-1, "LAN printer controls are disabled")
+			}
+			return lanFailure(403, "LAN printer controls are disabled")
 		}
 		if len(req.Params) == 1 {
 			for key, raw := range req.Params {
 				switch key {
-				case "pause", "stop", "opGcodeFile", "colorMatch", "multiColorPrint":
+				case "ctrlVideoFiles":
+					return l.removeTimelapse(ctx, raw)
+				case "deleteHistory":
+					return l.removeHistory(ctx, raw)
+				case "feedInOrOut":
+					return l.startFilament(ctx, raw)
+				case "refreshBox":
+					return l.startRFIDRefresh(ctx, raw)
+				case "opGcodeFile":
+					var command string
+					if json.Unmarshal(raw, &command) == nil {
+						if filename, deleteFile := strings.CutPrefix(command, "deleteprt:"); deleteFile {
+							return l.removeLocalFile(ctx, filename)
+						}
+					}
+				case "pause", "stop", "colorMatch", "multiColorPrint":
 				default:
 					if l.control(ctx, key, raw) {
-						l.requestStatusRefresh(key == "feedInOrOut")
+						l.requestStatusRefresh(false)
 						return nil
 					}
-					return failure(400, "LAN control rejected or unsupported by this backend")
+					return lanFailure(400, "LAN control rejected or unsupported by this backend")
 				}
 			}
 		}
@@ -403,39 +434,39 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 			match, ok := decodeLANPrintMatch(req.Params["colorMatch"])
 			*printMatch = match
 			if !ok {
-				return failure(400, "Invalid CFS tool-to-slot assignment")
+				return lanFailure(400, "Invalid CFS tool-to-slot assignment")
 			}
 			return nil
 		case len(req.Params) == 1 && req.Params["multiColorPrint"] != nil:
 			match := *printMatch
 			*printMatch = lanPrintMatch{}
 			if !match.matchesStart(req.Params["multiColorPrint"]) {
-				return failure(400, "Multicolor print requires matching CFS assignments and calibration disabled")
+				return lanFailure(400, "Multicolor print requires matching CFS assignments and calibration disabled")
 			}
 			err = l.backend.startMappedPrint(ctx, match.file, match.assignments, true)
 		case len(req.Params) == 1 || (len(req.Params) == 2 && string(req.Params["enableSelfTest"]) == "0"):
 			if len(req.Params) == 1 && req.Params["opGcodeFile"] == nil {
-				return failure(400, "Unsupported LAN command")
+				return lanFailure(400, "Unsupported LAN command")
 			}
 			var command string
 			_ = json.Unmarshal(req.Params["opGcodeFile"], &command)
 			filename, valid := strings.CutPrefix(command, "printprt:")
 			file := lanPrintFile(filename)
 			if !valid || file == "" {
-				return failure(400, "Unsupported LAN command or invalid print path")
+				return lanFailure(400, "Unsupported LAN command or invalid print path")
 			}
 			*printMatch = lanPrintMatch{}
 			err = l.backend.startPrint(ctx, file, nil)
 		default:
-			return failure(400, "Unsupported LAN command or print option")
+			return lanFailure(400, "Unsupported LAN command or print option")
 		}
 		if err != nil {
-			return failure(503, "Moonraker did not accept the print command")
+			return lanFailure(503, "Moonraker did not accept the print command")
 		}
 		l.requestStatusRefresh(false)
 		return nil
 	default:
-		return failure(400, "Unsupported LAN request")
+		return lanFailure(400, "Unsupported LAN request")
 	}
 }
 
@@ -470,6 +501,24 @@ func (l *lanService) listFiles(ctx context.Context) ([]map[string]any, error) {
 		}
 	}
 	return reply, nil
+}
+
+func (l *lanService) removeLocalFile(ctx context.Context, filename string) map[string]any {
+	name := lanPrintFile(filename)
+	if name == "" {
+		return lanFailure(400, "Invalid LAN G-code path")
+	}
+	if !l.backend.canDeleteGcodes(ctx, []string{name}) {
+		return lanFailure(403, "G-code is unavailable, read-only, or in use")
+	}
+	if !l.backend.deleteFile(ctx, "gcodes", name) {
+		return lanFailure(503, "Moonraker did not accept the G-code removal")
+	}
+	files, err := l.listFiles(ctx)
+	if err != nil {
+		return lanFailure(503, "G-code removed but Moonraker's updated list is unavailable")
+	}
+	return map[string]any{"retGcodeFileInfo2": files}
 }
 
 type lanTimelapseCover struct {
@@ -541,6 +590,7 @@ func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool
 		}
 		reply = append(reply, map[string]any{
 			"id": mediaRecordID(root, file.gcodeFile), "video": file.Path,
+			"videoname": path.Base(file.Path), "size": file.Size,
 			"name": gcodeRoot + name, "starttime": start, "duration": duration,
 		})
 	}
@@ -548,6 +598,52 @@ func (l *lanService) listTimelapses(ctx context.Context) ([]map[string]any, bool
 	l.covers = covers
 	l.mu.Unlock()
 	return reply, true
+}
+
+func (l *lanService) removeTimelapse(ctx context.Context, raw json.RawMessage) map[string]any {
+	root := l.cfg.Printer.TimelapseRoot
+	fields, valid := rpcObject(json.NewDecoder(bytes.NewReader(raw)))
+	var file string
+	if !valid || len(fields) != 3 || string(fields["cmd"]) != `"remove"` || string(fields["printId"]) != `""` ||
+		json.Unmarshal(fields["file"], &file) != nil || !relativeFile(file) || !strings.EqualFold(path.Ext(file), ".mp4") {
+		return lanFailure(400, "Invalid LAN timelapse removal request")
+	}
+	if root == "" {
+		return lanFailure(404, "Timelapse storage is unavailable")
+	}
+	l.backend.timelapseMu.Lock()
+	defer l.backend.timelapseMu.Unlock()
+	files, ok := (&rpcDispatcher{cfg: l.cfg, backend: l.backend}).timelapseFiles(ctx)
+	if !ok {
+		return lanFailure(503, "Moonraker timelapse listing unavailable")
+	}
+	for _, clip := range files {
+		if clip.Path != file {
+			continue
+		}
+		if !strings.Contains(clip.Permissions, "w") {
+			return lanFailure(403, "Timelapse is read-only")
+		}
+		uploader := l.backend.timelapseUploader
+		localID := mediaRecordID(root, clip.gcodeFile)
+		if uploader != nil && uploader.uploading(localID) {
+			return lanFailure(409, "Timelapse is uploading to Creality Cloud")
+		}
+		if !l.backend.deleteFile(ctx, root, clip.Path) {
+			return lanFailure(503, "Moonraker did not accept the timelapse removal")
+		}
+		if uploader != nil {
+			uploader.forget(localID)
+		}
+		// Creality Print clears the selection immediately and updates the
+		// visible rows from elapseVideoList, including an empty list.
+		clips, ok := l.listTimelapses(ctx)
+		if !ok {
+			return lanFailure(503, "Timelapse removed but Moonraker's updated list is unavailable")
+		}
+		return map[string]any{"elapseVideoList": clips}
+	}
+	return lanFailure(404, "Timelapse is no longer listed")
 }
 
 func (l *lanService) signalStatusLocked() {
@@ -575,7 +671,7 @@ func (l *lanService) sampleAndWatch(ctx context.Context) (map[string]any, uint64
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	interval := printerStatusInterval
-	if l.refreshPending || time.Now().Before(l.fastUntil) {
+	if l.refreshPending || time.Now().Before(l.fastUntil) || (l.backend != nil && l.backend.cfsReadback.active()) {
 		interval = time.Second
 	}
 	if !l.cloud && time.Since(l.sampled) >= interval {
@@ -592,6 +688,9 @@ func (l *lanService) sampleAndWatch(ctx context.Context) (map[string]any, uint64
 			chamber = configuredChamber(l.limits, profile.Heaters["chamber"])
 		}
 		attrs, telemetry, err := snapshot(ctx, l.backend, chamber, controls)
+		if err == nil {
+			l.backend.reportCFSReadback(ctx, attrs)
+		}
 		l.recordStatus(chamber, attrs, telemetry, err)
 	}
 	if l.updates == nil {
@@ -639,10 +738,19 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 	if state == 1 || state == 5 {
 		deviceState = 1
 	}
+	homed := telemetry["_lanHomedAxes"]
 	frame := map[string]any{
-		"connect": 1, "state": state, "deviceState": deviceState, "printFileName": attrs["print"],
+		"feedState": 0,
+		"autohome":  fmt.Sprintf("X:%d Y:%d Z:%d", homed&1, (homed>>1)&1, (homed>>2)&1),
+		"connect":   1, "state": state, "deviceState": deviceState, "printFileName": attrs["print"],
 		"printProgress": telemetry["printProgress"], "printJobTime": telemetry["printJobTime"],
 		"printLeftTime": telemetry["_lanRemaining"], "layer": 0, "TotalLayer": telemetry["_lanTotalLayer"],
+	}
+	cfsError, _ := attrs["_cfsOperationError"].(string)
+	if code, ok := attrs["_lanRFIDResult"].(int); ok {
+		maps.Copy(frame, rfidLANReply(code, cfsError))
+	} else if cfsError != "" {
+		frame["err"] = lanFailure(409, cfsError)["err"]
 	}
 	if layer, ok := attrs["layer"]; ok {
 		frame["layer"] = layer
@@ -665,7 +773,7 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 	if len(boxConfig) != 0 {
 		frame["boxConfig"] = boxConfig
 	}
-	for _, key := range []string{"cfsConnect", "curPosition", "feedState", "feedStateProgress", "feedStateTemp2"} {
+	for _, key := range []string{"cfsConnect", "curPosition", "materialDetector1", "feedState", "feedStateProgress", "feedStateTemp2"} {
 		if value, ok := attrs[key]; ok {
 			frame[key] = value
 		}
@@ -741,6 +849,12 @@ func addLANMaterialDetails(slot, port map[string]any) {
 	} {
 		if value, ok := port[source]; ok {
 			slot[target] = value
+		}
+	}
+	if selected, ok := port["selected"].(bool); ok {
+		slot["selected"] = 0
+		if selected {
+			slot["selected"] = 1
 		}
 	}
 	// The detailed panel reads color.length and uses percent as an SVG radius.

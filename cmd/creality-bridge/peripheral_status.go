@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strings"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
@@ -62,6 +63,16 @@ func (p backendProfile) queryPeripherals(objects url.Values) peripheralObjects {
 }
 
 func reportPeripherals(status map[string]json.RawMessage, pins peripheralObjects, attrs map[string]any, telemetry map[string]int) {
+	var toolhead struct {
+		HomedAxes string `json:"homed_axes"`
+	}
+	if json.Unmarshal(status["toolhead"], &toolhead) == nil {
+		for i, axis := range "xyz" {
+			if strings.ContainsRune(toolhead.HomedAxes, axis) {
+				telemetry["_lanHomedAxes"] |= 1 << i
+			}
+		}
+	}
 	var motion struct {
 		Position []*float64 `json:"gcode_position"`
 	}

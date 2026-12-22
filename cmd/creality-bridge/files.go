@@ -39,7 +39,11 @@ type gcodeMetadata struct {
 }
 
 func (m *moonraker) fileQuery(ctx context.Context, endpoint string, query url.Values, result any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.baseURL+endpoint+"?"+query.Encode(), nil)
+	return m.fileRequest(ctx, http.MethodGet, endpoint, query, result)
+}
+
+func (m *moonraker) fileRequest(ctx context.Context, method, endpoint string, query url.Values, result any) error {
+	req, err := http.NewRequestWithContext(ctx, method, m.baseURL+endpoint+"?"+query.Encode(), nil)
 	if err != nil {
 		return err
 	}
@@ -100,18 +104,7 @@ func (d *rpcDispatcher) deleteGcodes(ctx context.Context, targets []json.RawMess
 		names = append(names, name)
 		seen[name] = true
 	}
-	files, err := d.backend.gcodeCatalog(ctx)
-	if err != nil {
-		return false
-	}
-	for _, name := range names {
-		if !slices.ContainsFunc(files, func(file gcodeFile) bool {
-			return file.Path == name && strings.Contains(file.Permissions, "w")
-		}) {
-			return false
-		}
-	}
-	if !d.backend.canMutateGcodes(ctx, names) {
+	if !d.backend.canDeleteGcodes(ctx, names) {
 		return false
 	}
 	for _, name := range names {
@@ -124,6 +117,21 @@ func (d *rpcDispatcher) deleteGcodes(ctx context.Context, targets []json.RawMess
 		}
 	}
 	return true
+}
+
+func (m *moonraker) canDeleteGcodes(ctx context.Context, names []string) bool {
+	files, err := m.gcodeCatalog(ctx)
+	if err != nil {
+		return false
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(files, func(file gcodeFile) bool {
+			return file.Path == name && strings.Contains(file.Permissions, "w")
+		}) {
+			return false
+		}
+	}
+	return m.canMutateGcodes(ctx, names)
 }
 
 func (m *moonraker) canMutateGcodes(ctx context.Context, names []string) bool {

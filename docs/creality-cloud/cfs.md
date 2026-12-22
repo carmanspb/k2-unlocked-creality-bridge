@@ -173,7 +173,7 @@ The bridge includes the native material profile's `cBrandName` and `name` when a
 
 In a feed request, an omitted `cId` selects the external spool holder. An omitted or zero `feedStateTemp2` leaves the target temperature to the native filament API. A supplied slot or temperature must still pass validation.
 
-With native CFS status enabled, a running Moonraker load or change reports `feedState:1`, and a running unload reports `feedState:11`. The bridge reports `0` when the operation ends. Check the selected slot to confirm the result.
+The bridge tracks accepted Cloud and LAN operations against the same Klipper request ID. A feed or retract publishes activity even if it finishes before the first poll. A successful feed reports `feedState:3` and a successful retract reports `feedState:14`. Failed requests report `feedState:0` and an error. The selected slot and `materialDetector1` reflect the actual loaded slot and printhead sensor.
 
 When the backend provides an explicit operation percentage and target, the bridge also publishes `feedStateProgress` and `feedStateTemp2`. A native step's travelled distance describes that step, so the bridge leaves the overall percentage absent when the backend reports only step-level progress.
 

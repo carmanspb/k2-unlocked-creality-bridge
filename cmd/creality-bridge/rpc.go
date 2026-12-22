@@ -100,7 +100,11 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	if d.video != nil && d.video.recognizes(params) {
 		reply = d.video.command(params)
 	} else {
-		reply = controlReply(d.control(ctx, params))
+		accepted := d.control(ctx, params)
+		if accepted {
+			d.requestStatusReadback()
+		}
+		reply = controlReply(accepted)
 	}
 	return remember(reply, nil)
 }

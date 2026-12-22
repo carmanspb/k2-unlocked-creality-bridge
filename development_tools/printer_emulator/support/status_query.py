@@ -36,6 +36,9 @@ def valid_status_query(params):
             if (not isinstance(fields,str) or not fields or fields != ','.join(sorted(set(fields.split(','))))
                     or not set(fields.split(',')) <= {'fan0_min','fan1_min','fan2_min'}):return False
             continue
+        if name == 'toolhead':
+            if fields != 'homed_axes':return False
+            continue
         if name == 'gcode_move':
             if fields not in ('speed_factor,gcode_position','extrude_factor',
                               'speed_factor,gcode_position,extrude_factor',
@@ -50,8 +53,8 @@ def valid_status_query(params):
         if name == 'box':
             if fields not in ('cloud_cfs_settings', CFS_FIELDS, STOCK_FIELDS, AUTO_FIELDS, CFS_SETTINGS_QUERY, CFS_PRINT_FIELDS,
                               CFS_FIELDS+',runout_swap_enabled', CFS_FIELDS+',runout_swap_enabled,operation',
-                              CFS_FIELDS+',runout_swap_enabled,operation,cloud_cfs_settings', CFS_RFID_FIELDS,
-                              CFS_FIELDS+',runout_swap_enabled,operation,'+CFS_RFID_FIELDS, AUTO_FIELDS+',runout_swap_enabled',
+                              CFS_FIELDS+',runout_swap_enabled,operation,filament_detected,cloud_cfs_settings', CFS_RFID_FIELDS,
+                              CFS_FIELDS+',runout_swap_enabled,operation,filament_detected,'+CFS_RFID_FIELDS, AUTO_FIELDS+',runout_swap_enabled',
                               CFS_FIELDS+',runout_swap_enabled,print_mapping_version,print_info'):
                 return False
             continue

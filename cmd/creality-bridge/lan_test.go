@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,12 +60,77 @@ func TestLANReadOnlyRejectsMutations(t *testing.T) {
 	}
 	for _, params := range []map[string]json.RawMessage{
 		{"pause": json.RawMessage("1")},
+		{"opGcodeFile": json.RawMessage(`"deleteprt:/mnt/UDISK/printer_data/gcodes/sample.gcode"`)},
+		{"deleteHistory": json.RawMessage(`["000001"]`)},
+		{"ctrlVideoFiles": json.RawMessage(`{"cmd":"remove","printId":"","file":"sample.mp4"}`)},
 		{"opGcodeFile": json.RawMessage(`"printprt:/mnt/UDISK/printer_data/gcodes/sample.gcode"`)},
 	} {
 		reply := service.request(context.Background(), lanRequest{Method: "set", Params: params}, &lanPrintMatch{})
 		if failure, ok := reply["err"].(map[string]any); !ok || failure["errcode"] != 403 {
 			t.Fatalf("read-only control returned %+v", reply)
 		}
+	}
+}
+
+func TestLANRejectsInvalidTimelapseRemoval(t *testing.T) {
+	service := &lanService{cfg: registration.Config{
+		Printer: registration.PrinterConfig{TimelapseRoot: "timelapse"},
+	}}
+	for _, body := range []string{
+		`{"cmd":"remove","printId":"","file":"../other.mp4"}`,
+		`{"cmd":"remove","printId":"","file":"fixture.gcode"}`,
+		`{"cmd":"remove","printId":"cloud-id","file":"fixture.mp4"}`,
+		`{"cmd":"upload","printId":"","file":"fixture.mp4"}`,
+	} {
+		reply := service.request(context.Background(), lanRequest{Method: "set", Params: map[string]json.RawMessage{
+			"ctrlVideoFiles": json.RawMessage(body),
+		}}, &lanPrintMatch{})
+		if failure, ok := reply["err"].(map[string]any); !ok || failure["errcode"] != 400 {
+			t.Fatalf("invalid removal %s returned %+v", body, reply)
+		}
+	}
+}
+
+func TestLANTimelapseRemovalWaitsForCloudUpload(t *testing.T) {
+	const root = "timelapse"
+	clip := gcodeFile{Path: "fixture.mp4", Size: 1024, Modified: 1700000000, Permissions: "rw"}
+	var removed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list":
+			files := []gcodeFile{}
+			if !removed.Load() {
+				files = append(files, clip)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": files})
+		case r.Method == http.MethodDelete && r.URL.Path == "/server/files/timelapse/fixture.mp4":
+			removed.Store(true)
+			_, _ = io.WriteString(w, `{"result":{"action":"delete_file","item":{"root":"timelapse","path":"fixture.mp4"}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	backend.timelapseUploader = &timelapseUploads{activeClip: mediaRecordID(root, clip), done: done}
+	service := &lanService{backend: backend, cfg: registration.Config{
+		Printer: registration.PrinterConfig{TimelapseRoot: root},
+	}}
+	request := lanRequest{Method: "set", Params: map[string]json.RawMessage{
+		"ctrlVideoFiles": json.RawMessage(`{"cmd":"remove","printId":"","file":"fixture.mp4"}`),
+	}}
+	reply := service.request(t.Context(), request, &lanPrintMatch{})
+	if failure, ok := reply["err"].(map[string]any); !ok || failure["errcode"] != 409 || removed.Load() {
+		t.Fatalf("deletion during upload returned %+v, removed=%v", reply, removed.Load())
+	}
+	close(done)
+	reply = service.request(t.Context(), request, &lanPrintMatch{})
+	if _, ok := reply["elapseVideoList"]; !ok || !removed.Load() {
+		t.Fatalf("deletion after upload returned %+v, removed=%v", reply, removed.Load())
 	}
 }
 
@@ -94,6 +160,48 @@ func TestLANEmptyCFSSlotHasDetailViewFields(t *testing.T) {
 	}
 	if _, ok := slot["color"]; ok {
 		t.Fatal("LAN formatting mutated the shared inventory")
+	}
+}
+
+func TestLANShowsLoadedFilament(t *testing.T) {
+	for _, check := range []struct {
+		name    string
+		loaded  int
+		wantBox int
+	}{
+		{"CFS slot", 0, 0},
+		{"external spool", 16, 1},
+		{"no loaded filament", -1, -1},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			refill := false
+			native := nativeCFS{
+				Version: 1, Revision: 6, DataReady: true, DriverReady: true,
+				Refill: &refill, LoadedSlot: &check.loaded,
+				Boxes: []nativeCFSBox{{Address: 1, Online: true, Slots: []int{0, 1, 2, 3}}},
+			}
+			for _, index := range []int{0, 1, 2, 3, 16} {
+				native.Slots = append(native.Slots, nativeCFSSlot{Index: &index, External: index == 16})
+			}
+			inventory, err := native.inventory("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			inventory["boxsInfo"] = native.legacyBoxes(inventory["cfsList"].([]map[string]any))
+			wire := lanStatus(inventory, nil, nil)["boxsInfo"].(map[string]any)
+			boxes := wire["materialBoxs"].([]map[string]any)
+			for i, box := range boxes {
+				for j, slot := range box["materials"].([]map[string]any) {
+					want := 0
+					if i == check.wantBox && j == 0 {
+						want = 1
+					}
+					if slot["selected"] != want {
+						t.Fatalf("box %d slot %d selected = %v, want %d", i, j, slot["selected"], want)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -280,7 +388,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	assertEqualJSON(fixture["unsupportedReply"], read())
 	send("init")
 	idle := read()
-	for _, key := range []string{`"deviceState":0`, `"nozzleTemp":`, `"targetBedTemp0":`, `"modelFanPct":`, `"lightSw":`, `"boxsInfo":`} {
+	for _, key := range []string{`"autohome":"X:0 Y:0 Z:0"`, `"deviceState":0`, `"nozzleTemp":`, `"targetBedTemp0":`, `"modelFanPct":`, `"lightSw":`, `"boxsInfo":`} {
 		if !bytes.Contains(idle, []byte(key)) {
 			t.Fatalf("idle status missing %s: %s", key, idle)
 		}
@@ -291,42 +399,107 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	if thumbnail := fetch("/downloads/humbnail/lan-Zml4dHVyZV9jdWJlLmdjb2Rl.png", 200); !bytes.HasPrefix(thumbnail, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("invalid LAN thumbnail")
 	}
-	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"method":"get","params":{"reqElapseVideoList":1}}`)); err != nil {
-		t.Fatal(err)
-	}
-	if reply := read(); !bytes.Contains(reply, []byte(`"elapseVideoList":[{`)) ||
-		!bytes.Contains(reply, []byte(`"video":`)) {
-		t.Fatalf("timelapse catalog missing entries: %s", reply)
+	send("timelapseCatalog")
+	catalog := read()
+	if !bytes.Contains(catalog, []byte(`"video":"fixture_timelapse.mp4"`)) ||
+		!bytes.Contains(catalog, []byte(`"videoname":"fixture_timelapse.mp4"`)) ||
+		!bytes.Contains(catalog, []byte(`"size":45570`)) {
+		t.Fatalf("timelapse catalog missing video metadata: %s", catalog)
 	}
 	if thumbnail := fetch("/downloads/humbnail/fixture_cube.png", 200); !bytes.HasPrefix(thumbnail, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("invalid LAN timelapse thumbnail")
 	}
-	expectControl := func(name, want string) {
+	cloud := &rpcDispatcher{backend: backend, cfg: cfg}
+	cloud.cfg.Printer.MediaBaseURL = httpServer.URL
+	cloudCatalog := func() []byte {
+		return cloud.timelapsePage(ctx, map[string]json.RawMessage{
+			"getElapseInfor": json.RawMessage("1"), "pageNo": json.RawMessage("1"),
+		})
+	}
+	if reply := cloudCatalog(); !bytes.Contains(reply, []byte(`"totalPrint":1`)) {
+		t.Fatalf("Cloud timelapse catalog did not contain the LAN clip: %s", reply)
+	}
+	send("deleteTimelapse")
+	assertEqualJSON([]byte(`{"elapseVideoList":[]}`), read())
+	if reply := cloudCatalog(); !bytes.Contains(reply, []byte(`"totalPrint":0`)) {
+		t.Fatalf("Cloud timelapse catalog still contains the deleted clip: %s", reply)
+	}
+	send("timelapseCatalog")
+	assertEqualJSON([]byte(`{"elapseVideoList":[]}`), read())
+	fetch("/downloads/video/fixture_timelapse.mp4", http.StatusNotFound)
+	expectControl := func(name, want string) []byte {
 		t.Helper()
 		send(name)
 		for range 5 {
 			reply := read()
 			if bytes.Contains(reply, []byte(want)) {
-				return
+				return reply
 			}
 			if bytes.Contains(reply, []byte(`"err"`)) {
 				t.Fatalf("%s rejected: %s", name, reply)
 			}
 		}
 		t.Fatalf("%s did not update %s", name, want)
+		return nil
 	}
 	expectControl("invalidHeat", `"errcode":400`)
 	expectControl("heatNozzle", `"targetNozzleTemp":205`)
 	expectControl("heatBed", `"targetBedTemp0":60`)
 	expectControl("heatChamber", `"targetBoxTemp":40`)
 	expectControl("light", `"lightSw":1`)
-	expectControl("home", `"curPosition":"X:0.00 Y:0.00`)
+	expectControl("home", `"autohome":"X:1 Y:1 Z:0"`)
 	expectControl("move", `"curPosition":"X:10.00 Y:0.00`)
+	expectControl("homeZ", `"autohome":"X:1 Y:1 Z:1"`)
+	expectControl("deleteMissingHistory", `"errcode":400`)
+	expectControl("history", `"id":"000002"`)
+	reply := expectControl("deleteHistory", `"id":"000001"`)
+	if bytes.Contains(reply, []byte(`"id":"000002"`)) {
+		t.Fatalf("history still contains the removed job: %s", reply)
+	}
+	reply = expectControl("deleteGcode", `"retGcodeFileInfo2"`)
+	if bytes.Contains(reply, []byte(`fixture_benchy.gcode`)) ||
+		!bytes.Contains(reply, []byte(`fixture_cube.gcode`)) {
+		t.Fatalf("unexpected catalog after G-code removal: %s", reply)
+	}
+	expectControl("history", `"id":"000001"`)
 	if profile == "k2-unlocked" {
 		expectControl("editMaterial", "#01234AB")
-		expectControl("loadFilament", `"feedState":1`)
+		if reply := expectControl("refreshRFID", `"cmd":"refreshBox"`); !bytes.Contains(reply, []byte(`"code":0`)) {
+			t.Fatalf("RFID refresh did not complete: %s", reply)
+		}
+		expectControl("retractFilament", `"feedState":11`)
+		for _, outcome := range []struct {
+			command, phase, indicator string
+		}{
+			{"", `"feedState":0`, "The selected slot is no longer loaded"},
+			{"loadFilament", `"feedState":1`, ""},
+			{"", `"feedState":3`, `"materialDetector1":0`},
+			{"retractFilament", `"feedState":11`, ""},
+			{"", `"feedState":14`, `"materialDetector1":1`},
+		} {
+			if outcome.command != "" {
+				expectControl(outcome.command, outcome.phase)
+				continue
+			}
+			for {
+				reply := read()
+				if bytes.Contains(reply, []byte(outcome.phase)) {
+					if !bytes.Contains(reply, []byte(outcome.indicator)) {
+						t.Fatalf("unexpected filament result: %s", reply)
+					}
+					break
+				}
+			}
+		}
 	} else {
-		expectControl("loadFilament", `"errcode":400`)
+		if reply := expectControl("refreshRFID", `"cmd":"refreshBox"`); !bytes.Contains(reply, []byte(`"code":-1`)) {
+			t.Fatalf("rejected RFID refresh did not clear the scanner: %s", reply)
+		}
+		expectControl("loadFilament", `"feedState":1`)
+		reply := read()
+		if !bytes.Contains(reply, []byte(`"errcode":400`)) || !bytes.Contains(reply, []byte(`"feedState":0`)) {
+			t.Fatalf("rejected filament request left the spinner active: %s", reply)
+		}
 	}
 	upload := func(partName string, status int, complete bool) {
 		t.Helper()
@@ -369,6 +542,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		}
 		if transition.command == "start" || transition.command == "pause" {
 			expectControl("move", `"errcode":400`)
+			expectControl("deleteActiveGcode", `"errcode":403`)
 		}
 	}
 	_ = cmd.Process.Kill()
