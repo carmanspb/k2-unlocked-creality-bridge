@@ -611,6 +611,8 @@ func (l *lanService) removeTimelapse(ctx context.Context, raw json.RawMessage) m
 	if root == "" {
 		return lanFailure(404, "Timelapse storage is unavailable")
 	}
+	l.backend.timelapseMu.Lock()
+	defer l.backend.timelapseMu.Unlock()
 	files, ok := (&rpcDispatcher{cfg: l.cfg, backend: l.backend}).timelapseFiles(ctx)
 	if !ok {
 		return lanFailure(503, "Moonraker timelapse listing unavailable")
@@ -622,8 +624,16 @@ func (l *lanService) removeTimelapse(ctx context.Context, raw json.RawMessage) m
 		if !strings.Contains(clip.Permissions, "w") {
 			return lanFailure(403, "Timelapse is read-only")
 		}
+		uploader := l.backend.timelapseUploader
+		localID := mediaRecordID(root, clip.gcodeFile)
+		if uploader != nil && uploader.uploading(localID) {
+			return lanFailure(409, "Timelapse is uploading to Creality Cloud")
+		}
 		if !l.backend.deleteFile(ctx, root, clip.Path) {
 			return lanFailure(503, "Moonraker did not accept the timelapse removal")
+		}
+		if uploader != nil {
+			uploader.forget(localID)
 		}
 		// Creality Print clears the selection immediately and updates the
 		// visible rows from elapseVideoList, including an empty list.

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +88,49 @@ func TestLANRejectsInvalidTimelapseRemoval(t *testing.T) {
 		if failure, ok := reply["err"].(map[string]any); !ok || failure["errcode"] != 400 {
 			t.Fatalf("invalid removal %s returned %+v", body, reply)
 		}
+	}
+}
+
+func TestLANTimelapseRemovalWaitsForCloudUpload(t *testing.T) {
+	const root = "timelapse"
+	clip := gcodeFile{Path: "fixture.mp4", Size: 1024, Modified: 1700000000, Permissions: "rw"}
+	var removed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/server/files/list":
+			files := []gcodeFile{}
+			if !removed.Load() {
+				files = append(files, clip)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": files})
+		case r.Method == http.MethodDelete && r.URL.Path == "/server/files/timelapse/fixture.mp4":
+			removed.Store(true)
+			_, _ = io.WriteString(w, `{"result":{"action":"delete_file","item":{"root":"timelapse","path":"fixture.mp4"}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	backend.timelapseUploader = &timelapseUploads{activeClip: mediaRecordID(root, clip), done: done}
+	service := &lanService{backend: backend, cfg: registration.Config{
+		Printer: registration.PrinterConfig{TimelapseRoot: root},
+	}}
+	request := lanRequest{Method: "set", Params: map[string]json.RawMessage{
+		"ctrlVideoFiles": json.RawMessage(`{"cmd":"remove","printId":"","file":"fixture.mp4"}`),
+	}}
+	reply := service.request(t.Context(), request, &lanPrintMatch{})
+	if failure, ok := reply["err"].(map[string]any); !ok || failure["errcode"] != 409 || removed.Load() {
+		t.Fatalf("deletion during upload returned %+v, removed=%v", reply, removed.Load())
+	}
+	close(done)
+	reply = service.request(t.Context(), request, &lanPrintMatch{})
+	if _, ok := reply["elapseVideoList"]; !ok || !removed.Load() {
+		t.Fatalf("deletion after upload returned %+v, removed=%v", reply, removed.Load())
 	}
 }
 
