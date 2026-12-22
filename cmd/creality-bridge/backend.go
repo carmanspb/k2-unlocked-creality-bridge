@@ -17,9 +17,10 @@ import (
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
 
 type moonraker struct {
-	lan     atomic.Pointer[lanService]
-	baseURL string
-	client  *http.Client
+	cfsReadback cfsReadback
+	lan         atomic.Pointer[lanService]
+	baseURL     string
+	client      *http.Client
 }
 
 func newMoonraker(baseURL string) (*moonraker, error) {

@@ -49,6 +49,7 @@ type nativeCFSSlot struct {
 	Brand, Name       string
 	Material          string
 	Color             string
+	TargetTemperature *int     `json:"target_temp"`
 	RFIDPercent       *float64 `json:"rfid_percent"`
 	RFIDRefreshActive *bool    `json:"rfid_refresh_active"`
 	Compatibility     *struct {
@@ -278,6 +279,9 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 	}
 	if slot.Material != "" {
 		port["filamentType"] = slot.Material
+	}
+	if minimum, maximum, ok := cfsTargetRange(slot.TargetTemperature); ok {
+		port["nozzleTempMin"], port["nozzleTempMax"] = minimum, maximum
 	}
 	if slot.Compatibility == nil {
 		for key, value := range map[string]string{"cBrandName": slot.Brand, "name": slot.Name} {

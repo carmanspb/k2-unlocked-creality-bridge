@@ -413,9 +413,42 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	expectControl("history", `"id":"000001"`)
 	if profile == "k2-unlocked" {
 		expectControl("editMaterial", "#01234AB")
-		expectControl("loadFilament", `"feedState":1`)
+		if reply := expectControl("refreshRFID", `"cmd":"refreshBox"`); !bytes.Contains(reply, []byte(`"code":0`)) {
+			t.Fatalf("RFID refresh did not complete: %s", reply)
+		}
+		expectControl("retractFilament", `"feedState":11`)
+		for _, outcome := range []struct {
+			command, phase, indicator string
+		}{
+			{"", `"feedState":0`, "The selected slot is no longer loaded"},
+			{"loadFilament", `"feedState":1`, ""},
+			{"", `"feedState":3`, `"materialDetector1":0`},
+			{"retractFilament", `"feedState":11`, ""},
+			{"", `"feedState":14`, `"materialDetector1":1`},
+		} {
+			if outcome.command != "" {
+				expectControl(outcome.command, outcome.phase)
+				continue
+			}
+			for {
+				reply := read()
+				if bytes.Contains(reply, []byte(outcome.phase)) {
+					if !bytes.Contains(reply, []byte(outcome.indicator)) {
+						t.Fatalf("unexpected filament result: %s", reply)
+					}
+					break
+				}
+			}
+		}
 	} else {
-		expectControl("loadFilament", `"errcode":400`)
+		if reply := expectControl("refreshRFID", `"cmd":"refreshBox"`); !bytes.Contains(reply, []byte(`"code":-1`)) {
+			t.Fatalf("rejected RFID refresh did not clear the scanner: %s", reply)
+		}
+		expectControl("loadFilament", `"feedState":1`)
+		reply := read()
+		if !bytes.Contains(reply, []byte(`"errcode":400`)) || !bytes.Contains(reply, []byte(`"feedState":0`)) {
+			t.Fatalf("rejected filament request left the spinner active: %s", reply)
+		}
 	}
 	upload := func(partName string, status int, complete bool) {
 		t.Helper()

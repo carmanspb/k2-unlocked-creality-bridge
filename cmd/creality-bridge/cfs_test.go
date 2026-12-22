@@ -229,7 +229,7 @@ func TestPCCFSInventoryReplay(t *testing.T) {
 		switch r.URL.Query().Get("box") {
 		case nativeCFSFields:
 			w.Write(fixture.Backend)
-		case nativeCFSFields + ",operation,cloud_cfs_settings":
+		case nativeCFSFields + ",operation,filament_detected,cloud_cfs_settings":
 			json.NewEncoder(w).Encode(native)
 		default:
 			t.Error("unexpected inventory query")
