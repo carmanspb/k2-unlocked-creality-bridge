@@ -610,11 +610,14 @@ func (l *lanService) recordStatus(chamber string, attrs map[string]any, telemetr
 	if err == nil {
 		profile := selectedBackend(l.cfg.Printer.Controls)
 		for field, object := range map[string]string{
-			"maxNozzleTemp": profile.Heaters["nozzle"], "maxBedTemp": profile.Heaters["bed"], "maxBoxTemp": chamber,
+			"maxNozzleTemp": profile.Heaters["nozzle"], "maxBedTemp": profile.Heaters["bed"],
 		} {
 			if value := l.limits[object].MaxTemp; value >= 1 && value <= 1000 {
 				l.status[field] = int(value)
 			}
+		}
+		if maximum, ok := chamberTargetLimit(l.limits, chamber); ok && maximum > 0 {
+			l.status["maxBoxTemp"] = maximum
 		}
 	}
 	l.sampled = time.Now()

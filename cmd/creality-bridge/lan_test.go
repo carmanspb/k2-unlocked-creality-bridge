@@ -132,6 +132,13 @@ func TestLANHeaterLimitsAndCFSConfiguration(t *testing.T) {
 	if config["autoRefill"] != 1 {
 		t.Fatalf("CFS configuration = %v", config)
 	}
+
+	operatingLimit := 55.0
+	service.limits["k2_print_warmup"] = backendLimits{MaxChamberTarget: &operatingLimit}
+	service.recordStatus("heater_generic chamber_heater", nil, nil, nil)
+	if service.status["maxBoxTemp"] != 55 {
+		t.Fatalf("LAN chamber limit = %v, want 55", service.status["maxBoxTemp"])
+	}
 }
 
 func TestLANDiscoveryReply(t *testing.T) {
