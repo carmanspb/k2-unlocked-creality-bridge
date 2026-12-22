@@ -18,9 +18,10 @@ import (
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
 
 type moonraker struct {
-	lan     atomic.Pointer[lanService]
-	baseURL string
-	client  *http.Client
+	cfsReadback cfsReadback
+	lan         atomic.Pointer[lanService]
+	baseURL     string
+	client      *http.Client
 
 	// Serialize Cloud upload submission with deletion from either client.
 	timelapseMu       sync.Mutex

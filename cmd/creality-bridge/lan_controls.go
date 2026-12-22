@@ -70,13 +70,13 @@ func (l *lanService) control(ctx context.Context, key string, raw json.RawMessag
 		return pwm <= 255 && dispatcher.setting(ctx, fanStatusKeys[slot], strconv.Itoa((pwm*100+127)/255))
 	case "autohome", "setPosition":
 		return l.motion(ctx, key, raw)
-	case "feedInOrOut", "refreshBox", "modifyMaterial":
+	case "modifyMaterial":
 		switch status["state"] {
 		case 0, 2, 4:
 		default:
 			return false
 		}
-		return lanCFSControl(ctx, &dispatcher, key, raw)
+		return lanModifyMaterial(ctx, &dispatcher, raw)
 	case "boxConfig":
 		known, _ := status["boxConfig"].(map[string]int)
 		changed, value, valid := lanCFSSettingChange(raw, known)
@@ -135,19 +135,16 @@ func (l *lanService) motion(ctx context.Context, key string, raw json.RawMessage
 	return l.backend.script(ctx, fmt.Sprintf("G0 %s%.3f F%s", match[1], position, match[3])) == nil
 }
 
-func lanCFSControl(ctx context.Context, d *rpcDispatcher, key string, raw json.RawMessage) bool {
+func lanModifyMaterial(ctx context.Context, d *rpcDispatcher, raw json.RawMessage) bool {
 	var request struct {
-		BoxID, MaterialID, ID, IsFeed *int
-		Vendor, Name, Type, Color     *string
-		MinTemp, MaxTemp, Pressure    json.RawMessage
+		BoxID, ID                  *int
+		Vendor, Name, Type, Color  *string
+		MinTemp, MaxTemp, Pressure json.RawMessage
 	}
 	if json.Unmarshal(raw, &request) != nil || request.BoxID == nil {
 		return false
 	}
-	id := request.MaterialID
-	if key == "modifyMaterial" {
-		id = request.ID
-	}
+	id := request.ID
 	if id == nil || *id < 0 || *id > 3 || *request.BoxID < 0 || *request.BoxID > 4 ||
 		(*request.BoxID == 0 && *id != 0) {
 		return false
@@ -157,46 +154,35 @@ func lanCFSControl(ctx context.Context, d *rpcDispatcher, key string, raw json.R
 		slot = fmt.Sprintf("T%d%c", *request.BoxID, 'A'+*id)
 	}
 	params := map[string]json.RawMessage{"cId": lanJSON(slot)}
-	switch key {
-	case "feedInOrOut":
-		if request.IsFeed == nil || (*request.IsFeed != 0 && *request.IsFeed != 1) {
+	for name, value := range map[string]*string{
+		"cBrandName": request.Vendor, "name": request.Name, "filamentType": request.Type, "filamentsColor": request.Color,
+	} {
+		if value == nil {
 			return false
 		}
-		params["feed"] = lanJSON(*request.IsFeed)
-	case "refreshBox":
-		params["cRFIDRefresh"] = lanJSON(1)
-	case "modifyMaterial":
-		for name, value := range map[string]*string{
-			"cBrandName": request.Vendor, "name": request.Name, "filamentType": request.Type, "filamentsColor": request.Color,
-		} {
-			if value == nil {
+		if name == "filamentsColor" && len(*value) == 8 && strings.HasPrefix(*value, "#0") {
+			*value = "#FF" + (*value)[2:]
+		}
+		params[name] = lanJSON(*value)
+	}
+	for name, value := range map[string]json.RawMessage{
+		"nozzleTempMin": request.MinTemp, "nozzleTempMax": request.MaxTemp, "cPressureAdvance": request.Pressure,
+	} {
+		if len(value) == 0 || string(value) == "null" {
+			value = lanJSON("")
+		} else if value[0] != '"' {
+			number, err := strconv.ParseFloat(string(value), 64)
+			if err != nil || number < 0 || number > 500 {
 				return false
 			}
-			if name == "filamentsColor" && len(*value) == 8 && strings.HasPrefix(*value, "#0") {
-				*value = "#FF" + (*value)[2:]
-			}
-			params[name] = lanJSON(*value)
+			value = lanJSON(strconv.FormatFloat(number, 'f', 6, 64))
 		}
-		for name, value := range map[string]json.RawMessage{
-			"nozzleTempMin": request.MinTemp, "nozzleTempMax": request.MaxTemp, "cPressureAdvance": request.Pressure,
-		} {
-			if len(value) == 0 || string(value) == "null" {
-				return false
-			}
-			if value[0] != '"' {
-				number, err := strconv.ParseFloat(string(value), 64)
-				if err != nil || number < 0 || number > 500 {
-					return false
-				}
-				value = lanJSON(strconv.FormatFloat(number, 'f', 6, 64))
-			}
-			params[name] = value
-		}
-		// Creality Print clears the numeric hints when resetting the slot.
-		if request.Type != nil && *request.Type == "" && *request.Color == "" {
-			for _, field := range []string{"nozzleTempMin", "nozzleTempMax", "cPressureAdvance"} {
-				params[field] = lanJSON("")
-			}
+		params[name] = value
+	}
+	// Creality Print clears the numeric hints when resetting the slot.
+	if request.Type != nil && *request.Type == "" && *request.Color == "" {
+		for _, field := range []string{"nozzleTempMin", "nozzleTempMax", "cPressureAdvance"} {
+			params[field] = lanJSON("")
 		}
 	}
 	return d.cfsCommand(ctx, params)

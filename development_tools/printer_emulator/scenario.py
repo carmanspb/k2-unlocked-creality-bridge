@@ -91,6 +91,7 @@ class PrinterScenario(PCSimulatorTransport):
         self.timelapse_uploaded=None
         self.material_details={}
         self.cfs_request = 1
+        self.cfs_results = {}
         self.cfs_profile_revisions = {}
         self.external_spool=dict(c_id='R1A',present=True,material='PLA',color='FFAA00',
                                  name='Fixture external PLA',percent=100,selected=False)
@@ -129,6 +130,8 @@ class PrinterScenario(PCSimulatorTransport):
         if self.filament_operation and self.elapsed>=self.filament_operation['deadline']:
             operation=self.filament_operation;self.filament_operation=None
             self.last_filament_operation=operation
+            if 'request_id' in operation:
+                self.cfs_results[operation['request_id']]['state'] = 'succeeded'
             self.app_status.update(feedState=0,feedStateProgress=100)
             selected=operation['cId'] if operation['feed']==1 else ''
             self.loaded_override=selected
@@ -189,6 +192,7 @@ class PrinterScenario(PCSimulatorTransport):
                 percent=max(0,100-index*20-int(self.progress*15)),selected=index==selected))
         if self.schema=='native-v1':
             box=self._status['box'];box['loaded_slot']=4 if external_selected else selected
+            box['filament_detected'] = external_selected or selected >= 0
             operation = self.filament_operation or self.last_filament_operation
             active = self.filament_operation is not None
             box['operation'] = ({
@@ -321,6 +325,11 @@ class PrinterScenario(PCSimulatorTransport):
         result = {'ok': True, 'api_version': 1, 'topology': topology}
         if endpoint == 'info' and set(request) == {'api_version'}:
             return {'result': dict(result, backend_ready=True, next_request_id=request_id)}
+        if endpoint == 'result' and set(request) == {'api_version', 'request_id'}:
+            operation = self.cfs_results.get(request['request_id'])
+            if operation is None:
+                raise BackendError('Unknown fixture CFS operation')
+            return {'result': dict(result, operation=operation)}
         slot = request.get('slot')
         if slot == 'external':
             index, label = 4, 'R1A'
@@ -368,14 +377,25 @@ class PrinterScenario(PCSimulatorTransport):
                 or set(request) - {'api_version', 'slot', 'request_id', 'topology', 'operation', 'temperature'}):
             raise BackendError('Invalid fixture operation request')
         operation = request.get('operation')
+        record = {'request_id': request_id, 'state': 'accepted'}
         if operation == 'rfid_refresh' and index != 4 and 'temperature' not in request:
             self.application_action({'action': 'rfid', 'value': label})
+            record['state'] = 'succeeded'
         elif operation in ('load', 'unload'):
-            self.application_action({'action': 'feed', 'value': {
-                'feed': int(operation == 'load'), 'cId': label, 'temperature': request.get('temperature', 0),
-            }})
+            if operation == 'unload' and self._status['box']['loaded_slot'] != index:
+                record.update(state='failed', error={'message': '[BOX]: Loaded slot changed before unload'})
+            else:
+                self.application_action({'action': 'feed', 'value': {
+                    'feed': int(operation == 'load'), 'cId': label, 'temperature': request.get('temperature', 0),
+                }})
+                self.filament_operation['request_id'] = request_id
+                record['state'] = 'running'
+                record['progress'] = {'steps': [{'name': operation, 'state': 'active'}]}
         else:
             raise BackendError('Unsupported fixture CFS operation')
+        self.cfs_results[request_id] = record
+        if len(self.cfs_results) > 16:
+            self.cfs_results.pop(next(iter(self.cfs_results)))
         self.cfs_request += 1
         return {'result': dict(result, operation={'request_id': request_id, 'state': 'accepted'})}
 

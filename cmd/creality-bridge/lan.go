@@ -316,7 +316,17 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			phase := 0
+			if req.Method == "set" && len(req.Params) == 1 && req.Params["feedInOrOut"] != nil {
+				phase, _ = lanFilamentCommand(req.Params["feedInOrOut"])
+				if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
+					return
+				}
+			}
 			reply := l.request(ctx, req, &printMatch)
+			if phase != 0 && reply["err"] != nil {
+				reply["feedState"] = l.filamentReadback()
+			}
 			if reply != nil && write(reply) != nil {
 				return
 			}
@@ -379,6 +389,9 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 		return nil
 	case "set":
 		if l.cfg.LAN.ReadOnly {
+			if len(req.Params) == 1 && req.Params["refreshBox"] != nil {
+				return rfidLANReply(-1, "LAN printer controls are disabled")
+			}
 			return lanFailure(403, "LAN printer controls are disabled")
 		}
 		if len(req.Params) == 1 {
@@ -388,6 +401,10 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 					return l.removeTimelapse(ctx, raw)
 				case "deleteHistory":
 					return l.removeHistory(ctx, raw)
+				case "feedInOrOut":
+					return l.startFilament(ctx, raw)
+				case "refreshBox":
+					return l.startRFIDRefresh(ctx, raw)
 				case "opGcodeFile":
 					var command string
 					if json.Unmarshal(raw, &command) == nil {
@@ -398,7 +415,7 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 				case "pause", "stop", "colorMatch", "multiColorPrint":
 				default:
 					if l.control(ctx, key, raw) {
-						l.requestStatusRefresh(key == "feedInOrOut")
+						l.requestStatusRefresh(false)
 						return nil
 					}
 					return lanFailure(400, "LAN control rejected or unsupported by this backend")
@@ -654,7 +671,7 @@ func (l *lanService) sampleAndWatch(ctx context.Context) (map[string]any, uint64
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	interval := printerStatusInterval
-	if l.refreshPending || time.Now().Before(l.fastUntil) {
+	if l.refreshPending || time.Now().Before(l.fastUntil) || (l.backend != nil && l.backend.cfsReadback.active()) {
 		interval = time.Second
 	}
 	if !l.cloud && time.Since(l.sampled) >= interval {
@@ -671,6 +688,9 @@ func (l *lanService) sampleAndWatch(ctx context.Context) (map[string]any, uint64
 			chamber = configuredChamber(l.limits, profile.Heaters["chamber"])
 		}
 		attrs, telemetry, err := snapshot(ctx, l.backend, chamber, controls)
+		if err == nil {
+			l.backend.reportCFSReadback(ctx, attrs)
+		}
 		l.recordStatus(chamber, attrs, telemetry, err)
 	}
 	if l.updates == nil {
@@ -717,10 +737,17 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 	}
 	homed := telemetry["_lanHomedAxes"]
 	frame := map[string]any{
-		"autohome": fmt.Sprintf("X:%d Y:%d Z:%d", homed&1, (homed>>1)&1, (homed>>2)&1),
-		"connect":  1, "state": state, "deviceState": deviceState, "printFileName": attrs["print"],
+		"feedState": 0,
+		"autohome":  fmt.Sprintf("X:%d Y:%d Z:%d", homed&1, (homed>>1)&1, (homed>>2)&1),
+		"connect":   1, "state": state, "deviceState": deviceState, "printFileName": attrs["print"],
 		"printProgress": telemetry["printProgress"], "printJobTime": telemetry["printJobTime"],
 		"printLeftTime": telemetry["_lanRemaining"], "layer": 0, "TotalLayer": telemetry["_lanTotalLayer"],
+	}
+	cfsError, _ := attrs["_cfsOperationError"].(string)
+	if code, ok := attrs["_lanRFIDResult"].(int); ok {
+		maps.Copy(frame, rfidLANReply(code, cfsError))
+	} else if cfsError != "" {
+		frame["err"] = lanFailure(409, cfsError)["err"]
 	}
 	if layer, ok := attrs["layer"]; ok {
 		frame["layer"] = layer
@@ -743,7 +770,7 @@ func lanStatus(attrs map[string]any, telemetry map[string]int, err error) map[st
 	if len(boxConfig) != 0 {
 		frame["boxConfig"] = boxConfig
 	}
-	for _, key := range []string{"cfsConnect", "curPosition", "feedState", "feedStateProgress", "feedStateTemp2"} {
+	for _, key := range []string{"cfsConnect", "curPosition", "materialDetector1", "feedState", "feedStateProgress", "feedStateTemp2"} {
 		if value, ok := attrs[key]; ok {
 			frame[key] = value
 		}

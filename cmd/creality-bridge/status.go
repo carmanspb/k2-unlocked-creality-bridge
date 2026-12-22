@@ -113,7 +113,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 		case controls.BackendProfile == "stock-k2":
 			objects.Set("box", stockCFSFields)
 		default:
-			fields := nativeCFSFields + ",operation"
+			fields := nativeCFSFields + ",operation,filament_detected"
 			if controls.PeripheralProfile == "stock-k2" {
 				fields += ",cloud_cfs_settings"
 			} else {
@@ -254,11 +254,20 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	if controls.NativeCFS {
 		var box struct {
 			nativeCFS
-			Operation json.RawMessage
-			Settings  json.RawMessage `json:"cloud_cfs_settings"`
+			Operation        json.RawMessage
+			Settings         json.RawMessage `json:"cloud_cfs_settings"`
+			FilamentDetected *bool           `json:"filament_detected"`
 		}
 		if json.Unmarshal(extras["box"], &box) == nil {
+			if box.FilamentDetected != nil {
+				// Creality's detector flag is active low.
+				attributes["materialDetector1"] = 1
+				if *box.FilamentDetected {
+					attributes["materialDetector1"] = 0
+				}
+			}
 			if inventory, err := box.inventory(controls.CFSModel); err == nil {
+				attributes["feedState"] = 0
 				if box.Operation != nil {
 					var operation struct {
 						Kind, State           string
