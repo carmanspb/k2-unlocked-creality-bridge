@@ -18,8 +18,12 @@ type cameraICEConfig struct {
 	ICEServers []videoICEServer `json:"iceServers"`
 }
 
+type videoICEEndpointCounts struct {
+	turnUDP, turnTCP, turnSecure int
+}
+
 // Copy only ICE configuration. Cloud authorization tokens never enter this payload.
-func parseVideoICEServers(raw json.RawMessage) ([]videoICEServer, error) {
+func parseVideoICEServers(raw json.RawMessage, counts *videoICEEndpointCounts) ([]videoICEServer, error) {
 	if len(raw) > 32768 {
 		return nil, errors.New("invalid ICE server configuration")
 	}
@@ -33,7 +37,7 @@ func parseVideoICEServers(raw json.RawMessage) ([]videoICEServer, error) {
 		return nil, errors.New("invalid ICE server configuration")
 	}
 	result := make([]videoICEServer, 0, len(input))
-	turnCount := 0
+	var endpoints videoICEEndpointCounts
 	for _, server := range input {
 		var urls []string
 		var single string
@@ -52,11 +56,17 @@ func parseVideoICEServers(raw json.RawMessage) ([]videoICEServer, error) {
 				return nil, err
 			}
 			if !supported {
+				switch {
+				case strings.HasPrefix(value, "turns:"):
+					endpoints.turnSecure++
+				case strings.HasPrefix(value, "turn:") && strings.HasSuffix(value, "?transport=tcp"):
+					endpoints.turnTCP++
+				}
 				continue
 			}
 			if turn {
-				turnCount++
-				if server.Username == "" || server.Credential == "" || turnCount > 4 {
+				endpoints.turnUDP++
+				if server.Username == "" || server.Credential == "" || endpoints.turnUDP > 4 {
 					return nil, errors.New("invalid TURN configuration")
 				}
 			}
@@ -66,6 +76,7 @@ func parseVideoICEServers(raw json.RawMessage) ([]videoICEServer, error) {
 			result = append(result, videoICEServer{accepted, server.Username, server.Credential})
 		}
 	}
+	*counts = endpoints
 	return result, nil
 }
 func supportedVideoICEURL(value string) (supported, turn bool, err error) {

@@ -85,6 +85,8 @@ func prepareCloud(cfg registration.Config, backend *moonraker, logger *slog.Logg
 	}
 	return func(ctx context.Context) error {
 		defer release()
+		stopLease := startCameraViewerLease(ctx, cfg, "cloud")
+		defer stopLease()
 		if listener != nil {
 			defer listener.Close()
 			media := &http.Server{Handler: backend.serveMedia(cfg.Printer.TimelapseRoot), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute}
