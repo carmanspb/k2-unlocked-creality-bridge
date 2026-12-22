@@ -106,6 +106,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 	readMovement := controls.PeripheralProfile != "" || controls.MaxSpeedPercent > 0 || controls.MaxFlowPercent > 0
 	if readMovement {
 		objects.Set("gcode_move", "speed_factor,gcode_position,extrude_factor")
+		objects.Set("toolhead", "homed_axes")
 	}
 	if controls.NativeCFS || controls.BackendProfile != "" {
 		switch {

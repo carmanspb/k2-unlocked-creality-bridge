@@ -64,6 +64,10 @@ class PrinterScenario(PCSimulatorTransport):
         self.files={name:dict(path=name,size=size,modified=1700000000+index,permissions='rw')
                     for index,(name,size) in enumerate((('fixture_cube.gcode',12000),
                         ('fixture_multicolor.gcode',24000),('fixture_benchy.gcode',36000)))}
+        self.history_jobs = {uid: dict(job_id=uid, filename=name, status='completed',
+                                       start_time=1700000000, end_time=1700000120)
+                             for uid, name in [('000002', 'fixture_cube.gcode'),
+                                               ('000001', 'fixture_benchy.gcode')]}
         self.file_tools = {
             name: [
                 {'tool': tool, 'color': '#' + MATERIALS[tool][1], 'material': MATERIALS[tool][0], 'used_mm': 1200.0 if tool == 0 else 600.0}
@@ -234,6 +238,8 @@ class PrinterScenario(PCSimulatorTransport):
                     timelapse_removed=self.timelapse_removed)
 
     async def get(self,path,params):
+        if path == '/server/history/list' and params == {'limit': '100', 'order': 'desc'}:
+            return {'result': {'jobs': list(self.history_jobs.values())}}
         if path == '/printer/print/preparation_options' and not params:
             result = {key: self.app_status[key] for key in
                       ('enableSelfTest', 'autoLeveling', 'chatteringOpt', 'opGcodeFile', 'printId')
@@ -555,6 +561,12 @@ class PrinterScenario(PCSimulatorTransport):
             return {'result': {'action': 'delete_file', 'item': {
                 'root': 'timelapse', 'path': 'fixture_timelapse.mp4',
             }}}
+        if path == '/server/history/job' and set(params) == {'uid'}:
+            uid = params['uid']
+            if uid not in self.history_jobs:
+                raise BackendError('Unknown fixture history record')
+            del self.history_jobs[uid]
+            return {'result': {'deleted_jobs': [uid]}}
         prefix='/server/files/gcodes/'
         if not path.startswith(prefix) or params:
             raise BackendError('Unsupported virtual deletion')
@@ -615,6 +627,8 @@ class PrinterScenario(PCSimulatorTransport):
             pos=self._status['gcode_move']['gcode_position']
             if action=='home':
                 for axis in value:pos['XYZ'.index(axis)]=0.
+                homed = set(self._status['toolhead']['homed_axes']) | {axis.lower() for axis in value}
+                self._status['toolhead']['homed_axes'] = ''.join(sorted(homed))
             else:
                 axis=value['axis'];target=value['position']
                 settings=self.printer_settings.get('stepper_'+axis.lower())

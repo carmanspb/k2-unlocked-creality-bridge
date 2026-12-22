@@ -422,6 +422,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		delete(telemetry, "_lanRemaining")
 		delete(telemetry, "_lanTotalLayer")
+		delete(telemetry, "_lanHomedAxes")
 		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls

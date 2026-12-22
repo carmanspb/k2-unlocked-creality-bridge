@@ -36,6 +36,9 @@ def valid_status_query(params):
             if (not isinstance(fields,str) or not fields or fields != ','.join(sorted(set(fields.split(','))))
                     or not set(fields.split(',')) <= {'fan0_min','fan1_min','fan2_min'}):return False
             continue
+        if name == 'toolhead':
+            if fields != 'homed_axes':return False
+            continue
         if name == 'gcode_move':
             if fields not in ('speed_factor,gcode_position','extrude_factor',
                               'speed_factor,gcode_position,extrude_factor',
