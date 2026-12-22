@@ -117,30 +117,62 @@ func TestLANMappingRejectsWrongFileAndDoesNotLeakAcrossSockets(t *testing.T) {
 	}
 }
 
-func TestLANCalibratedSpoolStartUsesMoonrakerPrintRoute(t *testing.T) {
-	moonraker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Filename string }
-		err := json.NewDecoder(r.Body).Decode(&body)
-		if r.Method != http.MethodPost || r.URL.Path != "/printer/print/start_calibrated" ||
-			err != nil || body.Filename != "part.gcode" {
-			t.Errorf("Unexpected Moonraker request %s %s, filename %q: %v", r.Method, r.URL.Path, body.Filename, err)
-			http.NotFound(w, r)
-			return
-		}
-		fmt.Fprint(w, `{"result":"ok"}`)
-	}))
-	defer moonraker.Close()
-	backend, err := newMoonraker(moonraker.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := &lanService{backend: backend}
-	var request lanRequest
-	frame := []byte(`{"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/part.gcode","enableSelfTest":1}}`)
-	if err := json.Unmarshal(frame, &request); err != nil {
-		t.Fatal(err)
-	}
-	if reply := service.request(context.Background(), request, &lanPrintMatch{}); reply != nil {
-		t.Fatalf("Spool start returned %v", reply)
+func TestLANCalibratedSpoolStartUsesKlipperCommand(t *testing.T) {
+	for _, firmware := range []struct {
+		name   string
+		status string
+	}{
+		{"supported", `{"calibrate":false}`},
+		{"older", `{}`},
+	} {
+		t.Run(firmware.name, func(t *testing.T) {
+			scripts := make(chan string, 1)
+			moonraker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/printer/objects/query":
+					if r.URL.Query().Get("virtual_sdcard") != "calibrate" {
+						t.Error("Missing Klipper calibration capability query")
+					}
+					fmt.Fprintf(w, `{"result":{"status":{"virtual_sdcard":%s}}}`, firmware.status)
+				case "/printer/gcode/script":
+					var body struct{ Script string }
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+						http.Error(w, "Invalid script request", http.StatusBadRequest)
+						return
+					}
+					scripts <- body.Script
+					fmt.Fprint(w, `{"result":"ok"}`)
+				default:
+					t.Errorf("Unexpected Moonraker route %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer moonraker.Close()
+			backend, err := newMoonraker(moonraker.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service := &lanService{backend: backend}
+			var request lanRequest
+			frame := []byte(`{"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/Part \"A\"; test.gcode","enableSelfTest":1}}`)
+			if err := json.Unmarshal(frame, &request); err != nil {
+				t.Fatal(err)
+			}
+			reply := service.request(context.Background(), request, &lanPrintMatch{})
+			if firmware.name == "older" {
+				if reply["err"] == nil || len(scripts) != 0 {
+					t.Fatalf("Unsupported firmware must reject the calibrated start: %v", reply)
+				}
+				return
+			}
+			if reply != nil || len(scripts) != 1 {
+				t.Fatalf("Expected a Klipper start command, got %v", reply)
+			}
+			want := `SDCARD_PRINT_FILE FILENAME="Part \"A\"; test.gcode" CALIBRATE=1`
+			if got := <-scripts; got != want {
+				t.Errorf("Moonraker command %q, want %q", got, want)
+			}
+		})
 	}
 }

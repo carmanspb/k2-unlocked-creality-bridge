@@ -125,24 +125,35 @@ func (m *moonraker) startPrint(ctx context.Context, name string, assignments []p
 }
 
 func (m *moonraker) startUnmappedPrint(ctx context.Context, name string, calibrate bool) error {
-	endpoint := "/printer/print/start"
 	if calibrate {
-		endpoint = "/printer/print/start_calibrated"
+		if err := m.requirePrintCalibration(ctx); err != nil {
+			return err
+		}
+		// LAN names have already passed relativeFile, including its control-character checks.
+		filename := strings.ReplaceAll(name, `"`, `\"`)
+		return m.script(ctx, fmt.Sprintf(`SDCARD_PRINT_FILE FILENAME="%s" CALIBRATE=1`, filename))
 	}
 	body, _ := json.Marshal(map[string]string{"filename": name})
-	return m.post(ctx, endpoint, string(body))
+	return m.post(ctx, "/printer/print/start", string(body))
+}
+
+func (m *moonraker) requirePrintCalibration(ctx context.Context) error {
+	var status struct {
+		SD struct{ Calibrate *bool } `json:"virtual_sdcard"`
+	}
+	if err := m.query(ctx, url.Values{"virtual_sdcard": {"calibrate"}}, &status); err != nil {
+		return err
+	}
+	if status.SD.Calibrate == nil {
+		return errors.New("pre-print calibration is unavailable")
+	}
+	return nil
 }
 
 func (m *moonraker) startMappedPrint(ctx context.Context, name string, assignments []printAssignment, allowUnusedTools, calibrate bool) error {
 	if calibrate {
-		var status struct {
-			SD struct{ Calibrate *bool } `json:"virtual_sdcard"`
-		}
-		if err := m.query(ctx, url.Values{"virtual_sdcard": {"calibrate"}}, &status); err != nil {
+		if err := m.requirePrintCalibration(ctx); err != nil {
 			return err
-		}
-		if status.SD.Calibrate == nil {
-			return errors.New("pre-print calibration is unavailable")
 		}
 	}
 	box, err := m.inspectPrint(ctx, name)
