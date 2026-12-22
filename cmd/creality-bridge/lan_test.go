@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -197,7 +198,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	cfg := registration.Config{Printer: registration.PrinterConfig{
 		Model: "K2 Plus", MAC: "020000000008", FirmwareVersion: "1.1.3.13", BackendProfile: profile, TimelapseRoot: "timelapse",
 		Controls: registration.ControlConfig{BackendProfile: profile},
-	}}
+	}, LAN: registration.LANConfig{UploadDir: filepath.Join(t.TempDir(), "lan-staging")}}
 	l := &lanService{ctx: ctx, cfg: cfg, backend: backend}
 	backend.lan.Store(l)
 	httpServer := httptest.NewServer(l.httpHandler())
@@ -320,7 +321,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	} else {
 		expectControl("loadFilament", `"errcode":400`)
 	}
-	upload := func(partName string, status int) {
+	upload := func(partName string, status int, complete bool) {
 		t.Helper()
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
@@ -329,7 +330,9 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 			t.Fatal(err)
 		}
 		_, _ = io.WriteString(part, "; synthetic upload fixture\nG28\n")
-		_ = form.Close()
+		if complete {
+			_ = form.Close()
+		}
 		resp, err := httpServer.Client().Post(httpServer.URL+"/upload/fixture-upload.gcode", form.FormDataContentType(), &body)
 		if err != nil {
 			t.Fatal(err)
@@ -339,9 +342,16 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		if resp.StatusCode != status || status == 200 && string(reply) != "OK" {
 			t.Fatalf("upload returned %d: %s", resp.StatusCode, reply)
 		}
+		if partName == "fixture-upload.gcode" {
+			entries, err := os.ReadDir(cfg.LAN.UploadDir)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("upload staging after HTTP %d: %v (%v)", status, entries, err)
+			}
+		}
 	}
-	upload("mismatch.gcode", 400)
-	upload("fixture-upload.gcode", 200)
+	upload("mismatch.gcode", 400, true)
+	upload("fixture-upload.gcode", 400, false)
+	upload("fixture-upload.gcode", 200, true)
 	for _, transition := range []struct{ command, state string }{
 		{"start", `"state":1`}, {"pause", `"state":5`},
 		{"resume", `"state":1`}, {"cancel", `"state":4`},
@@ -357,7 +367,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	_ = cmd.Process.Kill()
 	l.requestStatusRefresh(false)
 	assertEqualJSON(fixture["unavailable"], read())
-	upload("fixture-upload.gcode", 502)
+	upload("fixture-upload.gcode", 502, true)
 }
 
 func TestLANViewersShareStatusNotifications(t *testing.T) {

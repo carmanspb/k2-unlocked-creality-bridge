@@ -34,6 +34,7 @@ type LANConfig struct {
 	Camera        bool   `json:"camera"`
 	ReadOnly      bool   `json:"read_only"`
 	HTTPPort      int    `json:"http_port"`
+	UploadDir     string `json:"upload_directory"`
 }
 
 func (lan LANConfig) InfoPort() int {
@@ -122,6 +123,11 @@ func loadConfig(path, factoryModel string, readFile func(string) ([]byte, error)
 	}
 	if !filepath.IsAbs(cfg.StateDir) {
 		cfg.StateDir = filepath.Join(base, cfg.StateDir)
+	}
+	if cfg.LAN.UploadDir == "" {
+		cfg.LAN.UploadDir = filepath.Join(cfg.StateDir, "lan-uploads")
+	} else if !filepath.IsAbs(cfg.LAN.UploadDir) {
+		cfg.LAN.UploadDir = filepath.Join(base, cfg.LAN.UploadDir)
 	}
 	return cfg, nil
 }

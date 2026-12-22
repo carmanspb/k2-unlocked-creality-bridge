@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net"
@@ -189,7 +190,11 @@ func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Expected a matching file part", http.StatusBadRequest)
 		return
 	}
-	file, err := os.CreateTemp("", "creality-lan-gcode-*")
+	if err := os.MkdirAll(l.cfg.LAN.UploadDir, 0700); err != nil {
+		http.Error(w, "Upload storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	file, err := os.CreateTemp(l.cfg.LAN.UploadDir, "creality-lan-gcode-*")
 	if err != nil {
 		http.Error(w, "Upload storage unavailable", http.StatusServiceUnavailable)
 		return
@@ -199,6 +204,11 @@ func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
 	size, err := io.Copy(file, io.LimitReader(part, maxLANUpload+1))
 	if size > maxLANUpload {
 		http.Error(w, "G-code exceeds upload limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+	var storageErr *os.PathError
+	if errors.As(err, &storageErr) {
+		http.Error(w, "Unable to write G-code to upload storage", http.StatusServiceUnavailable)
 		return
 	}
 	if err != nil || size == 0 {
