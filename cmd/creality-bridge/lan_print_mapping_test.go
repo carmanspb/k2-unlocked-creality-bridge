@@ -29,6 +29,10 @@ func TestLANMappedPrintSurvivesClientClosingSocket(t *testing.T) {
 			scripts <- body.Script
 			fmt.Fprint(w, `{"result":"ok"}`)
 		case "/printer/objects/query":
+			if r.URL.Query().Has("virtual_sdcard") {
+				fmt.Fprint(w, `{"result":{"status":{"virtual_sdcard":{"calibrate":false}}}}`)
+				return
+			}
 			fmt.Fprint(w, `{"result":{"status":{"box":{
 				"api_version":1,"api_revision":6,"data_ready":true,"driver_ready":true,"runout_swap_enabled":true,
 				"boxes":[{"address":1,"online":true,"slots":[0,1,2,3]},{"address":2,"online":true,"slots":[4,5,6,7]}],
@@ -63,6 +67,8 @@ func TestLANMappedPrintSurvivesClientClosingSocket(t *testing.T) {
 	for _, frame := range []string{testLANColorMatch, testLANMultiColorPrint} {
 		if frame == testLANColorMatch {
 			frame = strings.Replace(frame, `"list":[`, `"list":[{"id":"T1A","type":"PLA","color":"#000000","boxId":1,"materialId":0},`, 1)
+		} else {
+			frame = strings.Replace(frame, `"enableSelfTest":0`, `"enableSelfTest":1`, 1)
 		}
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
 			t.Fatal(err)
@@ -73,7 +79,7 @@ func TestLANMappedPrintSurvivesClientClosingSocket(t *testing.T) {
 		time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_START FILENAME="part.gcode" MAP=1:3,2:4`} {
+	for _, want := range []string{`BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_START FILENAME="part.gcode" MAP=1:3,2:4 CALIBRATE=1`} {
 		select {
 		case got := <-scripts:
 			if got != want {
@@ -108,5 +114,33 @@ func TestLANMappingRejectsWrongFileAndDoesNotLeakAcrossSockets(t *testing.T) {
 	}
 	if reply := send(first, testLANMultiColorPrint); reply["err"] == nil {
 		t.Fatal("used mapping remained available on retry")
+	}
+}
+
+func TestLANCalibratedSpoolStartUsesMoonrakerPrintRoute(t *testing.T) {
+	moonraker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Filename string }
+		err := json.NewDecoder(r.Body).Decode(&body)
+		if r.Method != http.MethodPost || r.URL.Path != "/printer/print/start_calibrated" ||
+			err != nil || body.Filename != "part.gcode" {
+			t.Errorf("Unexpected Moonraker request %s %s, filename %q: %v", r.Method, r.URL.Path, body.Filename, err)
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"result":"ok"}`)
+	}))
+	defer moonraker.Close()
+	backend, err := newMoonraker(moonraker.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &lanService{backend: backend}
+	var request lanRequest
+	frame := []byte(`{"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/part.gcode","enableSelfTest":1}}`)
+	if err := json.Unmarshal(frame, &request); err != nil {
+		t.Fatal(err)
+	}
+	if reply := service.request(context.Background(), request, &lanPrintMatch{}); reply != nil {
+		t.Fatalf("Spool start returned %v", reply)
 	}
 }

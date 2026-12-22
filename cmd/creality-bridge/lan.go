@@ -440,11 +440,13 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 		case len(req.Params) == 1 && req.Params["multiColorPrint"] != nil:
 			match := *printMatch
 			*printMatch = lanPrintMatch{}
-			if !match.matchesStart(req.Params["multiColorPrint"]) {
-				return lanFailure(400, "Multicolor print requires matching CFS assignments and calibration disabled")
+			calibrate, ok := match.startCalibration(req.Params["multiColorPrint"])
+			if !ok {
+				return lanFailure(400, "Multicolor print requires matching CFS assignments and a valid calibration option")
 			}
-			err = l.backend.startMappedPrint(ctx, match.file, match.assignments, true)
-		case len(req.Params) == 1 || (len(req.Params) == 2 && string(req.Params["enableSelfTest"]) == "0"):
+			err = l.backend.startMappedPrint(ctx, match.file, match.assignments, true, calibrate)
+		case len(req.Params) == 1 || (len(req.Params) == 2 &&
+			(string(req.Params["enableSelfTest"]) == "0" || string(req.Params["enableSelfTest"]) == "1")):
 			if len(req.Params) == 1 && req.Params["opGcodeFile"] == nil {
 				return lanFailure(400, "Unsupported LAN command")
 			}
@@ -456,7 +458,7 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 				return lanFailure(400, "Unsupported LAN command or invalid print path")
 			}
 			*printMatch = lanPrintMatch{}
-			err = l.backend.startPrint(ctx, file, nil)
+			err = l.backend.startUnmappedPrint(ctx, file, string(req.Params["enableSelfTest"]) == "1")
 		default:
 			return lanFailure(400, "Unsupported LAN command or print option")
 		}

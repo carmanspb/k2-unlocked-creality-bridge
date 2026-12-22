@@ -119,13 +119,32 @@ func printSourceID(tool int) string {
 
 func (m *moonraker) startPrint(ctx context.Context, name string, assignments []printAssignment) error {
 	if len(assignments) == 0 {
-		body, _ := json.Marshal(map[string]string{"filename": name})
-		return m.post(ctx, "/printer/print/start", string(body))
+		return m.startUnmappedPrint(ctx, name, false)
 	}
-	return m.startMappedPrint(ctx, name, assignments, false)
+	return m.startMappedPrint(ctx, name, assignments, false, false)
 }
 
-func (m *moonraker) startMappedPrint(ctx context.Context, name string, assignments []printAssignment, allowUnusedTools bool) error {
+func (m *moonraker) startUnmappedPrint(ctx context.Context, name string, calibrate bool) error {
+	endpoint := "/printer/print/start"
+	if calibrate {
+		endpoint = "/printer/print/start_calibrated"
+	}
+	body, _ := json.Marshal(map[string]string{"filename": name})
+	return m.post(ctx, endpoint, string(body))
+}
+
+func (m *moonraker) startMappedPrint(ctx context.Context, name string, assignments []printAssignment, allowUnusedTools, calibrate bool) error {
+	if calibrate {
+		var status struct {
+			SD struct{ Calibrate *bool } `json:"virtual_sdcard"`
+		}
+		if err := m.query(ctx, url.Values{"virtual_sdcard": {"calibrate"}}, &status); err != nil {
+			return err
+		}
+		if status.SD.Calibrate == nil {
+			return errors.New("pre-print calibration is unavailable")
+		}
+	}
 	box, err := m.inspectPrint(ctx, name)
 	if err != nil {
 		return err
@@ -186,5 +205,9 @@ func (m *moonraker) startMappedPrint(ctx context.Context, name string, assignmen
 	if len(pairs) == 0 || len(pairs) != len(box.Info.Tools) {
 		return errPrintMapping
 	}
-	return m.script(ctx, fmt.Sprintf(`BOX_PRINT_START FILENAME="%s" MAP=%s`, name, strings.Join(pairs, ",")))
+	command := fmt.Sprintf(`BOX_PRINT_START FILENAME="%s" MAP=%s`, name, strings.Join(pairs, ","))
+	if calibrate {
+		command += " CALIBRATE=1"
+	}
+	return m.script(ctx, command)
 }
