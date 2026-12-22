@@ -59,11 +59,20 @@ func decodeLANPrintMatch(raw json.RawMessage) (lanPrintMatch, bool) {
 	return match, true
 }
 
-func (m lanPrintMatch) matchesStart(raw json.RawMessage) bool {
+func (m lanPrintMatch) startCalibration(raw json.RawMessage) (calibrate, ok bool) {
 	var start struct {
 		Gcode          string
-		EnableSelfTest int
+		EnableSelfTest json.RawMessage
 	}
-	return m.file != "" && json.Unmarshal(raw, &start) == nil &&
-		start.EnableSelfTest == 0 && lanPrintFile(start.Gcode) == m.file
+	if m.file == "" || json.Unmarshal(raw, &start) != nil || lanPrintFile(start.Gcode) != m.file {
+		return false, false
+	}
+	switch string(start.EnableSelfTest) {
+	case "", "0":
+		return false, true
+	case "1":
+		return true, true
+	default:
+		return false, false
+	}
 }

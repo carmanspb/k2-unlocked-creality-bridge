@@ -58,7 +58,7 @@ HTTP reads also support HEAD. WebSocket requests have the form `{"method":"get",
 | get | `reqGcodeFile`, `reqGcodeList` | List files. Only `reqGcodeFile:1` also subscribes the viewer to live updates. |
 | get | `reqHistory`, `reqElapseVideoList` | History and timelapse catalog. |
 | get | `boxsInfo`, `boxConfig` | CFS inventory and settings. |
-| set | `opGcodeFile`, `pause`, `stop` | Start a local file using `printprt:`, pause, resume or cancel. Start accepts optional `enableSelfTest:0`. |
+| set | `opGcodeFile`, `pause`, `stop` | Start a local file using `printprt:`, pause, resume or cancel. Start accepts optional `enableSelfTest` with integer value `0` or `1`. |
 | set | `nozzleTempControl`, `bedTempControl`, `boxTempControl` | Nozzle, bed and chamber targets. |
 | set | `fan`, `fanCase`, `fanAuxiliary`, `lightSw`, `gcodeCmd` | Fan and light switches. LAN G-code accepts only supported M106 fan speeds. |
 | set | `setFeedratePct`, `setFlowratePct` | Speed and flow overrides. |

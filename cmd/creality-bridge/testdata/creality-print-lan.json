@@ -25,7 +25,7 @@
   "pause": {"method":"set","params":{"pause":1}},
   "resume": {"method":"set","params":{"pause":0}},
   "cancel": {"method":"set","params":{"stop":1}},
-  "unsupported": {"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/fixture-upload.gcode","enableSelfTest":1}},
+  "unsupported": {"method":"set","params":{"opGcodeFile":"printprt:/mnt/UDISK/printer_data/gcodes/fixture-upload.gcode","enableSelfTest":2}},
   "unavailable": {"connect":0,"deviceState":10000,"state":0,"printFileName":"","printProgress":0},
   "unsupportedReply": {"err":{"errcode":400,"key":0,"value":"Unsupported LAN command or print option"}}
 }
