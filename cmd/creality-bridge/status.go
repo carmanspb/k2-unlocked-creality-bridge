@@ -29,14 +29,16 @@ func declaration(cfg registration.Config) map[string]any {
 		"netIP": address, "printerVersion": cfg.Printer.FirmwareVersion, "modelVersion": cfg.Printer.FirmwareVersion,
 		"tag": bridgeVersion, "enableAITest": 0, "enableFaultStop": 0, "firstFaultReminder": 0,
 		"darkUpgrade": 0, "support3mf": 0, "features": "[]", "camera": 0, "video": 0, "livestream": 0,
+		"machine_ptc_exist": 0, "maxBoxTemp": 0,
 	}
 }
 
 type backendLimits struct {
-	Chamber         string
-	MaxTemp         float64 `json:"max_temp"`
-	MaxSpeedPercent int     `json:"variable_max_speed_percent"`
-	MaxFlowPercent  int     `json:"variable_max_flow_percent"`
+	Chamber          string
+	MaxTemp          float64  `json:"max_temp"`
+	MaxChamberTarget *float64 `json:"max_chamber_target"`
+	MaxSpeedPercent  int      `json:"variable_max_speed_percent"`
+	MaxFlowPercent   int      `json:"variable_max_flow_percent"`
 }
 
 func configuredBackendLimits(ctx context.Context, backend *moonraker) map[string]backendLimits {
@@ -66,14 +68,20 @@ func configuredChamber(limits map[string]backendLimits, fallback string) string 
 	return ""
 }
 
-func configuredHeaterLimits(ctx context.Context, backend *moonraker) map[string]int {
-	limits := make(map[string]int)
-	for name, setting := range configuredBackendLimits(ctx, backend) {
-		if value := setting.MaxTemp; value >= 1 && value <= 1000 {
-			limits[name] = int(value)
-		}
+// Use the printer's operating limit when specified. The heater's max_temp
+// can be a shutdown threshold above the usable target range.
+func chamberTargetLimit(limits map[string]backendLimits, heater string) (int, bool) {
+	maximum := limits[heater].MaxTemp
+	if !chamberHeaterName.MatchString(heater) || maximum < 1 || maximum > 1000 {
+		return 0, false
 	}
-	return limits
+	if target := limits["k2_print_warmup"].MaxChamberTarget; target != nil {
+		maximum = min(maximum, *target)
+	}
+	if maximum < 0 {
+		return 0, false
+	}
+	return int(maximum), true
 }
 
 func (limits backendLimits) overrideLimits() (speed, flow int) {

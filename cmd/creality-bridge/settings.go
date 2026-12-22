@@ -56,7 +56,12 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 				return false
 			}
 		}
-		maximum, known := configuredHeaterLimits(ctx, d.backend)[object]
+		limits := configuredBackendLimits(ctx, d.backend)
+		limit := limits[object].MaxTemp
+		maximum, known := int(limit), limit >= 1 && limit <= 1000
+		if key == "boxTemp2" {
+			maximum, known = chamberTargetLimit(limits, object)
+		}
 		if !known || value > maximum {
 			return false
 		}
