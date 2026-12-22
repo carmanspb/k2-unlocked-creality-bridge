@@ -46,8 +46,9 @@ func TestCloudSessionPreservesLegacyOverrideLimits(t *testing.T) {
 func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimits bool) {
 	t.Helper()
 	var pauses atomic.Int32
-	var ready, invalidateNextSnapshot atomic.Bool
+	var ready, invalidateNextSnapshot, nextPrint atomic.Bool
 	var offlineSnapshots, statusQueries atomic.Int32
+	const hostedImage = "https://fixture.oss-cn-shanghai.aliyuncs.com/fixture.png"
 	fixtureBytes, err := os.ReadFile("../../docs/creality-cloud/fixtures/tk-pc-cfs-inventory.json")
 	if err != nil {
 		t.Fatal(err)
@@ -91,16 +92,25 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 			} else if r.URL.Query().Get("box") == nativeCFSFields {
 				fmt.Fprintf(w, `{"result":{"status":{"box":%s}}}`, box)
 			} else {
+				filename := "fixture.gcode"
+				if nextPrint.Load() {
+					filename = "without-thumbnail.gcode"
+				}
 				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
-					"state":"standby","filename":"fixture.gcode","print_duration":0},"virtual_sdcard":{"progress":0},
+					"state":"printing","filename":%q,"print_duration":0},"virtual_sdcard":{"progress":0},
 					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0},"heater_generic test_chamber":{"temperature":37,"target":40},"box":%s}}}`,
-					nozzleTemperature.Load(), nozzleTarget.Load(), box)
+					filename, nozzleTemperature.Load(), nozzleTarget.Load(), box)
 			}
 		case "/server/files/metadata":
-			if r.URL.Query().Get("filename") != "fixture.gcode" {
+			switch r.URL.Query().Get("filename") {
+			case "fixture.gcode":
+				fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","size":64,"modified":10,"thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128,"size":128}]}}`)
+			case "without-thumbnail.gcode":
+				fmt.Fprint(w, `{"result":{"filename":"without-thumbnail.gcode","size":75,"modified":20}}`)
+			default:
 				t.Error("unexpected job thumbnail lookup")
+				http.NotFound(w, r)
 			}
-			fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128,"size":128}]}}`)
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
 		case "/printer/gcode/script":
@@ -138,6 +148,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, CameraPort: 1984, IP: "192.0.2.55"}}
+	cfg.Cloud.FilePreviews = true
 	if legacyLimits {
 		cfg.Printer.Controls.MaxSpeedPercent = 130
 		cfg.Printer.Controls.MaxFlowPercent = 110
@@ -176,6 +187,8 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 		}
 	}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, video: newCloudVideo("global", ""), completed: make(map[string]rpcReply)}
+	previewID := mediaRecordID("gcodes", gcodeFile{Path: "fixture.gcode", Size: 64, Modified: 10})
+	dispatcher.uploader = &timelapseUploads{previews: map[string]cloudPreview{previewID: {URL: hostedImage}}}
 	// Seed a completed request from the previous transport.
 	// The TK catalog belongs to the bridge session across broker reconnects.
 	dispatcher.tkCatalog = make([]gcodeFile, 6)
@@ -290,13 +303,13 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	var status struct {
 		Connect                             *int
 		MaxNozzleTemp, MaxBedTemp, BoxTemp2 int
-		PrintFileImg                        string
+		Print, PrintFileImg                 string
 		CFSConnect, CFSInsert, Multicolor   int
 		CFSList                             []struct{ PortList []json.RawMessage }
 	}
 	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &status) != nil ||
 		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 || status.BoxTemp2 != 40 ||
-		status.PrintFileImg != "http://127.0.0.1:17128/gcodes/.thumbs/fixture.png" ||
+		status.Print != "fixture.gcode" || status.PrintFileImg != hostedImage ||
 		status.CFSConnect != 1 || status.CFSInsert != 1 || status.Multicolor != 1 ||
 		len(status.CFSList) != 1 || len(status.CFSList[0].PortList) != 4 {
 		t.Fatalf("expected recovered attributes, got %s %s", packet.TopicName, packet.Payload)
@@ -410,6 +423,12 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	packet = readPublication()
 	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"nozzleTemp2":200}` {
 		t.Fatalf("expected updated nozzle target attribute, got %s %s", packet.TopicName, packet.Payload)
+	}
+
+	nextPrint.Store(true)
+	packet = readPublication()
+	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"print":"without-thumbnail.gcode","printFileImg":""}` {
+		t.Fatalf("next job did not clear the previous job's preview: %s %s", packet.TopicName, packet.Payload)
 	}
 
 	before := offlineSnapshots.Load()
