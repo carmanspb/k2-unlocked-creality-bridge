@@ -108,7 +108,17 @@ func serveCloud(ctx context.Context, cfg registration.Config, backend *moonraker
 	}
 	if cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
 		dispatcher.uploader = newTimelapseUploads(cfg, token, backend.client, logger)
-		defer dispatcher.uploader.close()
+		backend.timelapseMu.Lock()
+		backend.timelapseUploader = dispatcher.uploader
+		backend.timelapseMu.Unlock()
+		defer func() {
+			dispatcher.uploader.close()
+			backend.timelapseMu.Lock()
+			if backend.timelapseUploader == dispatcher.uploader {
+				backend.timelapseUploader = nil
+			}
+			backend.timelapseMu.Unlock()
+		}()
 	}
 
 	delay := 5 * time.Second

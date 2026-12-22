@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +21,10 @@ type moonraker struct {
 	lan     atomic.Pointer[lanService]
 	baseURL string
 	client  *http.Client
+
+	// Serialize Cloud upload submission with deletion from either client.
+	timelapseMu       sync.Mutex
+	timelapseUploader *timelapseUploads
 }
 
 func newMoonraker(baseURL string) (*moonraker, error) {
