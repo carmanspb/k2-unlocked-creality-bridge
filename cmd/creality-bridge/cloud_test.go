@@ -88,7 +88,8 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 				}
 				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
 					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120},%s
-					"ptc_power_limiter":{"chamber":"heater_generic test_chamber"},"heater_generic test_chamber":{"max_temp":55}}}}}}`, macro)
+					"ptc_power_limiter":{"chamber":"heater_generic test_chamber"},"heater_generic test_chamber":{"max_temp":80},
+					"k2_print_warmup":{"max_chamber_target":55}}}}}}`, macro)
 			} else if r.URL.Query().Get("box") == nativeCFSFields {
 				fmt.Fprintf(w, `{"result":{"status":{"box":%s}}}`, box)
 			} else {
@@ -290,7 +291,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	initial := readPublication()
 	// The initial declaration advertises video before signaling connects.
 	// Heater limits arrive once Moonraker is ready.
-	const offline = `{"camera":1,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":1}`
+	const offline = `{"camera":1,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","machine_ptc_exist":0,"maxBoxTemp":0,"model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":1}`
 	if initial.TopicName != attributesTopic || string(initial.Payload) != offline {
 		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
@@ -301,14 +302,16 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	}
 	packet = readPublication()
 	var status struct {
-		Connect                             *int
-		MaxNozzleTemp, MaxBedTemp, BoxTemp2 int
-		Print, PrintFileImg                 string
-		CFSConnect, CFSInsert, Multicolor   int
-		CFSList                             []struct{ PortList []json.RawMessage }
+		Connect                                         *int
+		MaxNozzleTemp, MaxBedTemp, MaxBoxTemp, BoxTemp2 int
+		ChamberHeater                                   int `json:"machine_ptc_exist"`
+		Print, PrintFileImg                             string
+		CFSConnect, CFSInsert, Multicolor               int
+		CFSList                                         []struct{ PortList []json.RawMessage }
 	}
 	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &status) != nil ||
 		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 || status.BoxTemp2 != 40 ||
+		status.ChamberHeater != 1 || status.MaxBoxTemp != 55 ||
 		status.Print != "fixture.gcode" || status.PrintFileImg != hostedImage ||
 		status.CFSConnect != 1 || status.CFSInsert != 1 || status.Multicolor != 1 ||
 		len(status.CFSList) != 1 || len(status.CFSList[0].PortList) != 4 {
@@ -435,7 +438,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	invalidateNextSnapshot.Store(true)
 	ready.Store(false)
 	packet = readPublication()
-	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"connect":0}` || offlineSnapshots.Load() != before+2 {
+	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"connect":0,"machine_ptc_exist":0,"maxBoxTemp":0}` || offlineSnapshots.Load() != before+2 {
 		t.Fatalf("expected only the disconnect delta, got %s %s", packet.TopicName, packet.Payload)
 	}
 

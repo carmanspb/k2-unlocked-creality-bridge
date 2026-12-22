@@ -450,6 +450,10 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		if attrs != nil {
 			maps.Copy(attrs, device)
+			if maximum, ok := chamberTargetLimit(limits, chamber); err == nil && ok && maximum > 0 {
+				attrs["machine_ptc_exist"] = 1
+				attrs["maxBoxTemp"] = maximum
+			}
 			if dispatcher.video != nil && dispatcher.video.online.Load() {
 				attrs["livestream"] = 1
 			}
