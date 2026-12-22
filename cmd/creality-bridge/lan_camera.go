@@ -26,7 +26,7 @@ type lanCamera struct {
 
 func (l *lanService) startCamera() (func(), error) {
 	if !l.cfg.LAN.Camera {
-		return func() {}, nil
+		return startCameraViewerLease(l.ctx, l.cfg, "print"), nil
 	}
 	origin := l.cfg.Printer.CameraBaseURL
 	if origin == "" {
@@ -41,7 +41,12 @@ func (l *lanService) startCamera() (func(), error) {
 	mux.HandleFunc("POST /call/webrtc_local", camera.call)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 14 * time.Second}
 	go server.Serve(listener)
-	return func() { server.Close(); listener.Close() }, nil
+	stopLease := startCameraViewerLease(l.ctx, l.cfg, "print")
+	return func() {
+		stopLease()
+		server.Close()
+		listener.Close()
+	}, nil
 }
 
 func (c *lanCamera) call(w http.ResponseWriter, r *http.Request) {
@@ -70,11 +75,14 @@ func (c *lanCamera) call(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(c.ctx, cancel)
 	defer stop()
-	endpoint, _, err := cameraSignalEndpoint(ctx, c.origin)
+	endpoint, capabilities, err := cameraSignalEndpoint(ctx, c.origin)
 	if err != nil {
 		<-c.viewers
 		http.Error(w, "Camera service unavailable", http.StatusBadGateway)
 		return
+	}
+	if capabilities.BridgeViewerPort != 0 {
+		endpoint = cameraViewerEndpoint(capabilities.BridgeViewerPort, "/api/print/ws?src=chamber")
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
 	peer, answer, err := cameraAnswer(ctx, &dialer, endpoint, offer.SDP)
