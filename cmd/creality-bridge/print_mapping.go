@@ -122,12 +122,13 @@ func (m *moonraker) startPrint(ctx context.Context, name string, assignments []p
 		body, _ := json.Marshal(map[string]string{"filename": name})
 		return m.post(ctx, "/printer/print/start", string(body))
 	}
+	return m.startMappedPrint(ctx, name, assignments, false)
+}
+
+func (m *moonraker) startMappedPrint(ctx context.Context, name string, assignments []printAssignment, allowUnusedTools bool) error {
 	box, err := m.inspectPrint(ctx, name)
 	if err != nil {
 		return err
-	}
-	if len(box.Info.Tools) != len(assignments) {
-		return errPrintMapping
 	}
 	if _, err := box.inventory(""); err != nil {
 		return err
@@ -147,10 +148,6 @@ func (m *moonraker) startPrint(ctx context.Context, name string, assignments []p
 	}
 	var mapping [16]string
 	for _, a := range assignments {
-		index, ok := destinations[a.slot]
-		if !ok {
-			return errPrintMapping
-		}
 		tool := -1
 		for _, candidate := range box.Info.Tools {
 			n := *candidate.Tool
@@ -167,7 +164,15 @@ func (m *moonraker) startPrint(ctx context.Context, name string, assignments []p
 				tool = n
 			}
 		}
+		if tool < 0 && allowUnusedTools && a.source != "" {
+			// LAN slicers can send assignments for every configured project filament.
+			continue
+		}
 		if tool < 0 || mapping[tool] != "" {
+			return errPrintMapping
+		}
+		index, ok := destinations[a.slot]
+		if !ok {
 			return errPrintMapping
 		}
 		mapping[tool] = fmt.Sprintf("%d:%d", tool, index)
@@ -177,6 +182,9 @@ func (m *moonraker) startPrint(ctx context.Context, name string, assignments []p
 		if pair != "" {
 			pairs = append(pairs, pair)
 		}
+	}
+	if len(pairs) == 0 || len(pairs) != len(box.Info.Tools) {
+		return errPrintMapping
 	}
 	return m.script(ctx, fmt.Sprintf(`BOX_PRINT_START FILENAME="%s" MAP=%s`, name, strings.Join(pairs, ",")))
 }

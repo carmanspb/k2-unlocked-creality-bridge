@@ -412,7 +412,7 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 			if !match.matchesStart(req.Params["multiColorPrint"]) {
 				return failure(400, "Multicolor print requires matching CFS assignments and calibration disabled")
 			}
-			err = l.backend.startPrint(ctx, match.file, match.assignments)
+			err = l.backend.startMappedPrint(ctx, match.file, match.assignments, true)
 		case len(req.Params) == 1 || (len(req.Params) == 2 && string(req.Params["enableSelfTest"]) == "0"):
 			if len(req.Params) == 1 && req.Params["opGcodeFile"] == nil {
 				return failure(400, "Unsupported LAN command")

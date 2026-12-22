@@ -61,6 +61,9 @@ func TestLANMappedPrintSurvivesClientClosingSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, frame := range []string{testLANColorMatch, testLANMultiColorPrint} {
+		if frame == testLANColorMatch {
+			frame = strings.Replace(frame, `"list":[`, `"list":[{"id":"T1A","type":"PLA","color":"#000000","boxId":1,"materialId":0},`, 1)
+		}
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
 			t.Fatal(err)
 		}
