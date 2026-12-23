@@ -177,6 +177,11 @@ func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid G-code filename", http.StatusBadRequest)
 		return
 	}
+	if !l.backend.lanUploadActive.CompareAndSwap(false, true) {
+		http.Error(w, "Another LAN upload is in progress", http.StatusServiceUnavailable)
+		return
+	}
+	defer l.backend.lanUploadActive.Store(false)
 	deadline := time.Now().Add(5 * time.Minute)
 	_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
