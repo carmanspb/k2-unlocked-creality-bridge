@@ -372,10 +372,7 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				select {
-				case actionRequests <- lanAction{lease: lease, request: req, phase: phase}:
-					if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
-						return
-					}
+				case actionRequests <- lanAction{lease: lease, request: req}:
 				default:
 					lease.release()
 					if write(lanFailure(503, "LAN action queue is busy")) != nil {
