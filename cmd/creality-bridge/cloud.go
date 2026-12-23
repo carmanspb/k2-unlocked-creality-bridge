@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -233,6 +235,71 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var queuedBytes atomic.Int64
 	rpcDone := make(chan struct{})
 	subscriptionsReady := make(chan struct{})
+	var publicationMu sync.Mutex
+	catalogIncoming := make(chan mqtt.Message, 8)
+	catalogDone := make(chan struct{})
+	processRPC := func(message mqtt.Message) {
+		queuedBytes.Add(-int64(len(message.Topic()) + len(message.Payload())))
+		if ctx.Err() != nil {
+			return
+		}
+		if message.Retained() {
+			return
+		}
+		if message.Topic() == attributesTopic {
+			if dispatcher.video != nil {
+				dispatcher.video.sharedToken(message.Payload())
+			}
+			return
+		}
+		topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
+		if topic == "" {
+			return
+		}
+		if method, params, ok := decodeRPC(message.Payload()); ok {
+			for _, key := range []string{
+				"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
+				"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
+				"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
+				"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
+				"setFeedratePct", "setFlowratePct",
+				"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
+			} {
+				if _, exists := params[key]; exists {
+					logger.Info("Cloud workflow request", "method", method, "property", key,
+						"rejected", bytes.Equal(reply, controlReply(false)), "attribute_updates", len(attributes))
+				}
+			}
+		}
+		publicationMu.Lock()
+		defer publicationMu.Unlock()
+		for _, publication := range attributes {
+			if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {
+				cancel()
+				return
+			}
+		}
+		if waitMQTT(ctx, client.Publish(topic, 1, false, reply)) != nil {
+			cancel()
+			return
+		}
+	}
+	go func() {
+		defer close(catalogDone)
+		select {
+		case <-ctx.Done():
+			return
+		case <-subscriptionsReady:
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case message := <-catalogIncoming:
+				processRPC(message)
+			}
+		}
+	}()
 	go func() {
 		defer close(rpcDone)
 		select {
@@ -245,47 +312,15 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			case <-ctx.Done():
 				return
 			case message := <-incoming:
-				queuedBytes.Add(-int64(len(message.Topic()) + len(message.Payload())))
-				if ctx.Err() != nil {
-					return
-				}
-				if message.Retained() {
-					continue
-				}
-				if message.Topic() == attributesTopic {
-					if dispatcher.video != nil {
-						dispatcher.video.sharedToken(message.Payload())
-					}
-					continue
-				}
-				topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
-				if topic == "" {
-					continue
-				}
-				if method, params, ok := decodeRPC(message.Payload()); ok {
-					for _, key := range []string{
-						"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
-						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
-						"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
-						"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
-						"setFeedratePct", "setFlowratePct",
-						"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
-					} {
-						if _, exists := params[key]; exists {
-							logger.Info("Cloud workflow request", "method", method, "property", key,
-								"rejected", bytes.Equal(reply, controlReply(false)), "attribute_updates", len(attributes))
-						}
-					}
-				}
-				for _, publication := range attributes {
-					if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {
+				if !message.Retained() && strings.HasPrefix(message.Topic(), requestPrefix) && catalogRead(message.Payload()) {
+					select {
+					case catalogIncoming <- message:
+					default:
 						cancel()
 						return
 					}
-				}
-				if waitMQTT(ctx, client.Publish(topic, 1, false, reply)) != nil {
-					cancel()
-					return
+				} else {
+					processRPC(message)
 				}
 			}
 		}
@@ -293,6 +328,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	defer func() {
 		cancel()
 		<-rpcDone
+		<-catalogDone
 		if dispatcher.transfers != nil {
 			dispatcher.transfers.resetSession()
 		}

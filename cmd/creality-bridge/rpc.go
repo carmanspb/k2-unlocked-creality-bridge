@@ -30,6 +30,10 @@ type rpcReply struct {
 
 type rpcDispatcher struct {
 	mu                sync.Mutex
+	catalogMu         sync.Mutex
+	catalogVersion    atomic.Uint64
+	catalogGeneration uint64
+	pending           map[string]*catalogPending
 	fanReadbacks      atomic.Uint32
 	statusRefresh     chan struct{}
 	backendCompatible bool
@@ -66,6 +70,20 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	if d.cfg.Printer.BackendProfile != "" && !d.backendCompatible {
 		return response, controlReply(false), nil
 	}
+	if pending := d.pending[id]; pending != nil {
+		if pending.fingerprint != fingerprint {
+			return response, controlReply(false), nil
+		}
+		d.mu.Unlock()
+		select {
+		case <-pending.done:
+		case <-ctx.Done():
+		}
+		d.mu.Lock()
+		if ctx.Err() != nil {
+			return "", nil, nil
+		}
+	}
 	if previous, exists := d.completed[id]; exists {
 		if previous.fingerprint != fingerprint {
 			return response, controlReply(false), nil
@@ -82,6 +100,9 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	}
 	if !ok {
 		return remember(controlReply(false), nil)
+	}
+	if catalogRead(body) {
+		return d.dispatchCatalogLocked(ctx, id, fingerprint, method, params)
 	}
 	if reply, publications, handled := d.fileRPC(ctx, method, params); handled {
 		return remember(reply, publications)
