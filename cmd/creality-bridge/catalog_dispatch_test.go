@@ -279,3 +279,41 @@ func TestDeletionRefreshesFollowingCatalogPages(t *testing.T) {
 		t.Fatalf("page after refreshed deletion: %s", reply)
 	}
 }
+
+func TestQueuedCatalogReadCannotAdoptMutationGeneration(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"result":[{"path":"old.gcode","permissions":"r"}]}`)
+	}))
+	defer server.Close()
+	backend, _ := newMoonraker(server.URL)
+	d := &rpcDispatcher{backend: backend}
+	done := make(chan struct{})
+	d.catalogMu.Lock()
+	go func() {
+		defer close(done)
+		d.dispatch(t.Context(), requestPrefix+"1", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		d.mu.Lock()
+		reserved := d.pending["1"] != nil
+		if reserved {
+			generation := d.catalogVersion.Add(1)
+			d.storeCatalog(generation, []gcodeFile{{Path: "fresh.gcode", Permissions: "r"}})
+			d.mu.Unlock()
+			break
+		}
+		d.mu.Unlock()
+		if time.Now().After(deadline) {
+			d.catalogMu.Unlock()
+			t.Fatal("catalog request did not reserve its ID")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	d.catalogMu.Unlock()
+	<-done
+	cached := d.catalogCache.Load()
+	if cached == nil || cached.generation != 1 || len(cached.files) != 1 || cached.files[0].Path != "fresh.gcode" {
+		t.Fatalf("queued read replaced the mutation's refreshed catalog: %+v", cached)
+	}
+}

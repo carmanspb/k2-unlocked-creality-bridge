@@ -36,9 +36,11 @@ func (d *rpcDispatcher) dispatchCatalogLocked(ctx context.Context, id string, fi
 	pending := &catalogPending{fingerprint: fingerprint, done: make(chan struct{})}
 	d.pending[id] = pending
 	work := &rpcDispatcher{cfg: d.cfg, backend: d.backend, video: d.video, uploader: d.uploader}
+	// Bind this read to the generation at reservation, before a mutation can
+	// begin while it waits for another catalog request.
+	generation := d.catalogVersion.Load()
 	d.mu.Unlock()
 	d.catalogMu.Lock()
-	generation := d.catalogVersion.Load()
 	if cached := d.catalogCache.Load(); cached != nil && cached.generation == generation {
 		work.tkCatalog = cached.files
 	}
