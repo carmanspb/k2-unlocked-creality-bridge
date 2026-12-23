@@ -23,6 +23,10 @@ type moonraker struct {
 	baseURL     string
 	client      *http.Client
 
+	// Order cancellation from either client after pending Cloud print work.
+	printCancelMu sync.Mutex
+	transfers     atomic.Pointer[cloudTransfers]
+
 	// Serialize Cloud upload submission with deletion from either client.
 	timelapseMu       sync.Mutex
 	timelapseUploader *timelapseUploads
@@ -107,6 +111,16 @@ func checkMoonraker(ctx context.Context, cfg registration.Config) error {
 }
 
 func (m *moonraker) printAction(ctx context.Context, action string) error {
+	if action == "cancel" {
+		// Admission shares this lock; a new transfer cannot race past Stop.
+		// Workers never take it, so cancellation can wait for their final
+		// handoff before asking Moonraker to stop any accepted print.
+		m.printCancelMu.Lock()
+		defer m.printCancelMu.Unlock()
+		if transfers := m.transfers.Load(); transfers != nil {
+			transfers.stop()
+		}
+	}
 	return m.post(ctx, "/printer/print/"+action, "{}")
 }
 

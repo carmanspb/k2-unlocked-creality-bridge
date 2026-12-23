@@ -111,7 +111,7 @@ func (d *rpcDispatcher) deleteGcodes(ctx context.Context, targets []json.RawMess
 		if ctx.Err() != nil {
 			return false
 		}
-		d.tkCatalog = nil
+		d.catalogVersion.Add(1)
 		if !d.backend.deleteFile(ctx, "gcodes", name) {
 			return false
 		}
@@ -299,7 +299,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			if len(params) != 1 || !d.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:") {
 				return controlReply(false), nil, true
 			}
-			reply, attrs := d.filePage(ctx, 0, filePageRich)
+			reply, attrs := d.refreshedFilePage(ctx)
 			return reply, attrs, true
 		}
 		name, ok := localFile(raw, "printbox:")
@@ -432,7 +432,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if len(params) != 1 || json.Unmarshal(raw, &targets) != nil || !d.deleteGcodes(ctx, targets, "") {
 			return controlReply(false), nil, true
 		}
-		reply, attrs := d.filePage(ctx, 0, filePageRich)
+		reply, attrs := d.refreshedFilePage(ctx)
 		return reply, attrs, true
 	}
 
