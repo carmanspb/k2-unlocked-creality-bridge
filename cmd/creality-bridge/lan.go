@@ -177,6 +177,11 @@ func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid G-code filename", http.StatusBadRequest)
 		return
 	}
+	if !l.backend.lanUploadActive.CompareAndSwap(false, true) {
+		http.Error(w, "Another LAN upload is in progress", http.StatusServiceUnavailable)
+		return
+	}
+	defer l.backend.lanUploadActive.Store(false)
 	deadline := time.Now().Add(5 * time.Minute)
 	_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
@@ -192,16 +197,22 @@ func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Expected a matching file part", http.StatusBadRequest)
 		return
 	}
-	if err := os.MkdirAll(l.cfg.LAN.UploadDir, 0700); err != nil {
-		http.Error(w, "Upload storage unavailable", http.StatusServiceUnavailable)
+	reservation := int64(maxLANUpload)
+	if r.ContentLength > 0 {
+		reservation = min(reservation, r.ContentLength)
+	}
+	release, err := l.backend.storage.reserve(l.cfg.LAN.UploadDir, reservation)
+	if err != nil {
+		http.Error(w, "Upload storage is busy or full", http.StatusServiceUnavailable)
 		return
 	}
-	file, err := os.CreateTemp(l.cfg.LAN.UploadDir, "creality-lan-gcode-*")
+	defer release()
+	file, err := l.backend.storage.create(l.cfg.LAN.UploadDir, "creality-lan-gcode-")
 	if err != nil {
 		http.Error(w, "Upload storage unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	defer os.Remove(file.Name())
+	defer l.backend.storage.remove(l.cfg.LAN.UploadDir, file)
 	defer file.Close()
 	size, err := io.Copy(file, io.LimitReader(part, maxLANUpload+1))
 	if size > maxLANUpload {

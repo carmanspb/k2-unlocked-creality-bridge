@@ -501,6 +501,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 			t.Fatalf("rejected filament request left the spinner active: %s", reply)
 		}
 	}
+	backend.storage = testTransferStorage(t, cfg.LAN.UploadDir)
 	upload := func(partName string, status int, complete bool) {
 		t.Helper()
 		var body bytes.Buffer
@@ -524,7 +525,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		}
 		if partName == "fixture-upload.gcode" {
 			entries, err := os.ReadDir(cfg.LAN.UploadDir)
-			if err != nil || len(entries) != 0 {
+			if err != nil || len(entries) != 1 || entries[0].Name() != ".bridge-transfer.lock" {
 				t.Fatalf("upload staging after HTTP %d: %v (%v)", status, entries, err)
 			}
 		}
