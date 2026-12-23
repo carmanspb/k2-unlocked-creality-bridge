@@ -59,7 +59,8 @@ disconnects, a LAN status consumer can refresh the shared snapshot. Closing
 the last LAN viewer ends LAN-driven refreshes. The normal polling interval is four seconds. New snapshots wake LAN viewers immediately, and accepted controls
 can request an earlier shared status read. CFS feed and retract temporarily
 reduce the read interval to one second for up to 15 seconds. Discovery and file access don't
-start status polling.
+start status polling. File and history reads use a bounded read queue, so a slow
+read does not prevent the same connection from delivering printer controls.
 
 ## PC verification
 

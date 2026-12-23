@@ -28,7 +28,7 @@ func (d *rpcDispatcher) renameFile(ctx context.Context, source, dest string) boo
 	if !d.backend.canMutateGcodes(ctx, []string{source, dest}) {
 		return false
 	}
-	d.tkCatalog = nil
+	d.catalogVersion.Add(1)
 	body, _ := json.Marshal(map[string]string{"source": "gcodes/" + source, "dest": "gcodes/" + dest})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.backend.baseURL+"/server/files/move", bytes.NewReader(body))
 	if err != nil {

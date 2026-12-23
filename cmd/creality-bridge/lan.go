@@ -301,6 +301,28 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	var updates <-chan struct{}
 	var revision uint64
 	var printMatch lanPrintMatch
+	readRequests := make(chan lanRequest, 8)
+	readReplies := make(chan map[string]any, 1)
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case req := <-readRequests:
+				reply := l.request(ctx, req, &lanPrintMatch{})
+				if reply != nil {
+					select {
+					case readReplies <- reply:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-readDone }()
 	sendStatus := func(force bool) error {
 		status, nextRevision, nextUpdates := l.sampleAndWatch(ctx)
 		updates = nextUpdates
@@ -327,6 +349,16 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			if req.Method == "get" {
+				select {
+				case readRequests <- req:
+				default:
+					if write(lanFailure(503, "LAN read queue is busy")) != nil {
+						return
+					}
+				}
+				continue
+			}
 			phase := 0
 			if req.Method == "set" && len(req.Params) == 1 && req.Params["feedInOrOut"] != nil {
 				phase, _ = lanFilamentCommand(req.Params["feedInOrOut"])
@@ -339,6 +371,10 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 				reply["feedState"] = l.filamentReadback()
 			}
 			if reply != nil && write(reply) != nil {
+				return
+			}
+		case reply := <-readReplies:
+			if write(reply) != nil {
 				return
 			}
 		case <-ping.C:

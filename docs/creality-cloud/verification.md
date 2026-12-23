@@ -37,7 +37,7 @@ with its original ID to check duplicate handling.
 | Area | Check |
 | --- | --- |
 | Registration | Test a missing key, two keys, a rejected import, saved credential reuse and removal of the original key only after success. |
-| Files | Compare pagination and metadata. Check that an invalid checksum blocks upload and that a cancelled transfer cannot start printing. |
+| Files | Compare pagination and metadata. Hold a thumbnail metadata response, request Stop on the same MQTT connection, and verify Moonraker receives it before metadata completes. Repeat a catalog request ID and verify one metadata lookup with identical replies. Check that an invalid checksum blocks upload and that a cancelled transfer cannot start printing. |
 | CFS | Check slot and RFID readback after edits, feed and unload. Validate assignments before starting a mapped job. |
 | Media | Check image and video URLs separately. Confirm range requests, removal from history and the Cloud record after upload. |
 | Video | Connect two viewers, disconnect one and verify that the other stays connected. Inspect the selected ICE pair when checking off-LAN delivery. |
