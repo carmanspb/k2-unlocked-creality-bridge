@@ -18,6 +18,7 @@ import (
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
 
 type moonraker struct {
+	lanUploadActive    atomic.Bool
 	storage            *transferStorage
 	temporaryDirectory string
 	cfsReadback        cfsReadback
