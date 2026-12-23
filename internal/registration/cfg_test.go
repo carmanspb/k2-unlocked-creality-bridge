@@ -46,7 +46,7 @@ func TestCFGTemplates(t *testing.T) {
 	if cfg.StateDir != "/mnt/UDISK/.k2-unlocked/system/creality-bridge-state" {
 		t.Fatal("packaged registration state must stay in private storage")
 	}
-	if cfg.LAN.UploadDir != filepath.Join(cfg.StateDir, "lan-uploads") {
+	if cfg.TemporaryDir != "/mnt/UDISK/.k2-unlocked/scratch/creality-bridge" || cfg.LAN.UploadDir != cfg.TemporaryDir {
 		t.Fatalf("unexpected packaged LAN upload directory: %q", cfg.LAN.UploadDir)
 	}
 	if cfg.LAN.HTTPPort != 8081 || !cfg.LAN.Camera || cfg.Printer.Controls.BackendProfile != "k2-unlocked" {

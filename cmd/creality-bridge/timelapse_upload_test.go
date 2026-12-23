@@ -44,6 +44,8 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		return reply(clip), nil
 	})}
 	u := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
+	u.cfg.TemporaryDir = t.TempDir()
+	u.storage = testTransferStorage(t, u.cfg.TemporaryDir)
 	defer u.close()
 	var hosts []string
 	storageAttempts := 0
@@ -180,6 +182,8 @@ func TestCloudTimelapsePreview(t *testing.T) {
 		return reply(png), nil
 	})}
 	u := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
+	u.cfg.TemporaryDir = t.TempDir()
+	u.storage = testTransferStorage(t, u.cfg.TemporaryDir)
 	defer u.close()
 	u.cloud.Transport = downloadTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host {

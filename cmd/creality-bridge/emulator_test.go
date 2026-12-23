@@ -62,6 +62,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	media := httptest.NewServer(backend.serveMedia("timelapse"))
 	defer media.Close()
 	endpoint.Media = media.URL
+	configureTestStorage(t, backend)
 	transfers := newCloudTransfers([]string{"files.example.invalid"}, backend, nil)
 	defer transfers.close()
 	transfers.client.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {

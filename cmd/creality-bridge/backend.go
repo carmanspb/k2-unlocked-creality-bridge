@@ -18,10 +18,13 @@ import (
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
 
 type moonraker struct {
-	cfsReadback cfsReadback
-	lan         atomic.Pointer[lanService]
-	baseURL     string
-	client      *http.Client
+	lanUploadActive    atomic.Bool
+	storage            *transferStorage
+	temporaryDirectory string
+	cfsReadback        cfsReadback
+	lan                atomic.Pointer[lanService]
+	baseURL            string
+	client             *http.Client
 
 	// Order cancellation from either client after pending Cloud print work.
 	printCancelMu sync.Mutex

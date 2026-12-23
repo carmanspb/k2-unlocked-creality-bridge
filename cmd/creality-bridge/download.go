@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -262,11 +261,23 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 			return errors.New("invalid Cloud checksum")
 		}
 	}
-	stage, err := os.CreateTemp("", "k2-cloud-payload-")
+	reservation := maxPrintBytes
+	if resp.ContentLength > 0 {
+		reservation = resp.ContentLength
+	}
+	if compressed {
+		reservation += maxPrintBytes
+	}
+	release, err := t.backend.storage.reserve(t.backend.temporaryDirectory, reservation)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(stage.Name())
+	defer release()
+	stage, err := t.backend.storage.create(t.backend.temporaryDirectory, "k2-cloud-payload-")
+	if err != nil {
+		return err
+	}
+	defer t.backend.storage.remove(t.backend.temporaryDirectory, stage)
 	defer stage.Close()
 	var source io.Reader = io.LimitReader(resp.Body, maxPrintBytes+1)
 	if resp.ContentLength > 0 {
@@ -291,11 +302,11 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		return err
 	}
 	if compressed {
-		decoded, err := os.CreateTemp("", "k2-cloud-gcode-")
+		decoded, err := t.backend.storage.create(t.backend.temporaryDirectory, "k2-cloud-gcode-")
 		if err != nil {
 			return err
 		}
-		defer os.Remove(decoded.Name())
+		defer t.backend.storage.remove(t.backend.temporaryDirectory, decoded)
 		defer decoded.Close()
 		reader, err := gzip.NewReader(stage)
 		if err != nil {

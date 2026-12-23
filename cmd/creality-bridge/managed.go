@@ -11,6 +11,7 @@ import (
 // The private control loop owns all transitions. Both transports share a single
 // Moonraker client, but neither owns the lifetime of the other.
 type managedBridge struct {
+	storage                *transferStorage
 	cfg                    registration.Config
 	logger                 *slog.Logger
 	backend                *moonraker
@@ -34,6 +35,7 @@ func (b *managedBridge) start(ctx context.Context, cloud bool) error {
 		if err != nil {
 			return err
 		}
+		backend.storage, backend.temporaryDirectory = b.storage, b.cfg.TemporaryDir
 		b.backend = backend
 	}
 	if !cloud {
