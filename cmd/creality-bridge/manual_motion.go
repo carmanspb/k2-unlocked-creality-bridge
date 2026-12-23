@@ -19,7 +19,7 @@ func (d *rpcDispatcher) manualMotion(ctx context.Context, raw json.RawMessage) b
 		return false
 	}
 	if d.cfg.Printer.BackendProfile == "k2-unlocked" {
-		return nativeCloudMotion.MatchString(input) && d.backend.script(ctx, input) == nil
+		return nativeCloudMotion.MatchString(input) && d.actionResult(d.backend.script(ctx, input))
 	}
 	if d.cfg.Printer.Controls.PeripheralProfile != "stock-k2" {
 		return false
@@ -47,11 +47,11 @@ func (d *rpcDispatcher) manualMotion(ctx context.Context, raw json.RawMessage) b
 		return false
 	}
 	if match == nil {
-		return d.backend.script(ctx, input) == nil
+		return d.actionResult(d.backend.script(ctx, input))
 	}
 	position, err := strconv.ParseFloat(match[2], 64)
 	if err != nil {
 		return false
 	}
-	return d.backend.script(ctx, "G0 "+match[1]+strconv.FormatFloat(position, 'f', -1, 64)) == nil
+	return d.actionResult(d.backend.script(ctx, "G0 "+match[1]+strconv.FormatFloat(position, 'f', -1, 64)))
 }

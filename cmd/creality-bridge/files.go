@@ -337,7 +337,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 				return controlReply(false), nil, true
 			}
 		}
-		if d.backend.startPrint(ctx, name, assignments) != nil {
+		if !d.actionResult(d.backend.startPrint(ctx, name, assignments)) {
 			return controlReply(false), nil, true
 		}
 		if appStart {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -86,53 +87,76 @@ func (l *lanService) control(ctx context.Context, key string, raw json.RawMessag
 }
 
 func (l *lanService) motion(ctx context.Context, key string, raw json.RawMessage) bool {
+	return l.motionResult(ctx, key, raw) == nil
+}
+
+func (l *lanService) motionReply(ctx context.Context, key string, raw json.RawMessage) map[string]any {
+	l.mu.Lock()
+	connected := l.status["connect"] == 1
+	l.mu.Unlock()
+	if !connected {
+		return lanFailure(400, "LAN motion is unavailable")
+	}
+	if err := l.motionResult(ctx, key, raw); err != nil {
+		if errors.Is(err, errActionUncertain) {
+			return lanFailure(504, "Command result unknown; check printer state before retrying")
+		}
+		return lanFailure(400, "LAN motion rejected")
+	}
+	l.requestStatusRefresh(false)
+	return nil
+}
+
+type lanMotionStatus struct {
+	readiness
+	Print  struct{ State string } `json:"print_stats"`
+	Motion struct {
+		Position []float64 `json:"gcode_position"`
+		Absolute bool      `json:"absolute_coordinates"`
+	} `json:"gcode_move"`
+}
+
+func (l *lanService) motionResult(ctx context.Context, key string, raw json.RawMessage) error {
 	var command string
 	if key == "autohome" && string(raw) == "0" {
 		command = ""
 	} else if json.Unmarshal(raw, &command) != nil {
-		return false
+		return errors.New("LAN motion rejected")
 	}
 	if key == "autohome" && command != "" && command != "X Y" && command != "Z" {
-		return false
+		return errors.New("LAN motion rejected")
 	}
 	var match []string
 	if key == "setPosition" {
 		match = lanAxisMove.FindStringSubmatch(command)
 		if match == nil || (match[1] == "Z") != (match[3] == "600") {
-			return false
+			return errors.New("LAN motion rejected")
 		}
 	}
-	var status struct {
-		readiness
-		Print  struct{ State string } `json:"print_stats"`
-		Motion struct {
-			Position []float64 `json:"gcode_position"`
-			Absolute bool      `json:"absolute_coordinates"`
-		} `json:"gcode_move"`
-	}
+	var status lanMotionStatus
 	if l.backend.query(ctx, url.Values{"webhooks": {"state"}, "print_stats": {"state"},
 		"gcode_move": {"gcode_position,absolute_coordinates"}}, &status) != nil ||
 		status.Webhooks.State != "ready" {
-		return false
+		return errors.New("LAN motion rejected")
 	}
 	switch status.Print.State {
 	case "standby", "complete", "cancelled":
 	default:
-		return false
+		return errors.New("LAN motion rejected")
 	}
 	if key == "autohome" {
-		return l.backend.script(ctx, strings.TrimSpace("G28 "+command)) == nil
+		return l.backend.script(ctx, strings.TrimSpace("G28 "+command))
 	}
 	if !status.Motion.Absolute || len(status.Motion.Position) < 3 {
-		return false
+		return errors.New("LAN motion rejected")
 	}
 	delta, _ := strconv.ParseFloat(match[2], 64)
 	if delta == 0 || delta < -100 || delta > 100 {
-		return false
+		return errors.New("LAN motion rejected")
 	}
 	axis := strings.IndexByte("XYZ", match[1][0])
 	position := status.Motion.Position[axis] + delta
-	return l.backend.script(ctx, fmt.Sprintf("G0 %s%.3f F%s", match[1], position, match[3])) == nil
+	return l.backend.script(ctx, fmt.Sprintf("G0 %s%.3f F%s", match[1], position, match[3]))
 }
 
 func lanModifyMaterial(ctx context.Context, d *rpcDispatcher, raw json.RawMessage) bool {

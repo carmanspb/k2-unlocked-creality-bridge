@@ -240,9 +240,11 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	var publicationMu sync.Mutex
 	catalogIncoming := make(chan mqtt.Message, 8)
 	catalogDone := make(chan struct{})
-	processRPC := func(message mqtt.Message) {
+	actionIncoming := make(chan cloudAction, 8)
+	actionDone := make(chan struct{})
+	processRPC := func(operationCtx context.Context, message mqtt.Message) {
 		queuedBytes.Add(-int64(len(message.Topic()) + len(message.Payload())))
-		processCloudRPC(ctx, client, message, dispatcher, logger, cancel, &publicationMu)
+		processCloudRPC(ctx, operationCtx, client, message, dispatcher, logger, cancel, &publicationMu)
 	}
 	go func() {
 		defer close(catalogDone)
@@ -256,7 +258,24 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			case <-ctx.Done():
 				return
 			case message := <-catalogIncoming:
-				processRPC(message)
+				processRPC(ctx, message)
+			}
+		}
+	}()
+	go func() {
+		defer close(actionDone)
+		select {
+		case <-ctx.Done():
+			return
+		case <-subscriptionsReady:
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case job := <-actionIncoming:
+				processRPC(job.lease.ctx, job.message)
+				job.lease.release()
 			}
 		}
 	}()
@@ -272,6 +291,23 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			case <-ctx.Done():
 				return
 			case message := <-incoming:
+				if !message.Retained() && strings.HasPrefix(message.Topic(), requestPrefix) && actionRPC(message.Payload()) {
+					lease, ok := backend.newAction(ctx)
+					if !ok {
+						rejected, reject := context.WithCancel(ctx)
+						reject()
+						processRPC(rejected, message)
+						continue
+					}
+					select {
+					case actionIncoming <- cloudAction{lease: lease, message: message}:
+					default:
+						lease.release()
+						cancel()
+						return
+					}
+					continue
+				}
 				if !message.Retained() && strings.HasPrefix(message.Topic(), requestPrefix) && catalogRead(message.Payload()) {
 					select {
 					case catalogIncoming <- message:
@@ -280,7 +316,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 						return
 					}
 				} else {
-					processRPC(message)
+					processRPC(ctx, message)
 				}
 			}
 		}
@@ -289,6 +325,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		cancel()
 		<-rpcDone
 		<-catalogDone
+		<-actionDone
 		if dispatcher.transfers != nil {
 			dispatcher.transfers.resetSession()
 		}
@@ -662,7 +699,12 @@ func serviceOrigin(address string, port int) string {
 	return "http://" + net.JoinHostPort(address, strconv.Itoa(port))
 }
 
-func processCloudRPC(ctx context.Context, client mqtt.Client, message mqtt.Message, dispatcher *rpcDispatcher, logger *slog.Logger, cancel context.CancelFunc, publicationMu *sync.Mutex) {
+type cloudAction struct {
+	lease   *actionLease
+	message mqtt.Message
+}
+
+func processCloudRPC(ctx, operationCtx context.Context, client mqtt.Client, message mqtt.Message, dispatcher *rpcDispatcher, logger *slog.Logger, cancel context.CancelFunc, publicationMu *sync.Mutex) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -675,7 +717,7 @@ func processCloudRPC(ctx context.Context, client mqtt.Client, message mqtt.Messa
 		}
 		return
 	}
-	topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
+	topic, reply, attributes := dispatcher.dispatch(operationCtx, message.Topic(), message.Retained(), message.Payload())
 	if topic == "" {
 		return
 	}

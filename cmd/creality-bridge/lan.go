@@ -300,7 +300,8 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	}()
 	var updates <-chan struct{}
 	var revision uint64
-	var printMatch lanPrintMatch
+	actionRequests := make(chan lanAction, 8)
+	actionDone := make(chan struct{})
 	readRequests := make(chan lanRequest, 8)
 	readReplies := make(chan map[string]any, 1)
 	readDone := make(chan struct{})
@@ -322,7 +323,8 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	defer func() { cancel(); <-readDone }()
+	go l.runActions(ctx, actionRequests, readReplies, actionDone)
+	defer func() { cancel(); <-readDone; <-actionDone }()
 	sendStatus := func(force bool) error {
 		status, nextRevision, nextUpdates := l.sampleAndWatch(ctx)
 		updates = nextUpdates
@@ -342,7 +344,16 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 			return
 		case req, ok := <-requests:
 			if !ok {
-				return
+				close(actionRequests)
+				for {
+					select {
+					case <-actionDone:
+						return
+					case <-readReplies:
+					case <-ctx.Done():
+						return
+					}
+				}
 			}
 			if req.Method == "get" && string(req.Params["reqGcodeFile"]) == "1" {
 				if sendStatus(true) != nil {
@@ -362,11 +373,29 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 			phase := 0
 			if req.Method == "set" && len(req.Params) == 1 && req.Params["feedInOrOut"] != nil {
 				phase, _ = lanFilamentCommand(req.Params["feedInOrOut"])
-				if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
-					return
-				}
 			}
-			reply := l.request(ctx, req, &printMatch)
+			if lanAsyncAction(req) {
+				lease, ok := l.backend.newAction(ctx)
+				if !ok {
+					if write(lanFailure(503, "LAN action queue is busy")) != nil {
+						return
+					}
+					continue
+				}
+				select {
+				case actionRequests <- lanAction{lease: lease, request: req}:
+				default:
+					lease.release()
+					if write(lanFailure(503, "LAN action queue is busy")) != nil {
+						return
+					}
+				}
+				continue
+			}
+			if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
+				return
+			}
+			reply := l.request(ctx, req, &lanPrintMatch{})
 			if phase != 0 && reply["err"] != nil {
 				reply["feedState"] = l.filamentReadback()
 			}
@@ -459,6 +488,8 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 							return l.removeLocalFile(ctx, filename)
 						}
 					}
+				case "autohome", "setPosition":
+					return l.motionReply(ctx, key, raw)
 				case "pause", "stop", "colorMatch", "multiColorPrint":
 				default:
 					if l.control(ctx, key, raw) {
@@ -510,6 +541,9 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 			return lanFailure(400, "Unsupported LAN command or print option")
 		}
 		if err != nil {
+			if errors.Is(err, errActionUncertain) {
+				return lanFailure(504, "Command result unknown; check printer state before retrying")
+			}
 			return lanFailure(503, "Moonraker did not accept the print command")
 		}
 		l.requestStatusRefresh(false)
