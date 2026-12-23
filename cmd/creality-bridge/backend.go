@@ -16,8 +16,15 @@ import (
 )
 
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
+var errActionUncertain = errors.New("Moonraker command result is unknown")
+
+const printerActionTimeout = 10 * time.Minute
 
 type moonraker struct {
+	actionGate  sync.Mutex
+	actions     map[*actionLease]context.CancelFunc
+	actionEpoch uint64
+
 	cfsReadback cfsReadback
 	lan         atomic.Pointer[lanService]
 	baseURL     string
@@ -112,13 +119,19 @@ func checkMoonraker(ctx context.Context, cfg registration.Config) error {
 
 func (m *moonraker) printAction(ctx context.Context, action string) error {
 	if action == "cancel" {
-		// Admission shares this lock; a new transfer cannot race past Stop.
-		// Workers never take it, so cancellation can wait for their final
-		// handoff before asking Moonraker to stop any accepted print.
+		// Hold both admission gates until pending work is invalidated and
+		// Moonraker acknowledges cancellation. Workers never take these gates.
 		m.printCancelMu.Lock()
 		defer m.printCancelMu.Unlock()
+		m.actionGate.Lock()
+		defer m.actionGate.Unlock()
+		m.actionEpoch++
+		for _, cancel := range m.actions {
+			cancel()
+		}
 		if transfers := m.transfers.Load(); transfers != nil {
 			transfers.stop()
+
 		}
 	}
 	return m.post(ctx, "/printer/print/"+action, "{}")
@@ -129,18 +142,29 @@ func (m *moonraker) script(ctx context.Context, command string) error {
 	if err != nil {
 		return err
 	}
-	return m.post(ctx, "/printer/gcode/script", string(body))
+	return m.postWithBudget(ctx, "/printer/gcode/script", string(body), longPrinterScript(command))
 }
 
 func (m *moonraker) post(ctx context.Context, endpoint, body string) error {
+	return m.postWithBudget(ctx, endpoint, body, endpoint == "/printer/print/start")
+}
+
+func (m *moonraker) postWithBudget(ctx context.Context, endpoint, body string, long bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		m.baseURL+endpoint, strings.NewReader(body))
 	if err != nil {
 		return errors.New("could not prepare Moonraker print action")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.client.Do(req)
+	client := *m.client
+	if long {
+		client.Timeout = printerActionTimeout
+	}
+	resp, err := client.Do(req)
 	if err != nil {
+		if long {
+			return errActionUncertain
+		}
 		return errors.New("Moonraker print action result unavailable")
 	}
 	defer resp.Body.Close()
@@ -151,6 +175,9 @@ func (m *moonraker) post(ctx context.Context, endpoint, body string) error {
 	replyBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	var reply struct{ Result string }
 	if err != nil || len(replyBody) > limit || json.Unmarshal(replyBody, &reply) != nil || reply.Result != "ok" {
+		if long {
+			return errActionUncertain
+		}
 		return errors.New("Moonraker did not acknowledge the print action")
 	}
 	return nil

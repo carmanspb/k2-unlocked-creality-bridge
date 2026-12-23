@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strconv"
@@ -29,6 +30,8 @@ type rpcReply struct {
 }
 
 type rpcDispatcher struct {
+	actionMu          sync.Mutex
+	actionErr         error
 	mu                sync.Mutex
 	catalogMu         sync.Mutex
 	catalogVersion    atomic.Uint64
@@ -64,9 +67,6 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	fingerprint := sha256.Sum256(body)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if ctx.Err() != nil {
-		return "", nil, nil
-	}
 	if d.cfg.Printer.BackendProfile != "" && !d.backendCompatible {
 		return response, controlReply(false), nil
 	}
@@ -92,6 +92,10 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 		return response, previous.body, previous.attributes
 	}
 
+	if ctx.Err() != nil {
+		d.remember(id, rpcReply{fingerprint: fingerprint, body: controlReply(false)})
+		return response, controlReply(false), nil
+	}
 	method, params, ok := decodeRPC(body)
 	remember := func(reply []byte, publications [][]byte) (string, []byte, [][]byte) {
 		d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: publications,
@@ -104,17 +108,26 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 	if catalogRead(body) {
 		return d.dispatchCatalogLocked(ctx, id, fingerprint, method, params)
 	}
+	if actionRPC(body) {
+		return d.dispatchActionLocked(ctx, id, fingerprint, method, params)
+	}
+	reply, publications := d.execute(ctx, method, params)
+	return remember(reply, publications)
+}
+
+func (d *rpcDispatcher) execute(ctx context.Context, method string, params map[string]json.RawMessage) ([]byte, [][]byte) {
+	d.actionErr = nil
 	if reply, publications, handled := d.fileRPC(ctx, method, params); handled {
-		return remember(reply, publications)
+		return reply, publications
 	}
 	if method == "get" && params["getElapseInfor"] != nil {
-		return remember(d.timelapsePage(ctx, params), nil)
+		return d.timelapsePage(ctx, params), nil
 	}
 	if method == "get" {
-		return remember(d.readRPC(ctx, params), nil)
+		return d.readRPC(ctx, params), nil
 	}
 	if reply, publications, handled := d.preparationOptions(ctx, params); handled {
-		return remember(reply, publications)
+		return reply, publications
 	}
 
 	reply := controlReply(false)
@@ -127,7 +140,10 @@ func (d *rpcDispatcher) dispatch(ctx context.Context, topic string, retained boo
 		}
 		reply = controlReply(accepted)
 	}
-	return remember(reply, nil)
+	if errors.Is(d.actionErr, errActionUncertain) {
+		return uncertainActionReply(), nil
+	}
+	return reply, nil
 }
 
 func (d *rpcDispatcher) touch(id string) {
@@ -228,11 +244,11 @@ func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawM
 		case "autohome:0":
 			return d.manualMotion(ctx, json.RawMessage(`"G28"`))
 		case "pause:0":
-			return d.backend.printAction(ctx, "resume") == nil
+			return d.actionResult(d.backend.printAction(ctx, "resume"))
 		case "pause:1":
-			return d.backend.printAction(ctx, "pause") == nil
+			return d.actionResult(d.backend.printAction(ctx, "pause"))
 		case "stop:1":
-			return d.backend.printAction(ctx, "cancel") == nil
+			return d.actionResult(d.backend.printAction(ctx, "cancel"))
 		case "stop:0", "stop:2":
 			return true
 		}
