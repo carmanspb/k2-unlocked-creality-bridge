@@ -211,9 +211,6 @@ func (d *rpcDispatcher) control(ctx context.Context, params map[string]json.RawM
 		case "pause:1":
 			return d.backend.printAction(ctx, "pause") == nil
 		case "stop:1":
-			if d.transfers != nil {
-				d.transfers.stop()
-			}
 			return d.backend.printAction(ctx, "cancel") == nil
 		case "stop:0", "stop:2":
 			return true

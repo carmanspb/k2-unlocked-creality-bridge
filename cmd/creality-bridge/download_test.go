@@ -219,8 +219,27 @@ func TestCloudDownload(t *testing.T) {
 }
 
 func TestStopCancelsActivePrintDownload(t *testing.T) {
+	var transfers *cloudTransfers
+	var cancelled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/printer/print/cancel" {
+			t.Error("unexpected Moonraker operation")
+		}
+		select {
+		case <-transfers.job.done:
+		default:
+			t.Error("Moonraker cancellation arrived before the transfer stopped")
+		}
+		cancelled.Store(true)
+		fmt.Fprint(w, `{"result":"ok"}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	started := make(chan struct{})
-	transfers := newCloudTransfers([]string{"files.example.test"}, nil, nil)
+	transfers = newCloudTransfers([]string{"files.example.test"}, backend, nil)
 	defer transfers.close()
 	transfers.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {
 		close(started)
@@ -239,24 +258,6 @@ func TestStopCancelsActivePrintDownload(t *testing.T) {
 	}
 	if transfers.admit(ctx, "https://files.example.test/second.gcode", true, false, nil) {
 		t.Fatal("second transfer admitted")
-	}
-	var cancelled atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/printer/print/cancel" {
-			t.Error("unexpected Moonraker operation")
-		}
-		select {
-		case <-transfers.job.done:
-		default:
-			t.Error("Moonraker cancellation arrived before the transfer stopped")
-		}
-		cancelled.Store(true)
-		fmt.Fprint(w, `{"result":"ok"}`)
-	}))
-	defer server.Close()
-	backend, err := newMoonraker(server.URL)
-	if err != nil {
-		t.Fatal(err)
 	}
 	dispatcher := &rpcDispatcher{backend: backend, transfers: transfers, completed: make(map[string]rpcReply)}
 	_, reply, _ := dispatcher.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"set","params":{"stop":1}}`))
@@ -283,7 +284,7 @@ func TestCloudDownloadRequiresPublicDNSAnswers(t *testing.T) {
 
 func TestTKPrintRejectsInvalidURLBeforeTransfer(t *testing.T) {
 	dispatcher := &rpcDispatcher{
-		transfers: newCloudTransfers([]string{"files.example.test"}, nil, nil),
+		transfers: newCloudTransfers([]string{"files.example.test"}, &moonraker{}, nil),
 		completed: make(map[string]rpcReply),
 	}
 	defer dispatcher.transfers.close()
