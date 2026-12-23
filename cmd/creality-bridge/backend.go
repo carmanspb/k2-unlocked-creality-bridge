@@ -120,7 +120,7 @@ func checkMoonraker(ctx context.Context, cfg registration.Config) error {
 func (m *moonraker) printAction(ctx context.Context, action string) error {
 	if action == "cancel" {
 		// Hold both admission gates until pending work is invalidated and
-		// Moonraker acknowledges cancellation. Workers never take these gates.
+		// Moonraker acknowledges cancellation. No worker holds either gate during backend I/O.
 		m.printCancelMu.Lock()
 		defer m.printCancelMu.Unlock()
 		m.actionGate.Lock()
@@ -129,9 +129,9 @@ func (m *moonraker) printAction(ctx context.Context, action string) error {
 		for _, cancel := range m.actions {
 			cancel()
 		}
+		clear(m.actions)
 		if transfers := m.transfers.Load(); transfers != nil {
 			transfers.stop()
-
 		}
 	}
 	return m.post(ctx, "/printer/print/"+action, "{}")

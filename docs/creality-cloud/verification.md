@@ -37,6 +37,7 @@ with its original ID to check duplicate handling.
 | Area | Check |
 | --- | --- |
 | Registration | Test a missing key, two keys, a rejected import, saved credential reuse and removal of the original key only after success. |
+| Actions | Delay homing or print-start acknowledgment beyond three seconds and verify the successful result. Stop from either client while another client has running and queued starts; verify no queued start executes afterward. Repeat the original request ID after a lost acknowledgment and verify no retry. |
 | Files | Compare pagination and metadata. Hold a thumbnail metadata response, request Stop on the same MQTT connection, and verify Moonraker receives it before metadata completes. Repeat a catalog request ID and verify one metadata lookup with identical replies. Check that an invalid checksum blocks upload and that a cancelled transfer cannot start printing. |
 | CFS | Check slot and RFID readback after edits, feed and unload. Validate assignments before starting a mapped job. |
 | Media | Check image and video URLs separately. Confirm range requests, removal from history and the Cloud record after upload. |

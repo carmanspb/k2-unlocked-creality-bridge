@@ -362,11 +362,8 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 			phase := 0
 			if req.Method == "set" && len(req.Params) == 1 && req.Params["feedInOrOut"] != nil {
 				phase, _ = lanFilamentCommand(req.Params["feedInOrOut"])
-				if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
-					return
-				}
 			}
-			if req.Method == "set" && !urgentParams(req.Method, req.Params) {
+			if lanAsyncAction(req) {
 				lease, ok := l.backend.newAction(ctx)
 				if !ok {
 					if write(lanFailure(503, "LAN action queue is busy")) != nil {
@@ -376,6 +373,9 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 				}
 				select {
 				case actionRequests <- lanAction{lease: lease, request: req, phase: phase}:
+					if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
+						return
+					}
 				default:
 					lease.release()
 					if write(lanFailure(503, "LAN action queue is busy")) != nil {
@@ -384,7 +384,14 @@ func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			if reply := l.request(ctx, req, &lanPrintMatch{}); reply != nil && write(reply) != nil {
+			if phase != 0 && write(map[string]any{"feedState": phase}) != nil {
+				return
+			}
+			reply := l.request(ctx, req, &lanPrintMatch{})
+			if phase != 0 && reply["err"] != nil {
+				reply["feedState"] = l.filamentReadback()
+			}
+			if reply != nil && write(reply) != nil {
 				return
 			}
 		case reply := <-readReplies:

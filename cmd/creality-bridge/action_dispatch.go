@@ -7,13 +7,34 @@ import (
 	"strings"
 )
 
-func urgentParams(method string, params map[string]json.RawMessage) bool {
-	return method == "set" && len(params) == 1 && (string(params["stop"]) == "1" || string(params["pause"]) == "0" || string(params["pause"]) == "1")
-}
-
 func actionRPC(body []byte) bool {
 	method, params, ok := decodeRPC(body)
-	return ok && method == "set" && !urgentParams(method, params) && !catalogRead(body) && params["print"] == nil && params["sendFile"] == nil
+	if !ok || method != "set" || catalogRead(body) {
+		return false
+	}
+	if len(params) == 1 && string(params["autohome"]) == "0" {
+		return true
+	}
+	var command string
+	if len(params) == 1 && json.Unmarshal(params["gcodeCmd"], &command) == nil {
+		return longPrinterScript(command)
+	}
+	return json.Unmarshal(params["opGcodeFile"], &command) == nil && strings.HasPrefix(command, "printbox:")
+}
+
+func lanAsyncAction(req lanRequest) bool {
+	if req.Method != "set" {
+		return false
+	}
+	if len(req.Params) == 1 {
+		for _, key := range []string{"autohome", "setPosition", "colorMatch", "multiColorPrint"} {
+			if req.Params[key] != nil {
+				return true
+			}
+		}
+	}
+	var command string
+	return json.Unmarshal(req.Params["opGcodeFile"], &command) == nil && strings.HasPrefix(command, "printprt:")
 }
 
 // Retain the synchronous result and deduplication, while allowing urgent

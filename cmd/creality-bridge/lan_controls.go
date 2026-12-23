@@ -107,6 +107,15 @@ func (l *lanService) motionReply(ctx context.Context, key string, raw json.RawMe
 	return nil
 }
 
+type lanMotionStatus struct {
+	readiness
+	Print  struct{ State string } `json:"print_stats"`
+	Motion struct {
+		Position []float64 `json:"gcode_position"`
+		Absolute bool      `json:"absolute_coordinates"`
+	} `json:"gcode_move"`
+}
+
 func (l *lanService) motionResult(ctx context.Context, key string, raw json.RawMessage) error {
 	var command string
 	if key == "autohome" && string(raw) == "0" {
@@ -124,14 +133,7 @@ func (l *lanService) motionResult(ctx context.Context, key string, raw json.RawM
 			return errors.New("LAN motion rejected")
 		}
 	}
-	var status struct {
-		readiness
-		Print  struct{ State string } `json:"print_stats"`
-		Motion struct {
-			Position []float64 `json:"gcode_position"`
-			Absolute bool      `json:"absolute_coordinates"`
-		} `json:"gcode_move"`
-	}
+	var status lanMotionStatus
 	if l.backend.query(ctx, url.Values{"webhooks": {"state"}, "print_stats": {"state"},
 		"gcode_move": {"gcode_position,absolute_coordinates"}}, &status) != nil ||
 		status.Webhooks.State != "ready" {

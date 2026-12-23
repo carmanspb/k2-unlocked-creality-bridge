@@ -136,3 +136,20 @@ Bridge calls these existing services. They are separate from the listeners above
 | File contents | `GET`, `HEAD` and `DELETE /server/files/{root}/{file}` |
 | Native CFS | `POST /printer/box/api/info`, `POST /printer/box/api/profile`, `POST /printer/box/api/submit` |
 | K2 Camera | `GET /api/capabilities`, WebSocket `/api/ws` |
+
+## Long-running printer commands
+
+Motion and print-start requests retain their result until Moonraker acknowledges
+completion, with a ten-minute action deadline. Status reads, quick settings,
+print inspection, pause/resume and Stop retain the short backend timeout.
+Stop invalidates queued and running Bridge action requests across LAN and Cloud
+before asking Moonraker to cancel. Actions accepted after Stop finishes form a
+new command sequence. An orderly LAN socket close allows already accepted
+commands to finish; disabling the service cancels their request contexts.
+
+If an accepted motion or print start loses its acknowledgment, Bridge reports
+`Command result unknown; check printer state before retrying` (error code 504).
+An uncertain result does not establish that Klipper cancelled the operation.
+Bridge does not automatically retry it; Cloud duplicates of the same request ID
+receive the recorded result. Check the shared printer status before issuing a
+new request.
