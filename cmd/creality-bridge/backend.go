@@ -18,7 +18,7 @@ import (
 var errMoonrakerUnavailable = errors.New("Moonraker is unavailable")
 var errActionUncertain = errors.New("Moonraker command result is unknown")
 
-const printerActionTimeout = 10 * time.Minute
+const printerActionTimeout = 4 * time.Minute
 
 type moonraker struct {
 	actionGate  sync.Mutex

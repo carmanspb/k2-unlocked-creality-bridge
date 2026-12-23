@@ -306,11 +306,37 @@ func TestOnlyMotionAndStartReceiveLongActionBudget(t *testing.T) {
 			t.Errorf("quick command %q received budget %s", command, remaining)
 		}
 	}
-	if err := backend.script(t.Context(), "G28\tX"); err != nil {
+	for _, action := range []func() error{
+		func() error { return backend.script(t.Context(), "G28\tX") },
+		func() error { return backend.post(t.Context(), "/printer/print/start", `{"filename":"part.gcode"}`) },
+	} {
+		if err := action(); err != nil {
+			t.Fatal(err)
+		}
+		if remaining > 4*time.Minute || remaining < 4*time.Minute-time.Second {
+			t.Fatalf("long action must receive a four-minute maximum, got %s", remaining)
+		}
+	}
+}
+
+func TestLongActionPreservesShorterCallerDeadline(t *testing.T) {
+	backend, _ := newMoonraker("http://backend.invalid")
+	var remaining time.Duration
+	backend.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {
+		deadline, ok := r.Context().Deadline()
+		if !ok {
+			t.Fatal("missing caller deadline")
+		}
+		remaining = time.Until(deadline)
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"result":"ok"}`))}, nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := backend.script(ctx, "G28"); err != nil {
 		t.Fatal(err)
 	}
-	if remaining < time.Minute {
-		t.Fatalf("motion received only %s", remaining)
+	if remaining <= 0 || remaining > time.Second {
+		t.Fatalf("shorter caller deadline was extended: %s", remaining)
 	}
 }
 

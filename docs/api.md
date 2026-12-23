@@ -140,7 +140,7 @@ Bridge calls these existing services. They are separate from the listeners above
 ## Long-running printer commands
 
 Motion and print-start requests retain their result until Moonraker acknowledges
-completion, with a ten-minute action deadline. Status reads, quick settings,
+completion, with a four-minute action deadline. Status reads, quick settings,
 print inspection, pause/resume and Stop retain the short backend timeout.
 Stop invalidates queued and running Bridge action requests across LAN and Cloud
 before asking Moonraker to cancel. Actions accepted after Stop finishes form a
