@@ -5,6 +5,11 @@ import (
 	"encoding/json"
 )
 
+type catalogSnapshot struct {
+	generation uint64
+	files      []gcodeFile
+}
+
 type catalogPending struct {
 	fingerprint [32]byte
 	done        chan struct{}
@@ -34,17 +39,37 @@ func (d *rpcDispatcher) dispatchCatalogLocked(ctx context.Context, id string, fi
 	d.mu.Unlock()
 	d.catalogMu.Lock()
 	generation := d.catalogVersion.Load()
-	if generation == d.catalogGeneration {
-		work.tkCatalog = d.tkCatalog
+	if cached := d.catalogCache.Load(); cached != nil && cached.generation == generation {
+		work.tkCatalog = cached.files
 	}
 	reply, attributes, _ := work.fileRPC(ctx, method, params)
-	if generation == d.catalogVersion.Load() {
-		d.tkCatalog, d.catalogGeneration = work.tkCatalog, generation
-	}
+	d.storeCatalog(generation, work.tkCatalog)
 	d.catalogMu.Unlock()
 	d.mu.Lock()
 	d.remember(id, rpcReply{fingerprint: fingerprint, body: reply, attributes: attributes, readOnly: true})
 	delete(d.pending, id)
 	close(pending.done)
 	return responsePrefix + id, reply, attributes
+}
+
+// A delayed read must not replace a newer mutation's refreshed catalog.
+func (d *rpcDispatcher) storeCatalog(generation uint64, files []gcodeFile) {
+	next := &catalogSnapshot{generation: generation, files: files}
+	for {
+		previous := d.catalogCache.Load()
+		if previous != nil && previous.generation > generation {
+			return
+		}
+		if d.catalogCache.CompareAndSwap(previous, next) {
+			return
+		}
+	}
+}
+
+func (d *rpcDispatcher) refreshedFilePage(ctx context.Context) ([]byte, [][]byte) {
+	work := &rpcDispatcher{cfg: d.cfg, backend: d.backend, video: d.video, uploader: d.uploader}
+	generation := d.catalogVersion.Load()
+	reply, attributes := work.filePage(ctx, 0, filePageRich)
+	d.storeCatalog(generation, work.tkCatalog)
+	return reply, attributes
 }

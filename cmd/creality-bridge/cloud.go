@@ -240,49 +240,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	catalogDone := make(chan struct{})
 	processRPC := func(message mqtt.Message) {
 		queuedBytes.Add(-int64(len(message.Topic()) + len(message.Payload())))
-		if ctx.Err() != nil {
-			return
-		}
-		if message.Retained() {
-			return
-		}
-		if message.Topic() == attributesTopic {
-			if dispatcher.video != nil {
-				dispatcher.video.sharedToken(message.Payload())
-			}
-			return
-		}
-		topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
-		if topic == "" {
-			return
-		}
-		if method, params, ok := decodeRPC(message.Payload()); ok {
-			for _, key := range []string{
-				"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
-				"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
-				"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
-				"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
-				"setFeedratePct", "setFlowratePct",
-				"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
-			} {
-				if _, exists := params[key]; exists {
-					logger.Info("Cloud workflow request", "method", method, "property", key,
-						"rejected", bytes.Equal(reply, controlReply(false)), "attribute_updates", len(attributes))
-				}
-			}
-		}
-		publicationMu.Lock()
-		defer publicationMu.Unlock()
-		for _, publication := range attributes {
-			if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {
-				cancel()
-				return
-			}
-		}
-		if waitMQTT(ctx, client.Publish(topic, 1, false, reply)) != nil {
-			cancel()
-			return
-		}
+		processCloudRPC(ctx, client, message, dispatcher, logger, cancel, &publicationMu)
 	}
 	go func() {
 		defer close(catalogDone)
@@ -700,4 +658,54 @@ func waitMQTT(ctx context.Context, operation mqtt.Token) error {
 
 func serviceOrigin(address string, port int) string {
 	return "http://" + net.JoinHostPort(address, strconv.Itoa(port))
+}
+
+func processCloudRPC(ctx context.Context, client mqtt.Client, message mqtt.Message, dispatcher *rpcDispatcher, logger *slog.Logger, cancel context.CancelFunc, publicationMu *sync.Mutex) {
+	if ctx.Err() != nil {
+		return
+	}
+	if message.Retained() {
+		return
+	}
+	if message.Topic() == attributesTopic {
+		if dispatcher.video != nil {
+			dispatcher.video.sharedToken(message.Payload())
+		}
+		return
+	}
+	topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
+	if topic == "" {
+		return
+	}
+	logCloudWorkflow(logger, message.Payload(), reply, len(attributes))
+	publicationMu.Lock()
+	defer publicationMu.Unlock()
+	for _, publication := range attributes {
+		if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {
+			cancel()
+			return
+		}
+	}
+	if waitMQTT(ctx, client.Publish(topic, 1, false, reply)) != nil {
+		cancel()
+		return
+	}
+}
+
+func logCloudWorkflow(logger *slog.Logger, body, reply []byte, updates int) {
+	if method, params, ok := decodeRPC(body); ok {
+		for _, key := range []string{
+			"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
+			"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
+			"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
+			"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
+			"setFeedratePct", "setFlowratePct",
+			"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
+		} {
+			if _, exists := params[key]; exists {
+				logger.Info("Cloud workflow request", "method", method, "property", key,
+					"rejected", bytes.Equal(reply, controlReply(false)), "attribute_updates", updates)
+			}
+		}
+	}
 }

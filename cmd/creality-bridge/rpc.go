@@ -32,7 +32,7 @@ type rpcDispatcher struct {
 	mu                sync.Mutex
 	catalogMu         sync.Mutex
 	catalogVersion    atomic.Uint64
-	catalogGeneration uint64
+	catalogCache      atomic.Pointer[catalogSnapshot]
 	pending           map[string]*catalogPending
 	fanReadbacks      atomic.Uint32
 	statusRefresh     chan struct{}
