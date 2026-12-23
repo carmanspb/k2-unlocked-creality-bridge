@@ -192,8 +192,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	dispatcher.uploader = &timelapseUploads{previews: map[string]cloudPreview{previewID: {URL: hostedImage}}}
 	// Seed a completed request from the previous transport.
 	// The TK catalog belongs to the bridge session across broker reconnects.
-	dispatcher.tkCatalog = make([]gcodeFile, 6)
-	dispatcher.tkCatalog[5] = gcodeFile{Path: "fixture.gcode", Permissions: "r"}
+	catalog := make([]gcodeFile, 6)
+	catalog[5] = gcodeFile{Path: "fixture.gcode", Permissions: "r"}
+	dispatcher.storeCatalog(0, catalog)
 	pauseRequest := []byte(`{"method":"set","params":{"pause":1}}`)
 	dispatcher.remember("43", rpcReply{fingerprint: sha256.Sum256(pauseRequest), body: controlReply(true)})
 	dispatcher.transfers = newCloudTransfers([]string{"files.example.test"}, backend, nil)

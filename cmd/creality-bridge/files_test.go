@@ -446,7 +446,7 @@ func TestAppFilePageUsesSessionCatalog(t *testing.T) {
 		backend: backend,
 		cfg:     registration.Config{Printer: registration.PrinterConfig{Controls: registration.ControlConfig{PeripheralProfile: "stock-k2"}}},
 	}
-	_, _ = d.filePage(context.Background(), 0, filePageRich)
+	_, _, _ = d.dispatch(context.Background(), requestPrefix+"10", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	_, reply, _ := d.dispatch(context.Background(), requestPrefix+"1", false, []byte(`{"method":"get","params":{"reqGcodeFile":1}}`))
 	var page struct {
 		Files []struct{ Name, Path, Thumbnail string } `json:"pFileList"`
@@ -456,7 +456,7 @@ func TestAppFilePageUsesSessionCatalog(t *testing.T) {
 		!bytes.Contains(reply, []byte("/local:fixture-5.gcode:0:1.5;")) || queries.Load() != 1 {
 		t.Fatalf("second page did not reuse the TK session catalog: %s", reply)
 	}
-	reply, publications := d.filePage(context.Background(), 2, filePageRich)
+	_, reply, publications := d.dispatch(context.Background(), requestPrefix+"2", false, []byte(`{"method":"get","params":{"reqGcodeFile":2}}`))
 	if string(reply) != `{"code":0,"retGcodeFileInfo":null}` || len(publications) != 1 ||
 		string(publications[0]) != `{"retGcodeFileInfo":null}` || queries.Load() != 1 {
 		t.Fatalf("unexpected end-of-catalog reply: %s; attributes=%q", reply, publications)
