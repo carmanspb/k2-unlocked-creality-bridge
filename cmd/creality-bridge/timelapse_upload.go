@@ -35,6 +35,7 @@ var (
 )
 
 type timelapseUploads struct {
+	storage       *transferStorage
 	cfg           registration.Config
 	stateOwner    string
 	local, cloud  *http.Client
@@ -253,11 +254,16 @@ type uploadGrant struct {
 }
 
 func (u *timelapseUploads) upload(ctx context.Context, source, name string, size int64, token, device string) (string, error) {
-	file, err := os.CreateTemp("", "k2-timelapse-*")
+	release, err := u.storage.reserve(u.cfg.TemporaryDir, size)
 	if err != nil {
 		return "", errVideoUpload
 	}
-	defer os.Remove(file.Name())
+	defer release()
+	file, err := u.storage.create(u.cfg.TemporaryDir, "k2-timelapse-")
+	if err != nil {
+		return "", errVideoUpload
+	}
+	defer u.storage.remove(u.cfg.TemporaryDir, file)
 	defer file.Close()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {

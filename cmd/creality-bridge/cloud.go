@@ -47,11 +47,12 @@ func brokerURL(cfg registration.CloudConfig) (string, error) {
 	}
 }
 
-func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger) error {
+func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger, storage *transferStorage) error {
 	backend, err := newMoonraker(cfg.MoonrakerURL)
 	if err != nil {
 		return err
 	}
+	backend.storage, backend.temporaryDirectory = storage, cfg.TemporaryDir
 	defer backend.client.CloseIdleConnections()
 	stopLAN, err := startLAN(ctx, cfg, backend)
 	if err != nil {
@@ -110,6 +111,7 @@ func serveCloud(ctx context.Context, cfg registration.Config, backend *moonraker
 	}
 	if cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
 		dispatcher.uploader = newTimelapseUploads(cfg, token, backend.client, logger)
+		dispatcher.uploader.storage = backend.storage
 		backend.timelapseMu.Lock()
 		backend.timelapseUploader = dispatcher.uploader
 		backend.timelapseMu.Unlock()

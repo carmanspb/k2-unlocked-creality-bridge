@@ -119,6 +119,7 @@ func TestCloudDownload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			configureTestStorage(t, backend)
 			transfers := newCloudTransfers([]string{"files.example.test"}, backend, nil)
 			defer transfers.close()
 			transfers.client.Transport = downloadTransport(func(r *http.Request) (*http.Response, error) {

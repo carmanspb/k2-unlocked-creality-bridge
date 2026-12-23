@@ -102,6 +102,7 @@ func (f *cancelledTransferFixture) download(r *http.Request) (*http.Response, er
 func testPendingCloudStop(t *testing.T, origin, phase string, reject bool) {
 	f := &cancelledTransferFixture{t: t, phase: phase, reject: reject, reached: make(chan struct{}), release: make(chan struct{})}
 	backend, _ := newMoonraker("http://backend.invalid")
+	configureTestStorage(t, backend)
 	backend.client.Transport = downloadTransport(f.backendRequest)
 	transfers := newCloudTransfers([]string{"fixture.invalid"}, backend, nil)
 	defer transfers.close()
@@ -155,6 +156,7 @@ func awaitTransferEvent(t *testing.T, event <-chan struct{}) {
 
 func TestCloudTransferAdmissionWaitsForStop(t *testing.T) {
 	backend, _ := newMoonraker("http://backend.invalid")
+	configureTestStorage(t, backend)
 	cancelEntered, releaseCancel := make(chan struct{}), make(chan struct{})
 	backend.client.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
 		close(cancelEntered)
@@ -190,6 +192,7 @@ func TestCloudTransferAdmissionWaitsForStop(t *testing.T) {
 
 func TestCloudTransferLifecycleRetainsCurrentCancellationOwner(t *testing.T) {
 	backend, _ := newMoonraker("http://backend.invalid")
+	configureTestStorage(t, backend)
 	first := newCloudTransfers(nil, backend, nil)
 	first.resetSession()
 	if backend.transfers.Load() != first {

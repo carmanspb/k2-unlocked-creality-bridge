@@ -13,11 +13,35 @@ The packaged Cloud configuration enables file rename, hosted file previews and m
 
 Cloud media can remain reachable with Print off. See the [media access rules](api.md#cloud-media) and [operating modes](operating-modes.md).
 
-### LAN upload storage
+### Temporary transfer storage
 
-Creality Bridge stages LAN G-code uploads in `/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/lan-uploads/` on the printer. To use another directory, set `upload_directory` in the `[lan]` section of `creality-bridge.cfg` and restart Creality Bridge. Use a persistent directory writable by the `creality-bridge` service account.
+The packaged service stages LAN uploads, Cloud G-code downloads and decompression,
+and timelapse uploads in `/mnt/UDISK/.k2-unlocked/scratch/creality-bridge/`.
+Platform Data Layout creates this private directory for the `creality-bridge`
+account at boot. Bridge locks it for its process lifetime, including while
+Print and Cloud are off. A second Bridge process using the same storage is
+rejected before cleanup. Completed and failed transfers remove their files;
+startup and orderly shutdown remove abandoned Bridge staging files, retaining
+the lock file and any files outside the reserved staging-name prefixes.
+Registration and other persistent state stay in `state_directory`.
 
-After Bridge receives the complete upload, Moonraker saves the G-code in `printer_data/gcodes/`. Bridge deletes its staging file when the request finishes, including when the upload fails. If you omit `upload_directory`, Bridge uses `lan-uploads` inside `state_directory`.
+Set `temporary_directory` under `[bridge]` to change the directory. Existing
+configurations without that setting use `tmp` inside `state_directory`.
+An explicit `[lan] upload_directory` still overrides the LAN staging path;
+it receives its own exclusive lock and the same cleanup and budget rules.
+Use dedicated persistent directories writable by the service account.
+There is no fallback to the system temporary directory. Old `lan-uploads`
+files from earlier versions are left untouched; after stopping the older
+service, abandoned `creality-lan-gcode-*` files there can be removed.
+
+The shared reservation budget is 768 MiB, with 16 MiB free-space headroom.
+Known upload lengths reserve their bounded length; unknown LAN lengths reserve
+the 512 MiB file limit. Gzip downloads also reserve the 128 MiB decoded-file
+limit while retaining compressed input. Timelapses reserve their exact size.
+Reservations conservatively include space promised to concurrent transfers.
+LAN requests return HTTP 503 when storage is busy or full; Cloud transfers
+report failure through their existing progress/log path. Normal file-size
+limits remain unchanged. Moonraker saves accepted G-code in `printer_data/gcodes/`.
 
 ## PC testing and overrides
 

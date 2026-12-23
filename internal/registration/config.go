@@ -22,6 +22,7 @@ type Config struct {
 	LAN           LANConfig     `json:"lan"`
 	Printer       PrinterConfig `json:"printer"`
 	Cloud         CloudConfig   `json:"cloud"`
+	TemporaryDir  string        `json:"temporary_directory"`
 	StateDir      string        `json:"state_directory"`
 	MoonrakerURL  string        `json:"moonraker_url"`
 	ChamberHeater string        `json:"chamber_heater"`
@@ -124,8 +125,13 @@ func loadConfig(path, factoryModel string, readFile func(string) ([]byte, error)
 	if !filepath.IsAbs(cfg.StateDir) {
 		cfg.StateDir = filepath.Join(base, cfg.StateDir)
 	}
+	if cfg.TemporaryDir == "" {
+		cfg.TemporaryDir = filepath.Join(cfg.StateDir, "tmp")
+	} else if !filepath.IsAbs(cfg.TemporaryDir) {
+		cfg.TemporaryDir = filepath.Join(base, cfg.TemporaryDir)
+	}
 	if cfg.LAN.UploadDir == "" {
-		cfg.LAN.UploadDir = filepath.Join(cfg.StateDir, "lan-uploads")
+		cfg.LAN.UploadDir = cfg.TemporaryDir
 	} else if !filepath.IsAbs(cfg.LAN.UploadDir) {
 		cfg.LAN.UploadDir = filepath.Join(base, cfg.LAN.UploadDir)
 	}
