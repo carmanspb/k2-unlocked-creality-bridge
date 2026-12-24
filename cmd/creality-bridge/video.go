@@ -25,7 +25,26 @@ import (
 
 const maxSignalFrame = 64 * 1024
 
-var videoID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var (
+	videoID              = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	errVideoTokenChanged = errors.New("video token changed")
+	errVideoDisabled     = errors.New("video disabled")
+	errVideoTokenExpired = errors.New("video token expired")
+)
+
+type cameraAnswerFailure string
+
+func (failure cameraAnswerFailure) Error() string { return string(failure) }
+
+const (
+	errCameraViewerLimit     cameraAnswerFailure = "viewer_limit"
+	errCameraDial            cameraAnswerFailure = "camera_dial_failed"
+	errCameraSocketClosed    cameraAnswerFailure = "camera_socket_closed"
+	errCameraIdentity        cameraAnswerFailure = "camera_identity_failed"
+	errCameraIdentityTimeout cameraAnswerFailure = "camera_identity_timeout"
+	errCameraICEConfig       cameraAnswerFailure = "camera_ice_config_failed"
+	errCameraOffer           cameraAnswerFailure = "camera_offer_failed"
+)
 
 type cloudVideo struct {
 	logger         *slog.Logger
@@ -35,7 +54,10 @@ type cloudVideo struct {
 	token          string
 	enabled        bool
 	wake           chan struct{}
-	cancel         context.CancelFunc
+	cancel         context.CancelCauseFunc
+	signalingToken string
+	streaming      bool
+	renewalPending bool
 	online         atomic.Bool
 	saveToken      func(string) error
 }
@@ -111,17 +133,55 @@ func (v *cloudVideo) update(token string, enabled *bool) bool {
 		}
 		v.token = token
 	}
+	wasEnabled := v.enabled
 	if enabled != nil {
 		v.enabled = *enabled
 	}
+	if wasEnabled && v.enabled && (v.streaming || v.renewalPending) {
+		currentRoute, expiry, currentValid := cloudVideoURL(v.region, v.signalingToken)
+		nextRoute, _, nextValid := cloudVideoURL(v.region, v.token)
+		if currentValid && !expiry.IsZero() && nextValid && currentRoute == nextRoute {
+			// Keep the original cloud authorization and its original deadline.
+			v.renewalPending = v.token != v.signalingToken
+			if v.renewalPending {
+				v.event("token_rotation_deferred")
+			}
+			return true
+		}
+	}
+	cause := errVideoTokenChanged
+	if !v.enabled {
+		cause = errVideoDisabled
+	}
+	v.renewalPending = false
+	v.reconnectLocked(cause)
+	return true
+}
+
+func (v *cloudVideo) reconnectLocked(cause error) {
 	if v.cancel != nil {
-		v.cancel()
+		v.cancel(cause)
 	}
 	select {
 	case v.wake <- struct{}{}:
 	default:
 	}
-	return true
+}
+
+func (v *cloudVideo) setViewers(streaming, hasSession bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.streaming = streaming
+	if !hasSession && v.renewalPending {
+		v.renewalPending = false
+		v.reconnectLocked(errVideoTokenChanged)
+	}
+}
+
+func (v *cloudVideo) awaitingRenewal() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.renewalPending
 }
 
 func (v *cloudVideo) recognizes(params map[string]json.RawMessage) bool {
@@ -194,25 +254,28 @@ func (v *cloudVideo) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		v.mu.Lock()
 		token, enabled := v.token, v.enabled
-		session, cancel := context.WithCancel(ctx)
+		session, cancel := context.WithCancelCause(ctx)
 		v.cancel = cancel
+		v.signalingToken = token
+		v.streaming = false
+		v.renewalPending = false
 		v.mu.Unlock()
 		if location, expiry, valid := cloudVideoURL(v.region, token); enabled && valid {
 			if expiry.IsZero() {
 				v.relay(session, location, token)
 			} else {
-				expiring, stop := context.WithDeadline(session, expiry)
+				expiring, stop := context.WithDeadlineCause(session, expiry, errVideoTokenExpired)
 				v.relay(expiring, location, token)
 				stop()
 			}
-			cancel()
+			cancel(nil)
 			select {
 			case <-ctx.Done():
 			case <-v.wake:
 			case <-time.After(5 * time.Second):
 			}
 		} else {
-			cancel()
+			cancel(nil)
 			select {
 			case <-ctx.Done():
 			case <-v.wake:
@@ -263,9 +326,10 @@ func supportedCameraCandidate(candidate string) bool {
 
 type cameraPeer struct {
 	*websocket.Conn
-	write      sync.Mutex
-	state      cloudPeerState
-	candidates int
+	sessionNumber uint64
+	write         sync.Mutex
+	state         cloudPeerState
+	candidates    int
 }
 
 func (p *cameraPeer) send(message cameraMessage) error {
@@ -286,21 +350,64 @@ type cloudPeerState struct {
 	ConnectedTime int64  `json:"connectedTime"`
 }
 
+func videoSocketCloseReason(ctx context.Context, err error) string {
+	switch context.Cause(ctx) {
+	case errVideoTokenChanged:
+		return "token_changed"
+	case errVideoDisabled:
+		return "video_disabled"
+	case errVideoTokenExpired:
+		return "token_expired"
+	}
+	if ctx.Err() != nil {
+		return "context_done"
+	}
+	var closed *websocket.CloseError
+	if errors.As(err, &closed) && closed.Code != websocket.CloseAbnormalClosure {
+		return "cloud_close"
+	}
+	var networkErr net.Error
+	if errors.As(err, &networkErr) && networkErr.Timeout() {
+		return "read_timeout"
+	}
+	return "read_error"
+}
+
 func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	cameraEndpoint, capabilities, err := cameraSignalEndpoint(ctx, v.camera)
 	if err != nil {
+		if ctx.Err() == nil {
+			v.event("camera_capabilities_failed")
+		}
 		return
+	}
+	if capabilities.BridgeViewerPort != 0 {
+		cameraEndpoint = cameraViewerEndpoint(capabilities.BridgeViewerPort, "/api/ws?src=chamber")
+	} else if capabilities.CloudViewerPort != 0 {
+		cameraEndpoint = cameraViewerEndpoint(capabilities.CloudViewerPort, "/api/ws?src=chamber")
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	conn, response, err := dialer.DialContext(ctx, location, nil)
 	if err != nil {
+		status := 0
 		if response != nil {
+			status = response.StatusCode
 			response.Body.Close()
+		}
+		if ctx.Err() == nil {
+			v.event("websocket_dial_failed", "http_status", status)
 		}
 		return
 	}
 	v.event("websocket_connected")
-	defer v.event("websocket_closed")
+	var readErr error
+	closeReason := ""
+	defer func() {
+		if closeReason == "" {
+			closeReason = videoSocketCloseReason(ctx, readErr)
+		}
+		v.event("websocket_closed", "reason", closeReason)
+	}()
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	conn.SetReadLimit(maxSignalFrame)
@@ -308,6 +415,7 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 		"action": "join", "to": "server", "token": map[string]string{"jwtToken": token},
 		"clientCtx": map[string]any{"device_brand": "K2Unlocked", "os_version": "linux", "platform_type": 1, "app_version": bridgeVersion},
 	}) != nil {
+		closeReason = "join_write_failed"
 		return
 	}
 	v.event("join_sent")
@@ -324,18 +432,28 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	var peerReaders sync.WaitGroup
 	peers := make(map[string]*cameraPeer)
 	iceServers := make([]videoICEServer, 0)
-	publishStates := func() {
+	answering := false
+	updateStates := func(publish bool, rejectedViewer string) {
 		states := make([]cloudPeerState, 0, len(peers))
+		streaming := false
 		for _, peer := range peers {
 			if peer.state.ICEState != "" {
 				states = append(states, peer.state)
 			}
+			streaming = streaming || peer.state.ICEState == "connected" || peer.state.ICEState == "completed"
 		}
-		slices.SortFunc(states, func(a, b cloudPeerState) int { return strings.Compare(a.ClientID, b.ClientID) })
-		if sendCloud(map[string]any{"action": "push_state", "to": "server",
-			"pushState": map[string]any{"pcPool": states}}) != nil {
-			conn.Close()
+		if rejectedViewer != "" {
+			states = append(states, cloudPeerState{ClientID: rejectedViewer, ICEState: "failed",
+				ConnectedTime: time.Now().Unix()})
 		}
+		if publish || rejectedViewer != "" {
+			slices.SortFunc(states, func(a, b cloudPeerState) int { return strings.Compare(a.ClientID, b.ClientID) })
+			if sendCloud(map[string]any{"action": "push_state", "to": "server",
+				"pushState": map[string]any{"pcPool": states}}) != nil {
+				conn.Close()
+			}
+		}
+		v.setViewers(streaming, answering || len(peers) > 0)
 	}
 	pollCtx, stopPoll := context.WithCancel(ctx)
 	peerReaders.Add(1)
@@ -375,6 +493,10 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 	for ctx.Err() == nil {
 		kind, payload, err := conn.ReadMessage()
 		if err != nil {
+			readErr = err
+			return
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		var frame videoSignal
@@ -382,13 +504,16 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 			continue
 		}
 		if len(frame.ICEServers) > 0 && string(frame.ICEServers) != "null" {
-			parsed, err := parseVideoICEServers(frame.ICEServers)
+			var endpoints videoICEEndpointCounts
+			parsed, err := parseVideoICEServers(frame.ICEServers, &endpoints)
 			if err != nil {
 				v.event("ice_configuration_rejected")
 				continue
 			}
 			iceServers = parsed
-			v.event("ice_configuration_received", "server_count", len(parsed))
+			v.event("ice_configuration_received", "server_count", len(parsed),
+				"usable_turn_udp", endpoints.turnUDP, "filtered_turn_tcp", endpoints.turnTCP,
+				"filtered_turn_secure", endpoints.turnSecure)
 		}
 		if frame.Action == "join" || frame.Action == "push_online" {
 			v.event("join_message_received")
@@ -413,27 +538,48 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 			continue
 		}
 		peerMu.Lock()
-		if previous := peers[frame.From]; previous != nil {
-			previous.Close()
-			delete(peers, frame.From)
-			if previous.state.ICEState != "" {
-				publishStates()
-			}
-		}
-		full := len(peers) >= 4
-		peerMu.Unlock()
-		if full {
+		previous := peers[frame.From]
+		if len(peers) >= 4 && previous == nil {
+			updateStates(false, frame.From)
+			peerMu.Unlock()
+			v.event("offer_rejected", "reason", "viewer_limit")
 			continue
 		}
+		// The current Cloud connection can forward offers until its original
+		// authorization ends. Keep it alive while replacing its last viewer.
+		answering = true
+		if previous != nil {
+			previous.Close()
+			delete(peers, frame.From)
+			updateStates(previous.state.ICEState != "", "")
+		}
+		peerMu.Unlock()
 		sessionNumber := v.nextSession.Add(1)
-		v.event("offer_received", "session", sessionNumber)
+		var replaces uint64
+		if previous != nil {
+			replaces = previous.sessionNumber
+		}
+		v.event("offer_received", "session", sessionNumber, "replaces_session", replaces,
+			"token_rotation_pending", v.awaitingRenewal())
 		var configuration []cameraICEConfig
 		if capabilities.ICEConfigVersion == 1 {
 			configuration = []cameraICEConfig{{ICEServers: iceServers}}
 		}
-		peer, answer, err := cameraAnswer(ctx, &dialer, cameraEndpoint, frame.SDP.Data.SDP, configuration...)
+		peer, answer, attempts, err := cameraAnswerWithRetry(ctx, &dialer, cameraEndpoint, frame.SDP.Data.SDP, configuration...)
 		if err != nil {
-			v.event("camera_answer_failed", "session", sessionNumber)
+			reason := cameraAnswerFailure("context_done")
+			if !errors.As(err, &reason) && ctx.Err() == nil {
+				reason = "negotiation_failed"
+			}
+			v.event("camera_answer_failed", "session", sessionNumber, "reason", string(reason), "attempts", attempts)
+			peerMu.Lock()
+			answering = false
+			rejectedViewer := ""
+			if errors.Is(err, errCameraViewerLimit) {
+				rejectedViewer = frame.From
+			}
+			updateStates(false, rejectedViewer)
+			peerMu.Unlock()
 			continue
 		}
 		if sendCloud(map[string]any{
@@ -442,19 +588,22 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 			},
 		}) != nil {
 			peer.Close()
+			closeReason = "answer_write_failed"
 			return
 		}
-		v.event("answer_forwarded", "session", sessionNumber)
-		session := &cameraPeer{Conn: peer}
+		v.event("answer_forwarded", "session", sessionNumber, "camera_attempts", attempts)
+		session := &cameraPeer{Conn: peer, sessionNumber: sessionNumber}
 		id := frame.From
 		peerMu.Lock()
 		peers[id] = session
+		answering = false
 		peerMu.Unlock()
 		peerReaders.Add(1)
 		go func() {
 			defer peerReaders.Done()
 			defer v.event("camera_session_closed", "session", sessionNumber)
 			var lastDiagnostic string
+			lastLocalType, lastRemoteType := "none", "none"
 			for {
 				var report struct {
 					Type  string
@@ -482,9 +631,11 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 					ICEConnected bool `json:"ice_connected"`
 					AnswerSent   bool `json:"answer_sent"`
 					ICE          struct {
-						State      string
-						LocalType  string `json:"local_candidate_type"`
-						RemoteType string `json:"remote_candidate_type"`
+						LocalType        string `json:"local_candidate_type"`
+						RemoteType       string `json:"remote_candidate_type"`
+						GatheringDone    bool   `json:"gathering_done"`
+						RemoteCandidates uint   `json:"remote_candidates"`
+						RelayCandidates  uint   `json:"relay_candidates"`
 					}
 				}
 				if report.Type != "webrtc/session" || json.Unmarshal(report.Value, &status) != nil || status.Version != 1 {
@@ -495,15 +646,26 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 				default:
 					continue
 				}
-				diagnostic := safeVideoError(status.Error) + "/" + status.State + "/" + strconv.FormatBool(status.ICEConnected) + "/" + safeCandidateType(status.ICE.LocalType) + "/" + safeCandidateType(status.ICE.RemoteType)
+				localType, remoteType := safeCandidateType(status.ICE.LocalType), safeCandidateType(status.ICE.RemoteType)
+				if status.ICEConnected && localType != "none" && remoteType != "none" {
+					lastLocalType, lastRemoteType = localType, remoteType
+				}
+				errorCode := safeVideoError(status.Error)
+				diagnostic := errorCode + "/" + status.State + "/" + strconv.FormatBool(status.ICEConnected) +
+					"/" + localType + "/" + remoteType + "/" + strconv.FormatBool(status.ICE.GatheringDone)
 				if diagnostic != lastDiagnostic {
-					v.event("camera_state", "session", sessionNumber, "state", status.State, "error", safeVideoError(status.Error), "answer_sent", status.AnswerSent, "ice_connected", status.ICEConnected, "local_candidate_type", safeCandidateType(status.ICE.LocalType), "remote_candidate_type", safeCandidateType(status.ICE.RemoteType))
+					v.event("camera_state", "session", sessionNumber, "state", status.State, "error", errorCode,
+						"answer_sent", status.AnswerSent, "ice_connected", status.ICEConnected,
+						"local_candidate_type", localType, "remote_candidate_type", remoteType,
+						"last_local_candidate_type", lastLocalType, "last_remote_candidate_type", lastRemoteType,
+						"gathering_done", status.ICE.GatheringDone, "remote_candidates", status.ICE.RemoteCandidates,
+						"relay_candidates", status.ICE.RelayCandidates)
 					lastDiagnostic = diagnostic
 				}
 				peerMu.Lock()
 				if peers[id] == session && session.state.ICEState != status.State {
 					session.state = cloudPeerState{id, status.State, time.Now().Unix()}
-					publishStates()
+					updateStates(true, "")
 				}
 				peerMu.Unlock()
 				if status.State == "closed" || status.State == "failed" {
@@ -514,8 +676,8 @@ func (v *cloudVideo) relay(ctx context.Context, location, token string) {
 			peerMu.Lock()
 			if peers[id] == session {
 				delete(peers, id)
-				if session.state.ICEState != "" && pollCtx.Err() == nil {
-					publishStates()
+				if pollCtx.Err() == nil {
+					updateStates(session.state.ICEState != "", "")
 				}
 			}
 			peerMu.Unlock()
@@ -586,11 +748,21 @@ func localCameraAddress(host string) bool {
 
 type cameraCapabilities struct {
 	ICEConfigVersion  int `json:"ice_config_version"`
+	CloudViewerPort   int `json:"cloud_viewer_port"`
+	BridgeViewerPort  int `json:"bridge_viewer_port"`
 	Version           int
 	Signaling         string
 	Answerer, Offerer bool
 	LocalTURN         bool   `json:"local_turn"`
 	SessionLifetime   string `json:"session_lifetime"`
+}
+
+func validCameraViewerPort(port int) bool {
+	return port == 0 || (port >= 1024 && port <= 65535)
+}
+
+func cameraViewerEndpoint(port int, path string) string {
+	return "ws://127.0.0.1:" + strconv.Itoa(port) + path
 }
 
 func cameraSignalEndpoint(ctx context.Context, base string) (string, cameraCapabilities, error) {
@@ -614,7 +786,8 @@ func cameraSignalEndpoint(ctx context.Context, base string) (string, cameraCapab
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
 	var caps cameraCapabilities
 	if err != nil || len(data) > 4096 || resp.StatusCode != http.StatusOK || json.Unmarshal(data, &caps) != nil ||
-		caps.Version != 1 || !caps.Answerer || caps.Signaling != "/api/ws" || caps.SessionLifetime != "websocket" {
+		caps.Version != 1 || !caps.Answerer || caps.Signaling != "/api/ws" || caps.SessionLifetime != "websocket" ||
+		!validCameraViewerPort(caps.CloudViewerPort) || !validCameraViewerPort(caps.BridgeViewerPort) {
 		return "", cameraCapabilities{}, errors.New("camera did not advertise a compatible answerer")
 	}
 	if u.Scheme == "https" {
@@ -627,29 +800,38 @@ func cameraSignalEndpoint(ctx context.Context, base string) (string, cameraCapab
 	return u.String(), caps, nil
 }
 
+func cameraAnswerWithRetry(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp string, configuration ...cameraICEConfig) (*websocket.Conn, string, int, error) {
+	const maxAttempts = 4
+	for attempt := 1; ; attempt++ {
+		peer, answer, err := cameraAnswer(ctx, dialer, endpoint, sdp, configuration...)
+		if attempt == maxAttempts || !(errors.Is(err, errCameraViewerLimit) || errors.Is(err, errCameraSocketClosed)) {
+			return peer, answer, attempt, err
+		}
+		// Retry only when the camera has not received the offer.
+		select {
+		case <-ctx.Done():
+			return nil, "", attempt, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func cameraAnswer(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp string, configuration ...cameraICEConfig) (*websocket.Conn, string, error) {
 	peer, response, err := dialer.DialContext(ctx, endpoint, nil)
 	if err != nil {
 		if response != nil {
 			response.Body.Close()
 		}
-		return nil, "", err
+		return nil, "", cameraEarlySocketFailure(err, errCameraDial)
 	}
 	stop := context.AfterFunc(ctx, func() { peer.Close() })
 	defer stop()
 	peer.SetReadLimit(maxSignalFrame)
-	var identity struct {
-		Type  string
-		Value struct{ Version, ID int }
+	if err := cameraSessionIdentity(peer); err != nil {
+		peer.Close()
+		return nil, "", err
 	}
 	var answer cameraMessage
-	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil ||
-		sendSignal(peer, cameraMessage{"webrtc/session", ""}) != nil ||
-		peer.ReadJSON(&identity) != nil || identity.Type != "webrtc/session" ||
-		identity.Value.Version != 1 || identity.Value.ID < 1 {
-		peer.Close()
-		return nil, "", errors.New("camera did not identify session")
-	}
 	if len(configuration) > 0 {
 		var acknowledgment struct {
 			Type  string
@@ -657,17 +839,66 @@ func cameraAnswer(ctx context.Context, dialer *websocket.Dialer, endpoint, sdp s
 		}
 		if sendSignal(peer, map[string]any{"type": "webrtc/config", "value": configuration[0]}) != nil || peer.ReadJSON(&acknowledgment) != nil || acknowledgment.Type != "webrtc/config" || acknowledgment.Value.Version != 1 {
 			peer.Close()
-			return nil, "", errors.New("camera did not accept ICE configuration")
+			return nil, "", errCameraICEConfig
 		}
 	}
 	if sendSignal(peer, cameraMessage{"webrtc/offer", sdp}) != nil ||
 		peer.ReadJSON(&answer) != nil || answer.Type != "webrtc/answer" || answer.Value == "" {
 		peer.Close()
-		return nil, "", errors.New("camera did not answer offer")
+		return nil, "", errCameraOffer
 	}
 	if err := peer.SetReadDeadline(time.Time{}); err != nil {
 		peer.Close()
 		return nil, "", err
 	}
 	return peer, answer.Value, nil
+}
+
+func cameraEarlySocketFailure(err error, fallback cameraAnswerFailure) cameraAnswerFailure {
+	var transport *net.OpError
+	var closeFrame *websocket.CloseError
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		(errors.As(err, &transport) && !transport.Timeout()) ||
+		(errors.As(err, &closeFrame) && closeFrame.Code == websocket.CloseAbnormalClosure) {
+		return errCameraSocketClosed
+	}
+	return fallback
+}
+
+func cameraSessionIdentity(peer *websocket.Conn) error {
+	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return cameraEarlySocketFailure(err, errCameraIdentity)
+	}
+	writeErr := sendSignal(peer, cameraMessage{"webrtc/session", ""})
+	if writeErr != nil {
+		// A camera at capacity can send its rejection and close before the write.
+		if err := peer.SetReadDeadline(time.Now().Add(150 * time.Millisecond)); err != nil {
+			return cameraEarlySocketFailure(writeErr, errCameraIdentity)
+		}
+	}
+	var reply struct {
+		Type  string
+		Value json.RawMessage
+	}
+	if err := peer.ReadJSON(&reply); err != nil {
+		var readTimeout net.Error
+		if errors.As(err, &readTimeout) && readTimeout.Timeout() {
+			return errCameraIdentityTimeout
+		}
+		return cameraEarlySocketFailure(err, errCameraIdentity)
+	} else {
+		switch reply.Type {
+		case "error":
+			var reason string
+			if json.Unmarshal(reply.Value, &reason) == nil && strings.HasPrefix(reason, "Camera viewer limit reached: ") {
+				return errCameraViewerLimit
+			}
+		case "webrtc/session":
+			var identity struct{ Version, ID int }
+			if writeErr == nil && json.Unmarshal(reply.Value, &identity) == nil && identity.Version == 1 && identity.ID > 0 {
+				return nil
+			}
+		}
+	}
+	return errCameraIdentity
 }

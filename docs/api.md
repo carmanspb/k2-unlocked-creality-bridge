@@ -26,14 +26,16 @@ Example reply after registration with only Print running
 {"print_enabled":true,"cloud_enabled":false,"registration":{"registered":true,"key_status":"missing"}}
 ```
 
-The switches report active services. A running Cloud worker may still be connecting. `registered` means the saved credentials match the configured printer and region. It does not confirm broker acceptance. Key status is `available`, `missing`, `multiple` or `unavailable`. See [registration](creality-cloud/registration.md) for key handling.
+The switches report active services. A running Cloud worker may still be connecting. `registered` means the saved credentials match the configured printer and region. It does not confirm broker acceptance. Key status is `available`, `missing`, `multiple` or `unavailable`. See [registration](https://k2unlocked.org/walkthrough-registration.html) for key handling.
 
 | Optional `error` | How to handle it |
 | --- | --- |
 | `cleanup_needed` | Registration succeeded. Check the shared directory and remove the original imported key if present. |
 | `already_registered`, `registration_failed`, `credentials_invalid`, `delete_failed` | Check the returned state, printer identity and private storage before retrying. |
 | `print_start_failed`, `cloud_start_failed`, `settings_failed` | Check the relevant CFG settings, ports and state directory. The other feature can continue running. |
-| `invalid_request` | Use one of the seven commands above. |
+| `invalid_request` | Use a documented control command. |
+
+The local `registration.diagnostic` command returns the sent MAC, HTTP status, and the last JSON registration response with credential fields redacted. Bridge keeps this diagnostic in memory until registration is deleted or the process restarts.
 
 After a timeout, read status before repeating an action. The control protocol exposes no config, key material, file paths or general-purpose execution. No management commands are available via LAN WebSocket or MQTT.
 
@@ -56,7 +58,7 @@ HTTP reads also support HEAD. WebSocket requests have the form `{"method":"get",
 | get | `reqGcodeFile`, `reqGcodeList` | List files. Only `reqGcodeFile:1` also subscribes the viewer to live updates. |
 | get | `reqHistory`, `reqElapseVideoList` | History and timelapse catalog. |
 | get | `boxsInfo`, `boxConfig` | CFS inventory and settings. |
-| set | `opGcodeFile`, `pause`, `stop` | Start a local file using `printprt:`, pause, resume or cancel. Start accepts optional `enableSelfTest:0`. |
+| set | `opGcodeFile`, `pause`, `stop` | Start a local file using `printprt:`, pause, resume or cancel. Start accepts optional `enableSelfTest` with integer value `0` or `1`. |
 | set | `nozzleTempControl`, `bedTempControl`, `boxTempControl` | Nozzle, bed and chamber targets. |
 | set | `fan`, `fanCase`, `fanAuxiliary`, `lightSw`, `gcodeCmd` | Fan and light switches. LAN G-code accepts only supported M106 fan speeds. |
 | set | `setFeedratePct`, `setFlowratePct` | Speed and flow overrides. |
@@ -134,3 +136,20 @@ Bridge calls these existing services. They are separate from the listeners above
 | File contents | `GET`, `HEAD` and `DELETE /server/files/{root}/{file}` |
 | Native CFS | `POST /printer/box/api/info`, `POST /printer/box/api/profile`, `POST /printer/box/api/submit` |
 | K2 Camera | `GET /api/capabilities`, WebSocket `/api/ws` |
+
+## Long-running printer commands
+
+Motion and print-start requests retain their result until Moonraker acknowledges
+completion, with a four-minute action deadline. Status reads, quick settings,
+print inspection, pause/resume and Stop retain the short backend timeout.
+Stop invalidates queued and running Bridge action requests across LAN and Cloud
+before asking Moonraker to cancel. Actions accepted after Stop finishes form a
+new command sequence. An orderly LAN socket close allows already accepted
+commands to finish; disabling the service cancels their request contexts.
+
+If an accepted motion or print start loses its acknowledgment, Bridge reports
+`Command result unknown; check printer state before retrying` (error code 504).
+An uncertain result does not establish that Klipper cancelled the operation.
+Bridge does not automatically retry it; Cloud duplicates of the same request ID
+receive the recorded result. Check the shared printer status before issuing a
+new request.

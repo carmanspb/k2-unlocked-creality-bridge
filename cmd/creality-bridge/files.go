@@ -28,6 +28,8 @@ type gcodeFile struct {
 
 type gcodeMetadata struct {
 	Filename   string
+	Size       int64
+	Modified   float64
 	Thumbnails []struct {
 		RelativePath string `json:"relative_path"`
 		Width        int
@@ -37,7 +39,11 @@ type gcodeMetadata struct {
 }
 
 func (m *moonraker) fileQuery(ctx context.Context, endpoint string, query url.Values, result any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.baseURL+endpoint+"?"+query.Encode(), nil)
+	return m.fileRequest(ctx, http.MethodGet, endpoint, query, result)
+}
+
+func (m *moonraker) fileRequest(ctx context.Context, method, endpoint string, query url.Values, result any) error {
+	req, err := http.NewRequestWithContext(ctx, method, m.baseURL+endpoint+"?"+query.Encode(), nil)
 	if err != nil {
 		return err
 	}
@@ -98,7 +104,23 @@ func (d *rpcDispatcher) deleteGcodes(ctx context.Context, targets []json.RawMess
 		names = append(names, name)
 		seen[name] = true
 	}
-	files, err := d.backend.gcodeCatalog(ctx)
+	if !d.backend.canDeleteGcodes(ctx, names) {
+		return false
+	}
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return false
+		}
+		d.catalogVersion.Add(1)
+		if !d.backend.deleteFile(ctx, "gcodes", name) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *moonraker) canDeleteGcodes(ctx context.Context, names []string) bool {
+	files, err := m.gcodeCatalog(ctx)
 	if err != nil {
 		return false
 	}
@@ -109,19 +131,7 @@ func (d *rpcDispatcher) deleteGcodes(ctx context.Context, targets []json.RawMess
 			return false
 		}
 	}
-	if !d.backend.canMutateGcodes(ctx, names) {
-		return false
-	}
-	for _, name := range names {
-		if ctx.Err() != nil {
-			return false
-		}
-		d.tkCatalog = nil
-		if !d.backend.deleteFile(ctx, "gcodes", name) {
-			return false
-		}
-	}
-	return true
+	return m.canMutateGcodes(ctx, names)
 }
 
 func (m *moonraker) canMutateGcodes(ctx context.Context, names []string) bool {
@@ -289,7 +299,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			if len(params) != 1 || !d.deleteGcodes(ctx, []json.RawMessage{raw}, "deletebox:") {
 				return controlReply(false), nil, true
 			}
-			reply, attrs := d.filePage(ctx, 0, true, false)
+			reply, attrs := d.refreshedFilePage(ctx)
 			return reply, attrs, true
 		}
 		name, ok := localFile(raw, "printbox:")
@@ -327,7 +337,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 				return controlReply(false), nil, true
 			}
 		}
-		if d.backend.startPrint(ctx, name, assignments) != nil {
+		if !d.actionResult(d.backend.startPrint(ctx, name, assignments)) {
 			return controlReply(false), nil, true
 		}
 		if appStart {
@@ -348,7 +358,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if err != nil || page == 0 {
 			return controlReply(false), nil, true
 		}
-		reply, attributes := d.filePage(ctx, int(page)-1, false, true)
+		reply, attributes := d.filePage(ctx, int(page)-1, filePageStock)
 		return reply, attributes, true
 	}
 	if raw, exists := params["reqGcodeFile"]; exists {
@@ -356,17 +366,25 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if err != nil {
 			return controlReply(false), nil, true
 		}
-		app := method == "set" || d.cfg.Printer.MediaBaseURL != "" || d.cfg.Printer.Controls.PeripheralProfile == "stock-k2"
-		reply, attributes := d.filePage(ctx, int(page), app, false)
+		format := filePageLegacy
+		switch {
+		case method == "set":
+			format = filePageLegacySet
+		case d.cfg.Printer.MediaBaseURL != "" || d.cfg.Printer.Controls.PeripheralProfile == "stock-k2":
+			format = filePageRich
+		}
+		reply, attributes := d.filePage(ctx, int(page), format)
 		return reply, attributes, true
 	}
 	key := "queryParseGCode"
-	prefix := ""
 	if method == "set" {
-		key, prefix = "parseLocalGCodeFile", "printbox:"
+		key = "parseLocalGCodeFile"
 	}
 	if raw, exists := params[key]; exists {
-		name, ok := localFile(raw, prefix)
+		name, ok := localFile(raw, "")
+		if !ok {
+			name, ok = localFile(raw, "printbox:")
+		}
 		if !ok {
 			return controlReply(false), nil, true
 		}
@@ -414,14 +432,24 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		if len(params) != 1 || json.Unmarshal(raw, &targets) != nil || !d.deleteGcodes(ctx, targets, "") {
 			return controlReply(false), nil, true
 		}
-		reply, attrs := d.filePage(ctx, 0, true, false)
+		reply, attrs := d.refreshedFilePage(ctx)
 		return reply, attrs, true
 	}
 
 	return nil, nil, false
 }
 
-func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool) ([]byte, [][]byte) {
+type filePageFormat uint8
+
+const (
+	filePageLegacy filePageFormat = iota
+	filePageLegacySet
+	filePageRich
+	filePageStock
+)
+
+func (d *rpcDispatcher) filePage(ctx context.Context, page int, format filePageFormat) ([]byte, [][]byte) {
+	app, stock := format == filePageRich, format == filePageStock
 	pageSize := 5
 	if stock {
 		pageSize = 10
@@ -473,7 +501,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		legacyPath := !strings.ContainsAny(file.Path, ":;")
 		timestamp := int64(file.Modified)
 		modified := strconv.FormatInt(timestamp, 10)
-		if !stock {
+		if !stock && format != filePageLegacySet {
 			modified = strconv.FormatFloat(file.Modified, 'f', -1, 64)
 		}
 		if !stock && legacyPath {
@@ -530,7 +558,7 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 		return reply, [][]byte{attributes}
 	}
 	var record any
-	if page == 0 || len(rows) > 0 {
+	if page == 0 || len(rows) > 0 || format == filePageLegacySet {
 		record = map[string]any{"tf": 0, "fileinfo": oldRecords.String(), "pageindex": page}
 		if app {
 			record.(map[string]any)["fileInfo"] = appRecords.String()
@@ -570,6 +598,9 @@ func (d *rpcDispatcher) filePage(ctx context.Context, page int, app, stock bool)
 	if err != nil || len(first) > maxRPCBody {
 		return controlReply(false), nil
 	}
+	if format == filePageLegacySet {
+		return controlReply(true), [][]byte{first}
+	}
 	body, err := json.Marshal(reply)
 	if err != nil || len(body) > maxRPCBody {
 		return controlReply(false), nil
@@ -592,8 +623,16 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 		return "", ""
 	}
 	relative := d.backend.thumbnailPath(ctx, name)
-	if relative == "" {
+	target := d.previewURL(relative)
+	if target == "" {
 		return "", ""
+	}
+	return "humbnail/" + relative, target
+}
+
+func (d *rpcDispatcher) previewURL(relative string) string {
+	if relative == "" {
+		return ""
 	}
 	segments := strings.Split(relative, "/")
 	for i, segment := range segments {
@@ -601,14 +640,21 @@ func (d *rpcDispatcher) preview(ctx context.Context, name string) (string, strin
 	}
 	target, err := url.JoinPath(d.cfg.Printer.MediaBaseURL, "gcodes", strings.Join(segments, "/"))
 	if err != nil {
-		return "", ""
+		return ""
 	}
-	return "humbnail/" + relative, target
+	return target
 }
 
 func (m *moonraker) thumbnailPath(ctx context.Context, name string) string {
 	metadata, err := m.gcodeMetadata(ctx, name)
-	if err != nil || len(metadata.Thumbnails) > 32 {
+	if err != nil {
+		return ""
+	}
+	return metadata.thumbnailPath()
+}
+
+func (metadata gcodeMetadata) thumbnailPath() string {
+	if len(metadata.Thumbnails) > 32 {
 		return ""
 	}
 	var selected string
@@ -632,5 +678,5 @@ func (m *moonraker) thumbnailPath(ctx context.Context, name string) string {
 	if selected == "" {
 		return ""
 	}
-	return path.Join(path.Dir(name), selected)
+	return path.Join(path.Dir(metadata.Filename), selected)
 }

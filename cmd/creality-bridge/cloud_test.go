@@ -46,8 +46,9 @@ func TestCloudSessionPreservesLegacyOverrideLimits(t *testing.T) {
 func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimits bool) {
 	t.Helper()
 	var pauses atomic.Int32
-	var ready, invalidateNextSnapshot atomic.Bool
+	var ready, invalidateNextSnapshot, nextPrint atomic.Bool
 	var offlineSnapshots, statusQueries atomic.Int32
+	const hostedImage = "https://fixture.oss-cn-shanghai.aliyuncs.com/fixture.png"
 	fixtureBytes, err := os.ReadFile("../../docs/creality-cloud/fixtures/tk-pc-cfs-inventory.json")
 	if err != nil {
 		t.Fatal(err)
@@ -87,20 +88,30 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 				}
 				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"configfile":{"settings":{
 					"extruder":{"max_temp":350},"heater_bed":{"max_temp":120},%s
-					"ptc_power_limiter":{"chamber":"heater_generic test_chamber"},"heater_generic test_chamber":{"max_temp":55}}}}}}`, macro)
+					"ptc_power_limiter":{"chamber":"heater_generic test_chamber"},"heater_generic test_chamber":{"max_temp":80},
+					"k2_print_warmup":{"max_chamber_target":55}}}}}}`, macro)
 			} else if r.URL.Query().Get("box") == nativeCFSFields {
 				fmt.Fprintf(w, `{"result":{"status":{"box":%s}}}`, box)
 			} else {
+				filename := "fixture.gcode"
+				if nextPrint.Load() {
+					filename = "without-thumbnail.gcode"
+				}
 				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{
-					"state":"standby","filename":"fixture.gcode","print_duration":0},"virtual_sdcard":{"progress":0},
+					"state":"printing","filename":%q,"print_duration":0},"virtual_sdcard":{"progress":0},
 					"extruder":{"temperature":%d,"target":%d},"heater_bed":{"temperature":25,"target":0},"heater_generic test_chamber":{"temperature":37,"target":40},"box":%s}}}`,
-					nozzleTemperature.Load(), nozzleTarget.Load(), box)
+					filename, nozzleTemperature.Load(), nozzleTarget.Load(), box)
 			}
 		case "/server/files/metadata":
-			if r.URL.Query().Get("filename") != "fixture.gcode" {
+			switch r.URL.Query().Get("filename") {
+			case "fixture.gcode":
+				fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","size":64,"modified":10,"thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128,"size":128}]}}`)
+			case "without-thumbnail.gcode":
+				fmt.Fprint(w, `{"result":{"filename":"without-thumbnail.gcode","size":75,"modified":20}}`)
+			default:
 				t.Error("unexpected job thumbnail lookup")
+				http.NotFound(w, r)
 			}
-			fmt.Fprint(w, `{"result":{"filename":"fixture.gcode","thumbnails":[{"relative_path":".thumbs/fixture.png","width":128,"height":128,"size":128}]}}`)
 		case "/server/files/list":
 			fmt.Fprint(w, `{"result":[{"path":"fixture.gcode","size":64,"modified":10,"permissions":"r"}]}`)
 		case "/printer/gcode/script":
@@ -138,6 +149,7 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
 	cfg := registration.Config{Printer: registration.PrinterConfig{Model: "K2 Plus", MAC: "02a0000000bc", FirmwareVersion: "1.1.8.0", MediaPort: 17128, CameraPort: 1984, IP: "192.0.2.55"}}
+	cfg.Cloud.FilePreviews = true
 	if legacyLimits {
 		cfg.Printer.Controls.MaxSpeedPercent = 130
 		cfg.Printer.Controls.MaxFlowPercent = 110
@@ -176,10 +188,13 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 		}
 	}
 	dispatcher := &rpcDispatcher{cfg: cfg, backend: backend, video: newCloudVideo("global", ""), completed: make(map[string]rpcReply)}
+	previewID := mediaRecordID("gcodes", gcodeFile{Path: "fixture.gcode", Size: 64, Modified: 10})
+	dispatcher.uploader = &timelapseUploads{previews: map[string]cloudPreview{previewID: {URL: hostedImage}}}
 	// Seed a completed request from the previous transport.
 	// The TK catalog belongs to the bridge session across broker reconnects.
-	dispatcher.tkCatalog = make([]gcodeFile, 6)
-	dispatcher.tkCatalog[5] = gcodeFile{Path: "fixture.gcode", Permissions: "r"}
+	catalog := make([]gcodeFile, 6)
+	catalog[5] = gcodeFile{Path: "fixture.gcode", Permissions: "r"}
+	dispatcher.storeCatalog(0, catalog)
 	pauseRequest := []byte(`{"method":"set","params":{"pause":1}}`)
 	dispatcher.remember("43", rpcReply{fingerprint: sha256.Sum256(pauseRequest), body: controlReply(true)})
 	dispatcher.transfers = newCloudTransfers([]string{"files.example.test"}, backend, nil)
@@ -275,9 +290,9 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 		}
 	}
 	initial := readPublication()
-	// Sanitized device_declaration output from the Python PC profile, plus
-	// its status-source fields. Heater limits arrive once Moonraker is ready.
-	const offline = `{"camera":1,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":0}`
+	// The initial declaration advertises video before signaling connects.
+	// Heater limits arrive once Moonraker is ready.
+	const offline = `{"camera":1,"connect":0,"darkUpgrade":0,"deviceSn":"K2U-02A0000000BC","enableAITest":0,"enableFaultStop":0,"factorySn":"K2U-02A0000000BC","features":"[]","firstFaultReminder":0,"hostname":"K2 Unlocked bridge","livestream":0,"mac":"02:A0:00:00:00:BC","macAddress":"02:A0:00:00:00:BC","machine_ptc_exist":0,"maxBoxTemp":0,"model":"F008","modelVersion":"1.1.8.0","netIP":"127.0.0.1:17128","printerVersion":"1.1.8.0","productionSn":"K2U-02A0000000BC","sn":"K2U-02A0000000BC","support3mf":0,"tag":"0.0.1","video":1}`
 	if initial.TopicName != attributesTopic || string(initial.Payload) != offline {
 		t.Fatalf("expected initial offline declaration, got %s %s", initial.TopicName, initial.Payload)
 	}
@@ -288,15 +303,17 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 	}
 	packet = readPublication()
 	var status struct {
-		Connect                             *int
-		MaxNozzleTemp, MaxBedTemp, BoxTemp2 int
-		PrintFileImg                        string
-		CFSConnect, CFSInsert, Multicolor   int
-		CFSList                             []struct{ PortList []json.RawMessage }
+		Connect                                         *int
+		MaxNozzleTemp, MaxBedTemp, MaxBoxTemp, BoxTemp2 int
+		ChamberHeater                                   int `json:"machine_ptc_exist"`
+		Print, PrintFileImg                             string
+		CFSConnect, CFSInsert, Multicolor               int
+		CFSList                                         []struct{ PortList []json.RawMessage }
 	}
 	if packet.TopicName != attributesTopic || json.Unmarshal(packet.Payload, &status) != nil ||
 		status.Connect == nil || *status.Connect != 1 || status.MaxNozzleTemp != 350 || status.MaxBedTemp != 120 || status.BoxTemp2 != 40 ||
-		status.PrintFileImg != "http://127.0.0.1:17128/gcodes/.thumbs/fixture.png" ||
+		status.ChamberHeater != 1 || status.MaxBoxTemp != 55 ||
+		status.Print != "fixture.gcode" || status.PrintFileImg != hostedImage ||
 		status.CFSConnect != 1 || status.CFSInsert != 1 || status.Multicolor != 1 ||
 		len(status.CFSList) != 1 || len(status.CFSList[0].PortList) != 4 {
 		t.Fatalf("expected recovered attributes, got %s %s", packet.TopicName, packet.Payload)
@@ -412,11 +429,17 @@ func testCloudSession(t *testing.T, rejectedTopic string, oversized, legacyLimit
 		t.Fatalf("expected updated nozzle target attribute, got %s %s", packet.TopicName, packet.Payload)
 	}
 
+	nextPrint.Store(true)
+	packet = readPublication()
+	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"print":"without-thumbnail.gcode","printFileImg":""}` {
+		t.Fatalf("next job did not clear the previous job's preview: %s %s", packet.TopicName, packet.Payload)
+	}
+
 	before := offlineSnapshots.Load()
 	invalidateNextSnapshot.Store(true)
 	ready.Store(false)
 	packet = readPublication()
-	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"connect":0}` || offlineSnapshots.Load() != before+2 {
+	if packet.TopicName != attributesTopic || string(packet.Payload) != `{"connect":0,"machine_ptc_exist":0,"maxBoxTemp":0}` || offlineSnapshots.Load() != before+2 {
 		t.Fatalf("expected only the disconnect delta, got %s %s", packet.TopicName, packet.Payload)
 	}
 
@@ -513,7 +536,7 @@ func TestStatusPollCanWakeForAnAcceptedControl(t *testing.T) {
 	}
 }
 
-func TestOpenKlipperJobTimingUsesMatchingHistoryOnce(t *testing.T) {
+func TestJobStartTimingUsesMatchingHistoryOnce(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -527,7 +550,7 @@ func TestOpenKlipperJobTimingUsesMatchingHistoryOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var timing openKlipperJobTiming
+	var timing jobStartTiming
 	now := time.Unix(200, 0)
 	attrs := map[string]any{"print": "job.gcode", "state": 1}
 	timing.add(context.Background(), backend, attrs, 3, now)

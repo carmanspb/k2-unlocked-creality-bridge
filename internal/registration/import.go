@@ -30,8 +30,15 @@ const (
 	Reused        Result = "credentials_reused"
 )
 
+// ImportDiagnostic holds a redacted registration reply in memory.
+type ImportDiagnostic struct {
+	SentMAC    string          `json:"sent_mac"`
+	HTTPStatus int             `json:"http_status"`
+	Response   json.RawMessage `json:"response,omitempty"`
+}
+
 // Register imports the configured TK key once and reuses matching saved credentials.
-func Register(ctx context.Context, cfg Config) (Result, error) {
+func Register(ctx context.Context, cfg Config, diagnostic *ImportDiagnostic) (Result, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
@@ -41,10 +48,10 @@ func Register(ctx context.Context, cfg Config) (Result, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	})
+	}, diagnostic)
 }
 
-func register(ctx context.Context, cfg Config, client *http.Client) (Result, error) {
+func register(ctx context.Context, cfg Config, client *http.Client, diagnostic *ImportDiagnostic) (Result, error) {
 	if err := cfg.validate(); err != nil {
 		return "", err
 	}
@@ -54,7 +61,7 @@ func register(ctx context.Context, cfg Config, client *http.Client) (Result, err
 	}
 	defer unlock()
 
-	savedToken, err := loadCredentials(cfg)
+	savedToken, err := loadCredentials(&cfg)
 	if err != nil {
 		return "", err
 	}
@@ -74,14 +81,14 @@ func register(ctx context.Context, cfg Config, client *http.Client) (Result, err
 	if err != nil {
 		return "", err
 	}
-	result, err := importModel(ctx, cfg, key, client)
+	result, err := importModel(ctx, cfg, key, client, diagnostic)
 	if err != nil {
 		return "", err
 	}
 	if err := saveCredentials(cfg, result); err != nil {
 		return "", errors.New("Cloud accepted registration but credentials could not be saved reliably; verify device and local state before retrying")
 	}
-	saved, err := loadCredentials(cfg)
+	saved, err := loadCredentials(&cfg)
 	if err != nil || saved != result.Token {
 		return "", errors.New("could not verify saved Cloud credentials")
 	}
@@ -167,12 +174,13 @@ func identityMatches(primary, fallback json.RawMessage, matches func(string) boo
 	return &result
 }
 
-func importModel(ctx context.Context, cfg Config, key string, client *http.Client) (modelRegistration, error) {
+func importModel(ctx context.Context, cfg Config, key string, client *http.Client, diagnostic *ImportDiagnostic) (modelRegistration, error) {
 	body, err := json.Marshal(struct {
 		MAC        string `json:"mac"`
+		MACAddress string `json:"macAddress"`
 		IoTType    int    `json:"iotType"`
 		DeviceName string `json:"deviceName"`
-	}{MAC: cfg.Printer.MAC, IoTType: 1, DeviceName: modelCode(cfg.Printer.Model)})
+	}{MAC: cfg.Printer.MAC, MACAddress: cfg.Printer.MAC, IoTType: 1, DeviceName: modelCode(cfg.Printer.Model)})
 	if err != nil {
 		return modelRegistration{}, err
 	}
@@ -202,10 +210,16 @@ func importModel(ctx context.Context, cfg Config, key string, client *http.Clien
 		return modelRegistration{}, errors.New("Cloud registration request failed; verify device state before retrying")
 	}
 	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxInputSize+1))
+	if diagnostic != nil {
+		*diagnostic = ImportDiagnostic{SentMAC: cfg.Printer.MAC, HTTPStatus: resp.StatusCode}
+		if err == nil && len(data) <= maxInputSize {
+			diagnostic.Response = redactImportResponse(data)
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return modelRegistration{}, fmt.Errorf("Cloud registration returned HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxInputSize+1))
 	if err != nil || len(data) > maxInputSize {
 		return modelRegistration{}, errors.New("could not read Cloud registration response")
 	}
@@ -228,10 +242,46 @@ func importModel(ctx context.Context, cfg Config, key string, client *http.Clien
 	return modelRegistration{
 		Token: reply.Result.Token,
 		MACMatches: identityMatches(reply.Result.MACAddress, reply.Result.MAC, func(value string) bool {
-			return strings.EqualFold(strings.NewReplacer(":", "", "-", "").Replace(value), cfg.Printer.MAC)
+			normalized := strings.NewReplacer(":", "", "-", "", ".", "").Replace(value)
+			return strings.EqualFold(normalized, cfg.Printer.MAC)
 		}),
 		ModelMatches: identityMatches(reply.Result.Model, reply.Result.PrinterModel, func(value string) bool {
 			return value == cfg.ModelCode()
 		}),
 	}, nil
+}
+
+func redactImportResponse(data []byte) json.RawMessage {
+	if !json.Valid(data) {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var response any
+	if decoder.Decode(&response) != nil {
+		return nil
+	}
+	redactImportCredentials(response)
+	redacted, _ := json.Marshal(response)
+	return redacted
+}
+
+func redactImportCredentials(value any) {
+	switch fields := value.(type) {
+	case map[string]any:
+		for name, field := range fields {
+			key := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(name))
+			if strings.Contains(key, "token") || strings.Contains(key, "password") ||
+				strings.Contains(key, "secret") || strings.Contains(key, "credential") ||
+				strings.Contains(key, "authorization") || strings.HasSuffix(key, "key") {
+				fields[name] = "[redacted]"
+				continue
+			}
+			redactImportCredentials(field)
+		}
+	case []any:
+		for _, item := range fields {
+			redactImportCredentials(item)
+		}
+	}
 }

@@ -64,6 +64,10 @@ class PrinterScenario(PCSimulatorTransport):
         self.files={name:dict(path=name,size=size,modified=1700000000+index,permissions='rw')
                     for index,(name,size) in enumerate((('fixture_cube.gcode',12000),
                         ('fixture_multicolor.gcode',24000),('fixture_benchy.gcode',36000)))}
+        self.history_jobs = {uid: dict(job_id=uid, filename=name, status='completed',
+                                       start_time=1700000000, end_time=1700000120)
+                             for uid, name in [('000002', 'fixture_cube.gcode'),
+                                               ('000001', 'fixture_benchy.gcode')]}
         self.file_tools = {
             name: [
                 {'tool': tool, 'color': '#' + MATERIALS[tool][1], 'material': MATERIALS[tool][0], 'used_mm': 1200.0 if tool == 0 else 600.0}
@@ -78,6 +82,7 @@ class PrinterScenario(PCSimulatorTransport):
         self.app_status={}
         if cfs_schema == 'native-v1':
             self._status['box']['cloud_cfs_settings'] = dict(cAutoFeed=0, cSelfTest=0, cAutoUpdateFilament=0)
+            self._status['box'].update(rfid_insert_reading_enabled=False, rfid_startup_reading_enabled=False)
         self.filament_operation=None
         self.last_filament_operation=None
         self.options={}
@@ -86,6 +91,7 @@ class PrinterScenario(PCSimulatorTransport):
         self.timelapse_uploaded=None
         self.material_details={}
         self.cfs_request = 1
+        self.cfs_results = {}
         self.cfs_profile_revisions = {}
         self.external_spool=dict(c_id='R1A',present=True,material='PLA',color='FFAA00',
                                  name='Fixture external PLA',percent=100,selected=False)
@@ -124,6 +130,8 @@ class PrinterScenario(PCSimulatorTransport):
         if self.filament_operation and self.elapsed>=self.filament_operation['deadline']:
             operation=self.filament_operation;self.filament_operation=None
             self.last_filament_operation=operation
+            if 'request_id' in operation:
+                self.cfs_results[operation['request_id']]['state'] = 'succeeded'
             self.app_status.update(feedState=0,feedStateProgress=100)
             selected=operation['cId'] if operation['feed']==1 else ''
             self.loaded_override=selected
@@ -184,6 +192,7 @@ class PrinterScenario(PCSimulatorTransport):
                 percent=max(0,100-index*20-int(self.progress*15)),selected=index==selected))
         if self.schema=='native-v1':
             box=self._status['box'];box['loaded_slot']=4 if external_selected else selected
+            box['filament_detected'] = external_selected or selected >= 0
             operation = self.filament_operation or self.last_filament_operation
             active = self.filament_operation is not None
             box['operation'] = ({
@@ -233,6 +242,8 @@ class PrinterScenario(PCSimulatorTransport):
                     timelapse_removed=self.timelapse_removed)
 
     async def get(self,path,params):
+        if path == '/server/history/list' and params == {'limit': '100', 'order': 'desc'}:
+            return {'result': {'jobs': list(self.history_jobs.values())}}
         if path == '/printer/print/preparation_options' and not params:
             result = {key: self.app_status[key] for key in
                       ('enableSelfTest', 'autoLeveling', 'chatteringOpt', 'opGcodeFile', 'printId')
@@ -299,7 +310,7 @@ class PrinterScenario(PCSimulatorTransport):
             }]}
         if path=='/server/files/list' and params=={'root':'gcodes'}:
             return {'result':deepcopy(list(self.files.values()))}
-        unavailable = self.inactive_peripherals | {'k2_cfs', 'hark_cfs_slots', 'fan_generic exhaust_fan'}
+        unavailable = self.inactive_peripherals
         if path == '/printer/objects/query' and valid_status_query(params) and unavailable.intersection(params):
             params = {key: value for key, value in params.items() if key not in unavailable}
             if not params:
@@ -314,6 +325,11 @@ class PrinterScenario(PCSimulatorTransport):
         result = {'ok': True, 'api_version': 1, 'topology': topology}
         if endpoint == 'info' and set(request) == {'api_version'}:
             return {'result': dict(result, backend_ready=True, next_request_id=request_id)}
+        if endpoint == 'result' and set(request) == {'api_version', 'request_id'}:
+            operation = self.cfs_results.get(request['request_id'])
+            if operation is None:
+                raise BackendError('Unknown fixture CFS operation')
+            return {'result': dict(result, operation=operation)}
         slot = request.get('slot')
         if slot == 'external':
             index, label = 4, 'R1A'
@@ -361,14 +377,25 @@ class PrinterScenario(PCSimulatorTransport):
                 or set(request) - {'api_version', 'slot', 'request_id', 'topology', 'operation', 'temperature'}):
             raise BackendError('Invalid fixture operation request')
         operation = request.get('operation')
+        record = {'request_id': request_id, 'state': 'accepted'}
         if operation == 'rfid_refresh' and index != 4 and 'temperature' not in request:
             self.application_action({'action': 'rfid', 'value': label})
+            record['state'] = 'succeeded'
         elif operation in ('load', 'unload'):
-            self.application_action({'action': 'feed', 'value': {
-                'feed': int(operation == 'load'), 'cId': label, 'temperature': request.get('temperature', 0),
-            }})
+            if operation == 'unload' and self._status['box']['loaded_slot'] != index:
+                record.update(state='failed', error={'message': '[BOX]: Loaded slot changed before unload'})
+            else:
+                self.application_action({'action': 'feed', 'value': {
+                    'feed': int(operation == 'load'), 'cId': label, 'temperature': request.get('temperature', 0),
+                }})
+                self.filament_operation['request_id'] = request_id
+                record['state'] = 'running'
+                record['progress'] = {'steps': [{'name': operation, 'state': 'active'}]}
         else:
             raise BackendError('Unsupported fixture CFS operation')
+        self.cfs_results[request_id] = record
+        if len(self.cfs_results) > 16:
+            self.cfs_results.pop(next(iter(self.cfs_results)))
         self.cfs_request += 1
         return {'result': dict(result, operation={'request_id': request_id, 'state': 'accepted'})}
 
@@ -498,6 +525,10 @@ class PrinterScenario(PCSimulatorTransport):
                 self.loaded_override = 'R1A' if first == 4 else 'T1' + 'ABCD'[first]
                 self.advance(self.elapsed)
                 return result
+            rfid = re.fullmatch(r'_BOX_SET_RFID_(INSERT|STARTUP)_READING ENABLE=([01])', script)
+            if rfid and self.schema == 'native-v1':
+                self._status['box'][f'rfid_{rfid[1].lower()}_reading_enabled'] = rfid[2] == '1'
+                return {'result': 'ok'}
             preload = {
                 'BOX_SET_PRE_LOADING ACTION=CLOSE': ('cAutoFeed', 0),
                 'BOX_SET_PRE_LOADING ACTION=OPEN': ('cAutoFeed', 1),
@@ -550,6 +581,12 @@ class PrinterScenario(PCSimulatorTransport):
             return {'result': {'action': 'delete_file', 'item': {
                 'root': 'timelapse', 'path': 'fixture_timelapse.mp4',
             }}}
+        if path == '/server/history/job' and set(params) == {'uid'}:
+            uid = params['uid']
+            if uid not in self.history_jobs:
+                raise BackendError('Unknown fixture history record')
+            del self.history_jobs[uid]
+            return {'result': {'deleted_jobs': [uid]}}
         prefix='/server/files/gcodes/'
         if not path.startswith(prefix) or params:
             raise BackendError('Unsupported virtual deletion')
@@ -610,6 +647,8 @@ class PrinterScenario(PCSimulatorTransport):
             pos=self._status['gcode_move']['gcode_position']
             if action=='home':
                 for axis in value:pos['XYZ'.index(axis)]=0.
+                homed = set(self._status['toolhead']['homed_axes']) | {axis.lower() for axis in value}
+                self._status['toolhead']['homed_axes'] = ''.join(sorted(homed))
             else:
                 axis=value['axis'];target=value['position']
                 settings=self.printer_settings.get('stepper_'+axis.lower())

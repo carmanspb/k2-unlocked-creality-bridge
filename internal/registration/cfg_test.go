@@ -46,6 +46,9 @@ func TestCFGTemplates(t *testing.T) {
 	if cfg.StateDir != "/mnt/UDISK/.k2-unlocked/system/creality-bridge-state" {
 		t.Fatal("packaged registration state must stay in private storage")
 	}
+	if cfg.TemporaryDir != "/mnt/UDISK/.k2-unlocked/scratch/creality-bridge" || cfg.LAN.UploadDir != cfg.TemporaryDir {
+		t.Fatalf("unexpected packaged LAN upload directory: %q", cfg.LAN.UploadDir)
+	}
 	if cfg.LAN.HTTPPort != 8081 || !cfg.LAN.Camera || cfg.Printer.Controls.BackendProfile != "k2-unlocked" {
 		t.Fatal("unexpected packaged LAN or backend settings")
 	}
@@ -67,6 +70,13 @@ download_hosts=one.example, two.example
 	cfg, err := loadTestCFG(t, base)
 	if err != nil || !cfg.Printer.Controls.NativeCFS || len(cfg.Cloud.DownloadHosts) != 2 || cfg.Cloud.DownloadHosts[1] != "two.example" {
 		t.Fatalf("settings: %v", err)
+	}
+	cfg, err = loadTestCFG(t, base+"[lan]\nupload_directory=staging/lan\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(cfg.keyDirectory, "staging", "lan"); cfg.LAN.UploadDir != want {
+		t.Fatalf("LAN upload directory = %q, want %q", cfg.LAN.UploadDir, want)
 	}
 	for _, bad := range []string{"[unknown]", "[cloud]", "region=cn", "unknown=secret", "file_rename=yes", "[lan]\nhttp_port=abc", "[lan]\nbind=8.8.8.8", "[printer.controls]\n-=true", "missing delimiter"} {
 		if _, err := loadTestCFG(t, base+bad); err == nil || strings.Contains(err.Error(), "secret") {
@@ -109,8 +119,11 @@ func TestCFGKeyDiscovery(t *testing.T) {
 func TestPrinterIdentityOverrides(t *testing.T) {
 	cfg := Config{}
 	cfg.printerDefaults("K2Pro", func(path string) ([]byte, error) {
-		if path == "/sys/class/net/wlan0/address" {
+		switch path {
+		case "/sys/class/net/wlan0/address":
 			return []byte("02:00:00:00:00:02"), nil
+		case "/sys/class/net/eth0/address":
+			return []byte("02:00:00:00:00:01"), nil
 		}
 		return nil, os.ErrNotExist
 	})

@@ -50,7 +50,7 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 		Printer: registration.PrinterConfig{MediaBaseURL: "http://media.example.invalid:17128"},
 	}}
 	ctx := context.Background()
-	_, reply, attrs := d.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	_, reply, attrs := d.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	var page struct {
 		Code      *int
 		PFileList []struct {
@@ -80,10 +80,6 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 		tkResult.Result.Files[0].CreateTime != 1785508800 || tkResult.Result.Files[0].CustomTypes != 1 {
 		t.Fatalf("missing TK structured result: %s", reply)
 	}
-	_, getReply, getAttributes := d.dispatch(ctx, requestPrefix+"98", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
-	if !bytes.Equal(reply, getReply) || len(getAttributes) != 2 {
-		t.Fatalf("GET catalog omitted the preview-aware reply: %s", getReply)
-	}
 
 	bridgePreview := "https://fixture.oss-cn-shanghai.aliyuncs.com/part.png"
 	file := gcodeFile{Path: "sub/bracket + lid.gcode", Size: 20480, Modified: 1785508800}
@@ -92,31 +88,33 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 	}}
 	d.video = newCloudVideo("global", "")
 	d.cfg.Cloud.FilePreviews = true
-	_, replay, publications := d.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	_, replay, publications := d.dispatch(ctx, requestPrefix+"1", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	if !bytes.Equal(replay, reply) || !reflect.DeepEqual(publications, attrs) {
 		t.Fatal("duplicate catalog ID did not replay its original reply and publications")
 	}
-	_, reply, attrs = d.dispatch(ctx, requestPrefix+"99", false, []byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	_, reply, attrs = d.dispatch(ctx, requestPrefix+"99", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	if json.Unmarshal(reply, &page) != nil || len(page.PFileList) != 1 || page.PFileList[0].ThumbnailURL != bridgePreview ||
 		len(attrs) != 2 || !bytes.Contains(attrs[0], []byte(bridgePreview)) || bytes.Contains(attrs[1], []byte(bridgePreview)) {
 		t.Fatalf("hosted catalog reply=%s attrs=%s", reply, attrs)
 	}
-	for i, message := range []string{
-		`{"method":"set","params":{"parseLocalGCodeFile":"printbox:/local/sub/bracket + lid.gcode"}}`,
-		`{"method":"get","params":{"queryParseGCode":"/local/sub/bracket + lid.gcode"}}`,
+	for i, tc := range []struct {
+		method, key, reference string
+	}{
+		{"set", "parseLocalGCodeFile", "printbox:/local/sub/bracket + lid.gcode"},
+		{"get", "queryParseGCode", "/local/sub/bracket + lid.gcode"},
+		{"get", "queryParseGCode", "printbox:/local/sub/bracket + lid.gcode"},
+		{"set", "parseLocalGCodeFile", gcodeRoot + "sub/bracket + lid.gcode"},
+		{"get", "queryParseGCode", gcodeRoot + "sub/bracket + lid.gcode"},
 	} {
+		message := fmt.Sprintf(`{"method":%q,"params":{%q:%q}}`, tc.method, tc.key, tc.reference)
 		_, reply, _ = d.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 10+i), false, []byte(message))
 		var result struct {
 			Code            *int
 			State, Progress int
 			URL             string
 		}
-		reference := "/local/sub/bracket + lid.gcode"
-		if i == 0 {
-			reference = "printbox:" + reference
-		}
 		if json.Unmarshal(reply, &result) != nil || result.Code == nil || *result.Code != 0 ||
-			result.State != 2 || result.Progress != 100 || result.URL != reference {
+			result.State != 2 || result.Progress != 100 || result.URL != tc.reference {
 			t.Fatalf("metadata reply: %s", reply)
 		}
 	}
@@ -385,15 +383,18 @@ func TestAppCatalogKeepsNamesWithLegacyDelimiters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply)}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
+		Printer: registration.PrinterConfig{MediaBaseURL: "http://media.example.invalid:17128"},
+	}}
 	_, reply, attributes := d.dispatch(context.Background(), requestPrefix+"1", false,
-		[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+		[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	if len(attributes) != 2 || bytes.Contains(attributes[0], []byte("/local:part;")) ||
 		!bytes.Contains(attributes[0], []byte("/local:ordinary.gcode:")) ||
 		!bytes.Contains(attributes[1], []byte("part;revision:2.gcode")) ||
 		!bytes.Contains(reply, []byte("part;revision:2.gcode")) {
 		t.Fatalf("unexpected app catalog reply=%s attributes=%s", reply, attributes)
 	}
+	d.cfg.Printer.MediaBaseURL = ""
 	_, reply, attributes = d.dispatch(context.Background(), requestPrefix+"2", false,
 		[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	if string(reply) != `{"code":-1}` || len(attributes) != 0 {
@@ -445,7 +446,7 @@ func TestAppFilePageUsesSessionCatalog(t *testing.T) {
 		backend: backend,
 		cfg:     registration.Config{Printer: registration.PrinterConfig{Controls: registration.ControlConfig{PeripheralProfile: "stock-k2"}}},
 	}
-	_, _ = d.filePage(context.Background(), 0, true, false)
+	_, _, _ = d.dispatch(context.Background(), requestPrefix+"10", false, []byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 	_, reply, _ := d.dispatch(context.Background(), requestPrefix+"1", false, []byte(`{"method":"get","params":{"reqGcodeFile":1}}`))
 	var page struct {
 		Files []struct{ Name, Path, Thumbnail string } `json:"pFileList"`
@@ -455,9 +456,40 @@ func TestAppFilePageUsesSessionCatalog(t *testing.T) {
 		!bytes.Contains(reply, []byte("/local:fixture-5.gcode:0:1.5;")) || queries.Load() != 1 {
 		t.Fatalf("second page did not reuse the TK session catalog: %s", reply)
 	}
-	reply, publications := d.filePage(context.Background(), 2, true, false)
+	_, reply, publications := d.dispatch(context.Background(), requestPrefix+"2", false, []byte(`{"method":"get","params":{"reqGcodeFile":2}}`))
 	if string(reply) != `{"code":0,"retGcodeFileInfo":null}` || len(publications) != 1 ||
 		string(publications[0]) != `{"retGcodeFileInfo":null}` || queries.Load() != 1 {
 		t.Fatalf("unexpected end-of-catalog reply: %s; attributes=%q", reply, publications)
+	}
+}
+
+func TestMobileFileListUsesAttributeAndAcknowledgment(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/server/files/list" {
+			t.Errorf("unexpected catalog request: %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"result":[{"path":"part.gcode","size":42,"modified":1785508800.75,"permissions":"r"}]}`)
+	}))
+	defer server.Close()
+	backend, err := newMoonraker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &rpcDispatcher{backend: backend, completed: make(map[string]rpcReply), cfg: registration.Config{
+		Printer: registration.PrinterConfig{MediaBaseURL: "http://media.example.invalid:17128"},
+	}}
+	topic, reply, attrs := d.dispatch(t.Context(), requestPrefix+"1", false,
+		[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+	const expected = `{"retGcodeFileInfo":{"fileinfo":"/local:part.gcode:42:1785508800;","pageindex":0,"tf":0}}`
+	if topic != responsePrefix+"1" || string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != expected {
+		t.Fatalf("unexpected mobile catalog reply: %s %s, attributes=%s", topic, reply, attrs)
+	}
+	topic, reply, attrs = d.dispatch(t.Context(), requestPrefix+"2", false,
+		[]byte(`{"method":"set","params":{"reqGcodeFile":1}}`))
+	const empty = `{"retGcodeFileInfo":{"fileinfo":"","pageindex":1,"tf":0}}`
+	if topic != responsePrefix+"2" || string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != empty {
+		t.Fatalf("unexpected end of mobile catalog: %s %s, attributes=%s", topic, reply, attrs)
 	}
 }

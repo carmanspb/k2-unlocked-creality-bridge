@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -40,6 +44,8 @@ func TestTimelapseUploadPersistsCloudRecord(t *testing.T) {
 		return reply(clip), nil
 	})}
 	u := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
+	u.cfg.TemporaryDir = t.TempDir()
+	u.storage = testTransferStorage(t, u.cfg.TemporaryDir)
 	defer u.close()
 	var hosts []string
 	storageAttempts := 0
@@ -176,6 +182,8 @@ func TestCloudTimelapsePreview(t *testing.T) {
 		return reply(png), nil
 	})}
 	u := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
+	u.cfg.TemporaryDir = t.TempDir()
+	u.storage = testTransferStorage(t, u.cfg.TemporaryDir)
 	defer u.close()
 	u.cloud.Transport = downloadTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host {
@@ -216,12 +224,12 @@ func TestCloudTimelapsePreview(t *testing.T) {
 			return reply(""), nil
 		}
 	})
-	u.preview(context.Background(), id, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
-	u.preview(context.Background(), id, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+	u.queuePreview(context.Background(), id, "part.gcode", "fixture-token", u.localPreview("http://media.invalid/preview.png"))
+	u.queuePreview(context.Background(), id, "part.gcode", "fixture-token", u.localPreview("http://media.invalid/preview.png"))
 	oldSession, disconnect := context.WithCancel(context.Background())
-	u.preview(oldSession, second, "http://media.invalid/discard.png", "discard.gcode", "fixture-token")
+	u.queuePreview(oldSession, second, "discard.gcode", "fixture-token", u.localPreview("http://media.invalid/discard.png"))
 	disconnect()
-	u.preview(context.Background(), second, "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+	u.queuePreview(context.Background(), second, "part.gcode", "fixture-token", u.localPreview("http://media.invalid/preview.png"))
 
 	u.mu.Lock()
 	done := u.previewDone
@@ -244,7 +252,7 @@ func TestCloudTimelapsePreview(t *testing.T) {
 	}
 	restarted := newTimelapseUploads(cfg, "fixture-registration-token", local, nil)
 	for _, clip := range []string{id, second} {
-		p := restarted.preview(context.Background(), clip, "", "", "")
+		p := restarted.queuePreview(context.Background(), clip, "", "", nil)
 		if p.URL != "https://fixture.oss-cn-shanghai.aliyuncs.com/sample/preview.png" || !restarted.previewMatches(clip, "fixture-job") {
 			t.Fatalf("unexpected persisted preview: %+v", p)
 		}
@@ -270,7 +278,7 @@ func TestTimelapsePreviewSkipsUnusableResponseBody(t *testing.T) {
 				t.Fatal("unusable preview triggered a Cloud request")
 				return nil, nil
 			})
-			p := u.uploadPreview(context.Background(), "fixture-job", "http://media.invalid/preview.png", "part.gcode", "fixture-token")
+			p := u.uploadPreview(context.Background(), "fixture-job", "part.gcode", "fixture-token", u.localPreview("http://media.invalid/preview.png"))
 			if p.URL != "" || !body.closed {
 				t.Fatalf("expected no preview and a closed response body, got %+v, closed=%v", p, body.closed)
 			}
@@ -301,10 +309,12 @@ func TestTimelapseHistoryUsesHostedCoverWithFilePreviews(t *testing.T) {
 		Cloud:    registration.CloudConfig{FilePreviews: true},
 		Printer:  registration.PrinterConfig{MediaBaseURL: "http://media.invalid", TimelapseRoot: root},
 	}
+	duration := 3.0
 	clip := timelapseFile{
 		gcodeFile: gcodeFile{Path: "sample.mp4", Size: 128, Modified: 1},
 		Gcode:     "sample.gcode",
 		cover:     "sample.png",
+		Duration:  &duration,
 	}
 	gcode := gcodeFile{Path: "sample.gcode", Size: 32, Modified: 1}
 	id := mediaRecordID("gcodes", gcode)
@@ -334,5 +344,56 @@ func TestTimelapseHistoryUsesHostedCoverWithFilePreviews(t *testing.T) {
 		if item[field] != coverURL || media[field] != coverURL {
 			t.Errorf("%s did not use the hosted cover in both job and clip", field)
 		}
+	}
+}
+
+func TestTimelapseHostedCoverWithoutSourceGcode(t *testing.T) {
+	const root = "timelapse"
+	const coverURL = "https://fixture.oss-cn-shanghai.aliyuncs.com/sample/preview.png"
+	duration := 3.0
+	clip := timelapseFile{
+		gcodeFile: gcodeFile{Path: "day/sample.mp4", Size: 128, Modified: 1},
+		cover:     "day/sample.jpg",
+		Duration:  &duration,
+	}
+	cfg := registration.Config{
+		Printer: registration.PrinterConfig{MediaBaseURL: "http://media.invalid", TimelapseRoot: root},
+	}
+	id := mediaRecordID(root, clip.gcodeFile)
+	d := &rpcDispatcher{cfg: cfg, video: newCloudVideo("global", ""), uploader: &timelapseUploads{
+		previews: map[string]cloudPreview{id: {ID: "fixture-print", URL: coverURL}},
+	}}
+	ctx := context.Background()
+	d.cfg.Cloud.TimelapseUpload = true
+	local := d.timelapseItem(ctx, ctx, root, clip)
+	if local["printId"] != id || local["preview"] != "http://media.invalid/timelapse/day/sample.jpg" {
+		t.Fatalf("upload alone should retain the local cover: %v", local)
+	}
+	d.cfg.Cloud.FilePreviews = true
+	item := d.timelapseItem(ctx, ctx, root, clip)
+	media := item["elapsefiles"].([]map[string]any)[0]
+	if item["printId"] != "fixture-print" || media["file"] != "http://media.invalid/timelapse/day/sample.mp4" {
+		t.Fatalf("unexpected hosted print identity or clip URL: %v", item)
+	}
+	for _, field := range []string{"thumbnail", "cxy_thumbnail", "preview"} {
+		if item[field] != coverURL || media[field] != coverURL {
+			t.Errorf("%s did not use the hosted cover in both job and clip", field)
+		}
+	}
+}
+
+func TestCloudPreviewConvertsJPEG(t *testing.T) {
+	want := image.Rect(0, 0, 16, 9)
+	var source bytes.Buffer
+	if err := jpeg.Encode(&source, image.NewRGBA(want), nil); err != nil {
+		t.Fatal(err)
+	}
+	converted := cloudPreviewPNG(source.Bytes())
+	img, err := png.Decode(bytes.NewReader(converted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds() != want {
+		t.Fatalf("converted dimensions = %v, want %v", img.Bounds(), want)
 	}
 }

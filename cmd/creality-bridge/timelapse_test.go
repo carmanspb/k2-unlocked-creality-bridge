@@ -1,14 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
@@ -47,15 +54,16 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 		Printer: registration.PrinterConfig{MAC: "020000000001", TimelapseRoot: "timelapse", MediaBaseURL: "http://media.example.invalid"},
 	}}
 	type clip struct {
-		File, Thumbnail string
-		CxyThumbnail    string `json:"cxy_thumbnail"`
-		Duration        int
+		File, Thumbnail, Preview string
+		CxyThumbnail             string `json:"cxy_thumbnail"`
+		Duration                 int
 	}
 	var page struct {
 		Cmd     string
 		Total   int `json:"totalPrint"`
 		Content []struct {
 			PrintID      string
+			Preview      string
 			CxyThumbnail string `json:"cxy_thumbnail"`
 			Elapsefiles  []clip
 		}
@@ -68,7 +76,8 @@ func TestTimelapseHistoryAndRemoval(t *testing.T) {
 	item := page.Content[0]
 	media := item.Elapsefiles[0]
 	if media.File != "http://media.example.invalid/timelapse/day/part%20+%20lid.mp4" ||
-		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.jpg" || media.Duration != 3 || item.CxyThumbnail != media.Thumbnail || media.CxyThumbnail != media.Thumbnail {
+		media.Thumbnail != "http://media.example.invalid/timelapse/day/part%20+%20lid.jpg" || media.Duration != 3 || item.CxyThumbnail != media.Thumbnail || media.CxyThumbnail != media.Thumbnail ||
+		item.Preview != media.Thumbnail || media.Preview != media.Thumbnail {
 		t.Fatalf("unexpected media: %+v", media)
 	}
 	bridge.cfg.StateDir = t.TempDir()
@@ -275,6 +284,137 @@ func TestTKAppTimelapseHistoryReplay(t *testing.T) {
 		if topic != response.Topic || len(attributes) != 0 || json.Unmarshal(reply, &actual) != nil ||
 			json.Unmarshal(response.Body, &expected) != nil || !reflect.DeepEqual(actual, expected) {
 			t.Fatalf("timelapse replay %d returned %s %s, want %s %s", i/2, topic, reply, response.Topic, response.Body)
+		}
+	}
+}
+
+func TestTimelapseDurationAndMP4Download(t *testing.T) {
+	const name = "test clip.mp4"
+	// Place the movie header after media data to exercise skipping a large box.
+	video := make([]byte, 4096+36)
+	binary.BigEndian.PutUint32(video[:4], 4096)
+	copy(video[4:], "mdat")
+	binary.BigEndian.PutUint32(video[4096:], 36)
+	copy(video[4100:], "moov")
+	binary.BigEndian.PutUint32(video[4104:], 28)
+	copy(video[4108:], "mvhd")
+	binary.BigEndian.PutUint32(video[4124:], 1000)
+	binary.BigEndian.PutUint32(video[4128:], 3000)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/server/files/list":
+			fmt.Fprintf(w, `{"result":[{"path":%q,"size":%d,"permissions":"r"}]}`, name, len(video))
+		case "/server/files/timelapse/" + name:
+			if r.Header.Get("Range") == "bytes=0-7,4096-4103" {
+				parts := multipart.NewWriter(w)
+				w.Header().Set("Content-Type", "multipart/byteranges; boundary="+parts.Boundary())
+				w.WriteHeader(http.StatusPartialContent)
+				for _, offset := range []int{0, 4096} {
+					part, err := parts.CreatePart(textproto.MIMEHeader{
+						"Content-Range": {fmt.Sprintf("bytes %d-%d/%d", offset, offset+7, len(video))},
+						"Content-Type":  {"application/octet-stream"},
+					})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if _, err := part.Write(video[offset : offset+8]); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				if err := parts.Close(); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(video))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	backend, err := newMoonraker(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(backend.serveMedia("timelapse"))
+	defer server.Close()
+	bridge := &rpcDispatcher{backend: backend, cfg: registration.Config{
+		Printer: registration.PrinterConfig{TimelapseRoot: "timelapse", MediaBaseURL: server.URL},
+	}}
+	reply := bridge.timelapsePage(context.Background(), map[string]json.RawMessage{
+		"getElapseInfor": json.RawMessage("1"), "pageNo": json.RawMessage("1"),
+	})
+	var page struct {
+		Content []struct {
+			Elapsefiles []struct {
+				File     string
+				Duration int
+			}
+		}
+	}
+	if err := json.Unmarshal(reply, &page); err != nil || len(page.Content) != 1 || len(page.Content[0].Elapsefiles) != 1 {
+		t.Fatalf("unexpected history: %s", reply)
+	}
+	clip := page.Content[0].Elapsefiles[0]
+	if clip.Duration != 3 {
+		t.Fatalf("duration = %d, want 3", clip.Duration)
+	}
+	for _, tc := range []struct {
+		method, byteRange string
+		status            int
+		body              []byte
+	}{
+		{http.MethodHead, "", http.StatusOK, nil},
+		{http.MethodGet, "", http.StatusOK, video},
+		{http.MethodGet, "bytes=4096-4103", http.StatusPartialContent, video[4096:4104]},
+	} {
+		req, err := http.NewRequest(tc.method, clip.File, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Range", tc.byteRange)
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != tc.status || !bytes.Equal(body, tc.body) {
+			t.Fatalf("%s %q returned status %d and %d bytes: %v", tc.method, tc.byteRange, resp.StatusCode, len(body), err)
+		}
+		disposition, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+		if err != nil || disposition != "inline" || params["filename"] != name || resp.Header.Get("Content-Type") != "video/mp4" {
+			t.Fatalf("unexpected media headers: %v", resp.Header)
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodGet, clip.File, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", "bytes=0-7,4096-4103")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	contentType, params, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || resp.StatusCode != http.StatusPartialContent || contentType != "multipart/byteranges" {
+		t.Fatalf("unexpected multipart response: %s %v", resp.Status, resp.Header)
+	}
+	parts := multipart.NewReader(resp.Body, params["boundary"])
+	for _, want := range [][]byte{video[:8], video[4096:4104]} {
+		part, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(part)
+		if err != nil || !bytes.Equal(body, want) {
+			t.Fatalf("unexpected multipart range: %x, %v", body, err)
 		}
 	}
 }

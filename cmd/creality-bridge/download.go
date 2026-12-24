@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -54,10 +53,12 @@ func newCloudTransfers(hosts []string, backend *moonraker, logger *slog.Logger) 
 	transport.Proxy = nil
 	transport.DisableCompression = true
 	transport.DialContext = dialPublicDownload
-	return &cloudTransfers{hosts: hosts, backend: backend, logger: logger, client: &http.Client{
+	transfers := &cloudTransfers{hosts: hosts, backend: backend, logger: logger, client: &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+	backend.transfers.Store(transfers)
+	return transfers
 }
 
 func dialPublicDownload(ctx context.Context, network, address string) (net.Conn, error) {
@@ -104,6 +105,8 @@ func (t *cloudTransfers) admit(ctx context.Context, source string, print, tk boo
 		(u.Port() != "" && u.Port() != "443") || !slices.Contains(t.hosts, u.Hostname()) {
 		return false
 	}
+	t.backend.printCancelMu.Lock()
+	defer t.backend.printCancelMu.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.job != nil {
@@ -163,6 +166,7 @@ func (t *cloudTransfers) resetSession() {
 
 func (t *cloudTransfers) close() {
 	t.resetSession()
+	t.backend.transfers.CompareAndSwap(t, nil)
 	t.client.CloseIdleConnections()
 }
 
@@ -257,11 +261,23 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 			return errors.New("invalid Cloud checksum")
 		}
 	}
-	stage, err := os.CreateTemp("", "k2-cloud-payload-")
+	reservation := maxPrintBytes
+	if resp.ContentLength > 0 {
+		reservation = resp.ContentLength
+	}
+	if compressed {
+		reservation += maxPrintBytes
+	}
+	release, err := t.backend.storage.reserve(t.backend.temporaryDirectory, reservation)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(stage.Name())
+	defer release()
+	stage, err := t.backend.storage.create(t.backend.temporaryDirectory, "k2-cloud-payload-")
+	if err != nil {
+		return err
+	}
+	defer t.backend.storage.remove(t.backend.temporaryDirectory, stage)
 	defer stage.Close()
 	var source io.Reader = io.LimitReader(resp.Body, maxPrintBytes+1)
 	if resp.ContentLength > 0 {
@@ -286,11 +302,11 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		return err
 	}
 	if compressed {
-		decoded, err := os.CreateTemp("", "k2-cloud-gcode-")
+		decoded, err := t.backend.storage.create(t.backend.temporaryDirectory, "k2-cloud-gcode-")
 		if err != nil {
 			return err
 		}
-		defer os.Remove(decoded.Name())
+		defer t.backend.storage.remove(t.backend.temporaryDirectory, decoded)
 		defer decoded.Close()
 		reader, err := gzip.NewReader(stage)
 		if err != nil {
@@ -318,6 +334,9 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		return err
 	}
 	if job.print {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := t.backend.startPrint(ctx, name, job.assignments); err != nil {
 			return err
 		}

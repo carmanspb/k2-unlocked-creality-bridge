@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
 const nativeCFSFields = "api_version,api_revision,data_ready,driver_ready,boxes,slots,loaded_slot,runout_swap_enabled"
@@ -47,6 +49,7 @@ type nativeCFSSlot struct {
 	Brand, Name       string
 	Material          string
 	Color             string
+	TargetTemperature *int     `json:"target_temp"`
 	RFIDPercent       *float64 `json:"rfid_percent"`
 	RFIDRefreshActive *bool    `json:"rfid_refresh_active"`
 	Compatibility     *struct {
@@ -277,6 +280,9 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 	if slot.Material != "" {
 		port["filamentType"] = slot.Material
 	}
+	if minimum, maximum, ok := cfsTargetRange(slot.TargetTemperature); ok {
+		port["nozzleTempMin"], port["nozzleTempMax"] = minimum, maximum
+	}
 	if slot.Compatibility == nil {
 		for key, value := range map[string]string{"cBrandName": slot.Brand, "name": slot.Name} {
 			if value != "" && len(value) <= 128 && strings.IndexFunc(value, unicode.IsControl) == -1 {
@@ -300,6 +306,37 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 		port["filamentProgress"] = *slot.RFIDPercent / 100
 	}
 	return port
+}
+
+const nativeRFIDFields = "rfid_insert_reading_enabled,rfid_startup_reading_enabled"
+
+type cfsRFIDSettings struct {
+	Insertion *bool `json:"rfid_insert_reading_enabled"`
+	Startup   *bool `json:"rfid_startup_reading_enabled"`
+}
+
+func (s cfsRFIDSettings) cloudSettings() map[string]int {
+	settings := make(map[string]int, 2)
+	for key, enabled := range map[string]*bool{"cAutoFeed": s.Insertion, "cSelfTest": s.Startup} {
+		if enabled != nil {
+			settings[key] = 0
+			if *enabled {
+				settings[key] = 1
+			}
+		}
+	}
+	return settings
+}
+
+func (m *moonraker) cfsSwitchSettings(ctx context.Context, controls registration.ControlConfig) map[string]int {
+	if controls.PeripheralProfile == "stock-k2" {
+		return m.cfsPreloadSettings(ctx)
+	}
+	var status struct{ Box cfsRFIDSettings }
+	if m.query(ctx, url.Values{"box": {nativeRFIDFields}}, &status) != nil {
+		return nil
+	}
+	return status.Box.cloudSettings()
 }
 
 func (m *moonraker) cfsPreloadSettings(ctx context.Context) map[string]int {
@@ -338,10 +375,6 @@ func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawM
 		return controlReply(false)
 	}
 	if !d.cfg.Printer.Controls.NativeCFS {
-		profile := d.cfg.Printer.Controls.BackendProfile
-		if (profile == "k2-openklipper" || profile == "" && d.cfg.Printer.Controls.PeripheralProfile == "native-k2") && (params["cfsList"] != nil || params["cId"] != nil) {
-			return d.readOpenCFS(ctx, params)
-		}
 		return controlReply(false)
 	}
 	if raw, exists := params["cId"]; exists {
@@ -363,7 +396,7 @@ func (d *rpcDispatcher) readRPC(ctx context.Context, params map[string]json.RawM
 				inventory[key] = 0
 			}
 		}
-		for key, value := range d.backend.cfsPreloadSettings(ctx) {
+		for key, value := range d.backend.cfsSwitchSettings(ctx, d.cfg.Printer.Controls) {
 			inventory[key] = value
 		}
 	}

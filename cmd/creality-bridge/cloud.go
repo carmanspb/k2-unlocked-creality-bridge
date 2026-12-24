@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -47,11 +49,12 @@ func brokerURL(cfg registration.CloudConfig) (string, error) {
 	}
 }
 
-func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger) error {
+func runCloud(ctx context.Context, cfg registration.Config, logger *slog.Logger, storage *transferStorage) error {
 	backend, err := newMoonraker(cfg.MoonrakerURL)
 	if err != nil {
 		return err
 	}
+	backend.storage, backend.temporaryDirectory = storage, cfg.TemporaryDir
 	defer backend.client.CloseIdleConnections()
 	stopLAN, err := startLAN(ctx, cfg, backend)
 	if err != nil {
@@ -71,7 +74,7 @@ func prepareCloud(cfg registration.Config, backend *moonraker, logger *slog.Logg
 	if err != nil {
 		return nil, err
 	}
-	token, release, err := registration.OpenSession(cfg)
+	token, release, err := registration.OpenSession(&cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +88,8 @@ func prepareCloud(cfg registration.Config, backend *moonraker, logger *slog.Logg
 	}
 	return func(ctx context.Context) error {
 		defer release()
+		stopLease := startCameraViewerLease(ctx, cfg, "cloud")
+		defer stopLease()
 		if listener != nil {
 			defer listener.Close()
 			media := &http.Server{Handler: backend.serveMedia(cfg.Printer.TimelapseRoot), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 2 * time.Minute}
@@ -108,7 +113,18 @@ func serveCloud(ctx context.Context, cfg registration.Config, backend *moonraker
 	}
 	if cfg.Cloud.TimelapseUpload || cfg.Cloud.FilePreviews {
 		dispatcher.uploader = newTimelapseUploads(cfg, token, backend.client, logger)
-		defer dispatcher.uploader.close()
+		dispatcher.uploader.storage = backend.storage
+		backend.timelapseMu.Lock()
+		backend.timelapseUploader = dispatcher.uploader
+		backend.timelapseMu.Unlock()
+		defer func() {
+			dispatcher.uploader.close()
+			backend.timelapseMu.Lock()
+			if backend.timelapseUploader == dispatcher.uploader {
+				backend.timelapseUploader = nil
+			}
+			backend.timelapseMu.Unlock()
+		}()
 	}
 
 	delay := 5 * time.Second
@@ -215,12 +231,54 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	const maxQueuedBytes = 256 * 1024
 	const maxTopicBytes = 1024
 	incoming := make(chan mqtt.Message, 64)
-	if cfg.Printer.BackendProfile == "k2-openklipper" {
+	if cfg.Printer.BackendProfile == "k2-unlocked" {
 		dispatcher.statusRefresh = make(chan struct{}, 1)
 	}
 	var queuedBytes atomic.Int64
 	rpcDone := make(chan struct{})
 	subscriptionsReady := make(chan struct{})
+	var publicationMu sync.Mutex
+	catalogIncoming := make(chan mqtt.Message, 8)
+	catalogDone := make(chan struct{})
+	actionIncoming := make(chan cloudAction, 8)
+	actionDone := make(chan struct{})
+	processRPC := func(operationCtx context.Context, message mqtt.Message) {
+		queuedBytes.Add(-int64(len(message.Topic()) + len(message.Payload())))
+		processCloudRPC(ctx, operationCtx, client, message, dispatcher, logger, cancel, &publicationMu)
+	}
+	go func() {
+		defer close(catalogDone)
+		select {
+		case <-ctx.Done():
+			return
+		case <-subscriptionsReady:
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case message := <-catalogIncoming:
+				processRPC(ctx, message)
+			}
+		}
+	}()
+	go func() {
+		defer close(actionDone)
+		select {
+		case <-ctx.Done():
+			return
+		case <-subscriptionsReady:
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case job := <-actionIncoming:
+				processRPC(job.lease.ctx, job.message)
+				job.lease.release()
+			}
+		}
+	}()
 	go func() {
 		defer close(rpcDone)
 		select {
@@ -233,47 +291,32 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			case <-ctx.Done():
 				return
 			case message := <-incoming:
-				queuedBytes.Add(-int64(len(message.Topic()) + len(message.Payload())))
-				if ctx.Err() != nil {
-					return
-				}
-				if message.Retained() {
-					continue
-				}
-				if message.Topic() == attributesTopic {
-					if dispatcher.video != nil {
-						dispatcher.video.sharedToken(message.Payload())
+				if !message.Retained() && strings.HasPrefix(message.Topic(), requestPrefix) && actionRPC(message.Payload()) {
+					lease, ok := backend.newAction(ctx)
+					if !ok {
+						rejected, reject := context.WithCancel(ctx)
+						reject()
+						processRPC(rejected, message)
+						continue
 					}
-					continue
-				}
-				topic, reply, attributes := dispatcher.dispatch(ctx, message.Topic(), message.Retained(), message.Payload())
-				if topic == "" {
-					continue
-				}
-				if method, params, ok := decodeRPC(message.Payload()); ok {
-					for _, key := range []string{
-						"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
-						"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
-						"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
-						"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
-						"setFeedratePct", "setFlowratePct",
-						"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
-					} {
-						if _, exists := params[key]; exists {
-							logger.Info("Cloud workflow request", "method", method, "property", key,
-								"rejected", bytes.Equal(reply, controlReply(false)), "attribute_updates", len(attributes))
-						}
-					}
-				}
-				for _, publication := range attributes {
-					if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {
+					select {
+					case actionIncoming <- cloudAction{lease: lease, message: message}:
+					default:
+						lease.release()
 						cancel()
 						return
 					}
+					continue
 				}
-				if waitMQTT(ctx, client.Publish(topic, 1, false, reply)) != nil {
-					cancel()
-					return
+				if !message.Retained() && strings.HasPrefix(message.Topic(), requestPrefix) && catalogRead(message.Payload()) {
+					select {
+					case catalogIncoming <- message:
+					default:
+						cancel()
+						return
+					}
+				} else {
+					processRPC(ctx, message)
 				}
 			}
 		}
@@ -281,6 +324,8 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	defer func() {
 		cancel()
 		<-rpcDone
+		<-catalogDone
+		<-actionDone
 		if dispatcher.transfers != nil {
 			dispatcher.transfers.resetSession()
 		}
@@ -343,17 +388,17 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	device := declaration(cfg)
 	if dispatcher.video != nil && dispatcher.video.camera != "" {
 		device["camera"] = 1
+		// Advertise video before a viewer requests a signaling session.
+		device["video"] = 1
 	}
 	lastAttributes := make(map[string]any)
 	backendReady := false
 	var chamber string
 	var limits map[string]backendLimits
-	var openSlots openSlotCache
 	var compatible bool
 	lastTelemetry := make(map[string]int)
-	var previewFile, printImage string
-	var previewUntil time.Time
-	var jobTiming openKlipperJobTiming
+	var jobPreview cloudJobPreview
+	var jobTiming jobStartTiming
 	for {
 		select {
 		case <-dispatcher.statusRefresh:
@@ -364,7 +409,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		fanReadbacks := dispatcher.fanReadbacks.Swap(0)
 		probe := controls
 		probe.NativeCFS = controls.BackendProfile == "" || controls.BackendProfile == "k2-unlocked"
-		attrs, telemetry, err := snapshotWithOpenSlots(ctx, backend, chamber, probe, &openSlots)
+		attrs, telemetry, err := snapshot(ctx, backend, chamber, probe)
 		if errors.Is(err, errBackendProfileMismatch) {
 			if lan := backend.lan.Load(); lan != nil {
 				lan.mu.Lock()
@@ -382,14 +427,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		if err != nil {
 			backendReady = false
 			limits = nil
-			controls.OpenChamberSupervisor = false
 			chamber = ""
-			openSlots = openSlotCache{}
 			controls.MaxSpeedPercent, controls.MaxFlowPercent = 0, 0
 		} else if !backendReady {
 			limits = configuredBackendLimits(ctx, backend)
 			if limits != nil {
-				controls.MaxSpeedPercent, controls.MaxFlowPercent = profile.overrideLimits(limits)
+				controls.MaxSpeedPercent, controls.MaxFlowPercent = limits["gcode_macro _k2_override_limits"].overrideLimits()
 			}
 			if _, discovered := limits["gcode_macro _k2_override_limits"]; !discovered && controls.BackendProfile == "" {
 				controls.MaxSpeedPercent = cfg.Printer.Controls.MaxSpeedPercent
@@ -403,11 +446,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 			backendReady = limits != nil
 			if found := configuredChamber(limits, profile.Heaters["chamber"]); found != "" {
-				probe.OpenChamberSupervisor = controls.BackendProfile == "k2-openklipper" && openChamberLimit(limits, found) > 0
-				report, readings, chamberErr := snapshotWithOpenSlots(ctx, backend, found, probe, &openSlots)
+				report, readings, chamberErr := snapshot(ctx, backend, found, probe)
 				if chamberErr == nil {
 					chamber = found
-					controls.OpenChamberSupervisor = probe.OpenChamberSupervisor
 					attrs, telemetry = report, readings
 					_, controls.NativeCFS = attrs["autoRefill"]
 					controls.NativeCFS = probe.NativeCFS && controls.NativeCFS
@@ -415,6 +456,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 					backendReady = false
 				}
 			}
+		}
+		if err == nil {
+			backend.reportCFSReadback(ctx, attrs)
 		}
 		if lan := backend.lan.Load(); lan != nil {
 			lan.mu.Lock()
@@ -426,7 +470,8 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		delete(telemetry, "_lanRemaining")
 		delete(telemetry, "_lanTotalLayer")
-		delete(telemetry, "_lanCFSFeedState")
+		delete(telemetry, "_lanHomedAxes")
+		reportCloudCFSError(attrs, lastAttributes)
 		if controls != previousControls || chamber != previousChamber || compatible != previousCompatible {
 			dispatcher.mu.Lock()
 			dispatcher.cfg.Printer.Controls = controls
@@ -434,7 +479,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			dispatcher.backendCompatible = compatible
 			dispatcher.mu.Unlock()
 		}
-		if err == nil && controls.BackendProfile == "k2-openklipper" {
+		if err == nil && controls.BackendProfile == "k2-unlocked" {
 			jobTiming.add(ctx, backend, attrs, telemetry["printJobTime"], pollStarted)
 		}
 		if relative, ok := attrs["printFileImg"].(string); ok {
@@ -445,15 +490,7 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 				}
 			}
 		} else if err == nil && cfg.Printer.MediaBaseURL != "" {
-			filename, _ := attrs["print"].(string)
-			if filename == "" {
-				previewFile, printImage = "", ""
-			} else if filename != previewFile || time.Now().After(previewUntil) {
-				previewFile = filename
-				_, printImage = dispatcher.preview(ctx, filename)
-				previewUntil = time.Now().Add(30 * time.Second)
-			}
-			attrs["printFileImg"] = printImage
+			attrs["printFileImg"] = jobPreview.image(ctx, dispatcher, attrs, telemetry["printJobTime"], pollStarted)
 		}
 		if progress, available := dispatcher.transfers.downloadProgress(); available {
 			if telemetry == nil {
@@ -463,8 +500,12 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 		}
 		if attrs != nil {
 			maps.Copy(attrs, device)
+			if maximum, ok := chamberTargetLimit(limits, chamber); err == nil && ok && maximum > 0 {
+				attrs["machine_ptc_exist"] = 1
+				attrs["maxBoxTemp"] = maximum
+			}
 			if dispatcher.video != nil && dispatcher.video.online.Load() {
-				attrs["video"], attrs["livestream"] = 1, 1
+				attrs["livestream"] = 1
 			}
 		}
 		var delta map[string]int
@@ -501,11 +542,6 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			}
 		}
 		dispatcher.addFanReadback(fanReadbacks, attrs, changed)
-		if profile.FanAlias != "" {
-			if value, ok := changed[profile.FanAlias]; ok {
-				changed["fan"] = value
-			}
-		}
 		if len(changed) != 0 {
 			body, err := json.Marshal(changed)
 			if err != nil {
@@ -520,6 +556,9 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 			logger.Info("Cloud device declaration acknowledged", "model", cfg.ModelCode(), "backend_connected", attrs["connect"] == 1)
 		}
 		interval := statusInterval
+		if backend.cfsReadback.active() {
+			interval = min(interval, time.Second)
+		}
 		if lan := backend.lan.Load(); lan != nil {
 			interval = lan.statusInterval(interval)
 		}
@@ -529,25 +568,61 @@ func cloudSession(ctx context.Context, cfg registration.Config, backend *moonrak
 	}
 }
 
-// Resolve the actual start time once per OpenKlipper job. Older Moonraker
+type cloudJobPreview struct {
+	file, localURL, previewID string
+	active                    bool
+	elapsed                   int
+	refreshAt                 time.Time
+}
+
+func (p *cloudJobPreview) image(ctx context.Context, d *rpcDispatcher, attrs map[string]any, elapsed int, now time.Time) string {
+	file, _ := attrs["print"].(string)
+	if file == "" {
+		*p = cloudJobPreview{}
+		return ""
+	}
+	state, _ := attrs["state"].(int)
+	active := state == jobStates["printing"] || state == jobStates["paused"]
+	if file != p.file || (active && (!p.active || elapsed < p.elapsed)) || !now.Before(p.refreshAt) {
+		*p = cloudJobPreview{file: file, refreshAt: now.Add(30 * time.Second)}
+		if metadata, err := d.backend.gcodeMetadata(ctx, file); err == nil {
+			p.localURL = d.previewURL(metadata.thumbnailPath())
+			if metadata.Size > 0 && metadata.Modified > 0 {
+				p.previewID = mediaRecordID("gcodes", gcodeFile{Path: file, Size: metadata.Size, Modified: metadata.Modified})
+			}
+		}
+	}
+	p.active, p.elapsed = active, elapsed
+	if active && p.localURL != "" && p.previewID != "" && d.cfg.Cloud.FilePreviews && d.uploader != nil && d.video != nil {
+		// Queue the upload without blocking live status or print controls.
+		preview := d.uploader.queuePreview(ctx, p.previewID, file, d.video.currentToken(),
+			d.uploader.localPreview(p.localURL))
+		if preview.URL != "" {
+			return preview.URL
+		}
+	}
+	return p.localURL
+}
+
+// Resolve the actual start time once per active job. Older Moonraker
 // installations may lack history, so retry without adding a hot-path request.
-type openKlipperJobTiming struct {
+type jobStartTiming struct {
 	file    string
 	elapsed int
 	start   int64
 	retryAt time.Time
 }
 
-func (j *openKlipperJobTiming) add(ctx context.Context, backend *moonraker, attrs map[string]any, elapsed int, now time.Time) {
+func (j *jobStartTiming) add(ctx context.Context, backend *moonraker, attrs map[string]any, elapsed int, now time.Time) {
 	file, _ := attrs["print"].(string)
 	state, _ := attrs["state"].(int)
 	if state != 1 && state != 5 {
-		*j = openKlipperJobTiming{}
+		*j = jobStartTiming{}
 		attrs["printStartTime"] = int64(0)
 		return
 	}
 	if file != j.file || elapsed < j.elapsed {
-		*j = openKlipperJobTiming{file: file}
+		*j = jobStartTiming{file: file}
 	}
 	j.elapsed = elapsed
 	if j.start == 0 && !now.Before(j.retryAt) {
@@ -622,4 +697,59 @@ func waitMQTT(ctx context.Context, operation mqtt.Token) error {
 
 func serviceOrigin(address string, port int) string {
 	return "http://" + net.JoinHostPort(address, strconv.Itoa(port))
+}
+
+type cloudAction struct {
+	lease   *actionLease
+	message mqtt.Message
+}
+
+func processCloudRPC(ctx, operationCtx context.Context, client mqtt.Client, message mqtt.Message, dispatcher *rpcDispatcher, logger *slog.Logger, cancel context.CancelFunc, publicationMu *sync.Mutex) {
+	if ctx.Err() != nil {
+		return
+	}
+	if message.Retained() {
+		return
+	}
+	if message.Topic() == attributesTopic {
+		if dispatcher.video != nil {
+			dispatcher.video.sharedToken(message.Payload())
+		}
+		return
+	}
+	topic, reply, attributes := dispatcher.dispatch(operationCtx, message.Topic(), message.Retained(), message.Payload())
+	if topic == "" {
+		return
+	}
+	logCloudWorkflow(logger, message.Payload(), reply, len(attributes))
+	publicationMu.Lock()
+	defer publicationMu.Unlock()
+	for _, publication := range attributes {
+		if waitMQTT(ctx, client.Publish(attributesTopic, 1, false, publication)) != nil {
+			cancel()
+			return
+		}
+	}
+	if waitMQTT(ctx, client.Publish(topic, 1, false, reply)) != nil {
+		cancel()
+		return
+	}
+}
+
+func logCloudWorkflow(logger *slog.Logger, body, reply []byte, updates int) {
+	if method, params, ok := decodeRPC(body); ok {
+		for _, key := range []string{
+			"reqGcodeFile", "pFileList", "getElapseInfor", "ctrlVideoFiles", "getVideoFiles",
+			"cfsInfo", "cfsList", "boxsInfo", "cId", "cRFIDRefresh", "autoRefill", "feed",
+			"nozzleTemp2", "bedTemp2", "boxTemp2", "led",
+			"fan", "modelFanPct", "caseFanPct", "auxiliaryFanPct",
+			"setFeedratePct", "setFlowratePct",
+			"ReqPrinterPara", "deviceInfo", "mac", "macAddress", "jwtToken", "token",
+		} {
+			if _, exists := params[key]; exists {
+				logger.Info("Cloud workflow request", "method", method, "property", key,
+					"rejected", bytes.Equal(reply, controlReply(false)), "attribute_updates", updates)
+			}
+		}
+	}
 }

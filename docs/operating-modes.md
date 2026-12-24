@@ -22,12 +22,13 @@ With both features off, Bridge waits for a socket command. It can still import a
 | --- | --- |
 | `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/creality-bridge.cfg` | Editable settings. The exported TK file goes beside this file temporarily. |
 | `/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/` | Private credentials, media token and saved feature choices in `bridge-modes.json`. Keep this directory private to the service. |
+| `/mnt/UDISK/.k2-unlocked/system/creality-bridge-state/lan-uploads/` | Temporary LAN G-code files. Bridge creates this directory when needed and removes the staging file when each request finishes. See [LAN upload storage](configuration.md#lan-upload-storage) to change the path. |
 | `/run/k2-unlocked/creality-bridge/control.sock` | Local touchscreen connection while Bridge runs in managed mode. |
 
 The packaged OpenRC service uses `-managed`. For standalone testing, `-lan-only` runs Print without Cloud and `-run` starts Cloud plus any configured LAN service. These manual modes bypass the feature switches and do not open the control socket.
 
 ## Reference
 
-- [Packaged defaults and migration](configuration.md) and [registration](creality-cloud/registration.md)
+- [Packaged defaults and migration](configuration.md) and [registration](https://k2unlocked.org/walkthrough-registration.html)
 - [API reference](api.md) and [Cloud message formats](creality-cloud/README.md)
 - [Verification](creality-cloud/verification.md) and [printer emulator](../development_tools/printer_emulator/README.md)

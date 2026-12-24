@@ -59,7 +59,7 @@ func lockDirectory(path string) (func(), error) {
 	return func() { lock.Close() }, nil
 }
 
-func loadCredentials(cfg Config) (string, error) {
+func loadCredentials(cfg *Config) (string, error) {
 	data, err := readRegularFile(filepath.Join(cfg.StateDir, credentialsFile), true)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -68,12 +68,15 @@ func loadCredentials(cfg Config) (string, error) {
 		return "", errors.New("could not read private Cloud credentials")
 	}
 	var saved credentials
-	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 || !validText(saved.Token, 4096) {
+	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 || !validText(saved.Token, 4096) ||
+		!macPattern.MatchString(saved.MAC) || saved.MAC == "000000000000" {
 		return "", errors.New("saved Cloud credentials are invalid")
 	}
-	if !strings.EqualFold(saved.MAC, cfg.Printer.MAC) || saved.Model != modelCode(cfg.Printer.Model) || saved.Region != cfg.Cloud.Region {
+	if (!cfg.automaticMAC && !strings.EqualFold(saved.MAC, cfg.Printer.MAC)) || saved.Model != modelCode(cfg.Printer.Model) || saved.Region != cfg.Cloud.Region {
 		return "", errors.New("saved Cloud credentials do not match the configured MAC, model, or region")
 	}
+	// Keep the registered Cloud serial stable when network hardware changes.
+	cfg.Printer.MAC = saved.MAC
 	return saved.Token, nil
 }
 
@@ -159,7 +162,7 @@ func writePrivateState(dir, name string, data []byte) error {
 }
 
 // OpenSession loads matching credentials and reserves the account for one local process.
-func OpenSession(cfg Config) (token string, release func(), err error) {
+func OpenSession(cfg *Config) (token string, release func(), err error) {
 	unlock, err := lockDirectory(cfg.StateDir)
 	if err != nil {
 		return "", nil, err

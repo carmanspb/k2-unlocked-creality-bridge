@@ -55,8 +55,17 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	var storage *transferStorage
+	if *managed || *run || *lanOnly {
+		storage, err = openTransferStorage(cfg)
+		if err != nil {
+			logger.Error("temporary transfer storage unavailable", "error", err)
+			os.Exit(1)
+		}
+		defer storage.close()
+	}
 	if *managed {
-		b := managedBridge{cfg: cfg, logger: logger}
+		b := managedBridge{cfg: cfg, logger: logger, storage: storage}
 		if err := b.serve(ctx, managementPath); err != nil {
 			logger.Error("managed Bridge stopped", "error", err)
 			os.Exit(1)
@@ -85,7 +94,7 @@ func main() {
 			"answerer", capabilities.Answerer, "offerer", capabilities.Offerer, "local_turn", capabilities.LocalTURN)
 	}
 	if *register {
-		result, err := registration.Register(ctx, cfg)
+		result, err := registration.Register(ctx, cfg, nil)
 		if err != nil {
 			logger.Error("registration failed", "error", err)
 			os.Exit(1)
@@ -102,6 +111,7 @@ func main() {
 			logger.Error("Moonraker configuration rejected", "error", err)
 			os.Exit(1)
 		}
+		backend.storage, backend.temporaryDirectory = storage, cfg.TemporaryDir
 		defer backend.client.CloseIdleConnections()
 		stop, err := startLAN(ctx, cfg, backend)
 		if err != nil {
@@ -112,7 +122,7 @@ func main() {
 		<-ctx.Done()
 	}
 	if *run {
-		if err := runCloud(ctx, cfg, logger); err != nil {
+		if err := runCloud(ctx, cfg, logger, storage); err != nil {
 			logger.Error("Cloud service stopped", "error", err)
 			os.Exit(1)
 		}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 	media := httptest.NewServer(backend.serveMedia("timelapse"))
 	defer media.Close()
 	endpoint.Media = media.URL
+	configureTestStorage(t, backend)
 	transfers := newCloudTransfers([]string{"files.example.invalid"}, backend, nil)
 	defer transfers.close()
 	transfers.client.Transport = downloadTransport(func(*http.Request) (*http.Response, error) {
@@ -76,7 +78,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		dispatcher.cfg.Printer.MediaBaseURL = endpoint.Media
 		t.Run("local file thumbnails", func(t *testing.T) {
 			_, reply, attrs := dispatcher.dispatch(ctx, requestPrefix+"37", false,
-				[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+				[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 			var catalog struct {
 				Code  *int
 				Files []struct {
@@ -136,7 +138,7 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 				t.Fatalf("rename returned %s, attributes=%q", reply, attrs)
 			}
 			_, reply, _ = dispatcher.dispatch(ctx, requestPrefix+"142", false,
-				[]byte(`{"method":"set","params":{"reqGcodeFile":0}}`))
+				[]byte(`{"method":"get","params":{"reqGcodeFile":0}}`))
 			if json.Unmarshal(reply, &catalog) != nil || len(catalog.Files) != 3 || strings.Contains(string(reply), `"name":"fixture_multicolor.gcode"`) {
 				t.Fatalf("catalog did not reflect rename: %s", reply)
 			}
@@ -397,6 +399,35 @@ func TestMappedDownloadAgainstPrinterEmulator(t *testing.T) {
 		readback.Result.CSelfTest != 1 || readback.Result.CAutoUpdateFilament == nil || *readback.Result.CAutoUpdateFilament != 0 {
 		t.Fatalf("unexpected CFS settings readback: %s", reply)
 	}
+
+	controls.PeripheralProfile = "native-k2"
+	for i, step := range []struct {
+		key                       string
+		value, insertion, startup int
+	}{
+		{"cAutoFeed", 1, 1, 0},
+		{"cSelfTest", 1, 1, 1},
+		{"cAutoFeed", 0, 0, 1},
+		{"cSelfTest", 0, 0, 0},
+	} {
+		command := fmt.Sprintf(`{"method":"set","params":{%q:%d}}`, step.key, step.value)
+		_, reply, _ := dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 100+i*2), false, []byte(command))
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("native RFID setting rejected: %s", reply)
+		}
+		attrs, _, err := snapshot(ctx, backend, "", *controls)
+		if err != nil || attrs["cAutoFeed"] != step.insertion || attrs["cSelfTest"] != step.startup {
+			t.Fatalf("unexpected native RFID status: %v, %v", attrs, err)
+		}
+		_, reply, _ = dispatcher.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 101+i*2), false, []byte(`{"method":"get","params":{"cfsInfo":1}}`))
+		var readback struct{ Result map[string]json.RawMessage }
+		if json.Unmarshal(reply, &readback) != nil ||
+			string(readback.Result["cAutoFeed"]) != strconv.Itoa(step.insertion) ||
+			string(readback.Result["cSelfTest"]) != strconv.Itoa(step.startup) {
+			t.Fatalf("unexpected native cfsInfo reply: %s", reply)
+		}
+	}
+	controls.PeripheralProfile = "stock-k2"
 
 	for index, step := range []struct {
 		request string

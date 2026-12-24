@@ -66,7 +66,7 @@ func (d *rpcDispatcher) timelapsePage(ctx context.Context, params map[string]jso
 		items = append(items, item)
 	}
 	body, err := json.Marshal(map[string]any{
-		"cmd": "getElapseInfor", "sn": "K2U-" + strings.ToUpper(d.cfg.Printer.MAC),
+		"cmd": "getElapseInfor", "sn": d.cfg.Printer.CloudSerial(),
 		"pageNo": page, "total_pages": (len(files) + size - 1) / size, "totalPrint": len(files),
 		"content": items,
 	})
@@ -130,8 +130,10 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 	}
 	name := path.Base(clip.Path)
 	media := map[string]any{"file": target, "name": name, "size": clip.Size, "upload": 0}
-	if clip.Duration != nil && *clip.Duration >= 0 && *clip.Duration <= 1<<31-1 {
-		media["duration"] = int(*clip.Duration)
+	if clip.Duration != nil && *clip.Duration > 0 && *clip.Duration <= 1<<31-1 {
+		media["duration"] = max(1, int(*clip.Duration))
+	} else if duration := d.backend.timelapseDuration(wait, root, clip.Path, clip.Size); duration > 0 {
+		media["duration"] = duration
 	}
 	id := mediaRecordID(root, clip.gcodeFile)
 	if d.cfg.Cloud.TimelapseUpload && d.uploader != nil {
@@ -146,14 +148,15 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 	}
 	item := map[string]any{"printId": printID, "gcodeName": strings.TrimSuffix(name, path.Ext(name)),
 		"elapsefiles": []map[string]any{media}}
-	var thumbnail, localPreview string
+	var thumbnail, localPreview, coverName string
+	previewID := id
 	if clip.cover != "" {
 		thumbnail, _ = url.JoinPath(d.cfg.Printer.MediaBaseURL, root, (&url.URL{Path: clip.cover}).EscapedPath())
 	}
 	if relativeFile(clip.Gcode) && strings.EqualFold(path.Ext(clip.Gcode), ".gcode") {
 		item["gcodeFile"] = clip.Gcode
 		item["gcodeName"] = strings.TrimSuffix(path.Base(clip.Gcode), path.Ext(clip.Gcode))
-		previewID := id
+		coverName = clip.Gcode
 		if thumbnail == "" || d.cfg.Cloud.FilePreviews {
 			if _, gcodeCover := d.preview(ctx, clip.Gcode); gcodeCover != "" {
 				thumbnail = gcodeCover
@@ -161,15 +164,20 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 				previewID = d.timelapsePreviewID(ctx, id, clip)
 			}
 		}
-		if thumbnail != "" && (d.cfg.Cloud.FilePreviews || d.cfg.Cloud.TimelapseUpload) && d.uploader != nil && d.video != nil {
-			preview := d.uploader.previewForReply(ctx, wait, previewID, thumbnail, clip.Gcode, d.video.currentToken())
-			if preview.URL != "" {
-				item["printId"] = preview.ID
-				thumbnail, localPreview = preview.URL, preview.URL
-				for _, field := range []string{"preview", "cxy_thumbnail"} {
-					item[field], media[field] = preview.URL, preview.URL
-				}
-			}
+	}
+	if d.uploader != nil && d.video != nil {
+		var preview cloudPreview
+		token := d.video.currentToken()
+		if coverName != "" && thumbnail != "" && (d.cfg.Cloud.FilePreviews || d.cfg.Cloud.TimelapseUpload) {
+			preview = d.uploader.previewForReply(ctx, wait, previewID, thumbnail, coverName, token)
+		} else if d.cfg.Cloud.FilePreviews {
+			preview = d.uploader.previewForReplyWithLoader(ctx, wait, id, clip.Path, token, func(ctx context.Context) []byte {
+				return d.backend.timelapseCover(ctx, root, clip)
+			})
+		}
+		if preview.URL != "" {
+			item["printId"] = preview.ID
+			thumbnail, localPreview = preview.URL, preview.URL
 		}
 	}
 	if clip.GcodeName != "" && len(clip.GcodeName) <= 255 && !strings.ContainsAny(clip.GcodeName, "\r\n\x00") {
@@ -182,12 +190,12 @@ func (d *rpcDispatcher) timelapseItem(ctx, wait context.Context, root string, cl
 		item["start"], item["end"] = clip.Start, clip.End
 	}
 	if thumbnail != "" {
-		item["thumbnail"], media["thumbnail"] = thumbnail, thumbnail
 		item["cxy_thumbnail"], media["cxy_thumbnail"] = thumbnail, thumbnail
-		if localPreview != "" {
-			for _, field := range []string{"thumbnail", "preview"} {
-				item[field], media[field] = localPreview, localPreview
-			}
+		if localPreview == "" {
+			localPreview = thumbnail
+		}
+		for _, field := range []string{"thumbnail", "preview"} {
+			item[field], media[field] = localPreview, localPreview
 		}
 	}
 	if thumbnail == "" && relativeFile(clip.HistoryThumbnail) {
@@ -234,6 +242,8 @@ func (d *rpcDispatcher) timelapseControl(ctx context.Context, raw json.RawMessag
 	} else if len(fields) != 3 {
 		return false
 	}
+	d.backend.timelapseMu.Lock()
+	defer d.backend.timelapseMu.Unlock()
 	files, valid := d.timelapseFiles(ctx)
 	if !valid {
 		return false

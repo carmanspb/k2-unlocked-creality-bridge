@@ -18,7 +18,7 @@ func TestDeviceDeclaration(t *testing.T) {
 		},
 	})
 	for field, expected := range map[string]any{
-		"model": "F008", "sn": "K2U-020000000001", "macAddress": "02:00:00:00:00:01",
+		"model": "F008", "sn": "K2U-020000000001", "deviceSn": "K2U-020000000001", "productionSn": "K2U-020000000001", "factorySn": "K2U-020000000001", "macAddress": "02:00:00:00:00:01",
 		"netIP": "192.0.2.10", "printerVersion": "1.1.8.0", "modelVersion": "1.1.8.0", "camera": 0,
 	} {
 		if report[field] != expected {
@@ -42,7 +42,7 @@ func TestMoonrakerSnapshot(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "GET" || r.URL.Path != "/printer/objects/query" ||
-					r.URL.Query().Get(chamber) != "temperature,target" || r.URL.Query().Get("box") != nativeCFSFields+",operation" {
+					r.URL.Query().Get(chamber) != "temperature,target" || r.URL.Query().Get("box") != nativeCFSFields+",operation,filament_detected,"+nativeRFIDFields {
 					t.Error("unexpected Moonraker query")
 				}
 				fmt.Fprintf(w, `{"result":{"status":{
@@ -53,8 +53,8 @@ func TestMoonrakerSnapshot(t *testing.T) {
 					"heater_bed":{"temperature":60,"target":60},
 					"heater_generic chamber_heater":{"temperature":39,"target":40},
 					"box":{"api_version":1,"api_revision":6,"data_ready":true,"driver_ready":true,
-					       "runout_swap_enabled":true,"operation":%s}
-				}}}`, test.state, test.operation)
+					       "runout_swap_enabled":true,"filament_detected":%t,"operation":%s}
+				}}}`, test.state, test.feed != 0, test.operation)
 			}))
 			defer server.Close()
 			backend, err := newMoonraker(server.URL)
@@ -65,7 +65,11 @@ func TestMoonrakerSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if attrs["state"] != test.code || attrs["connect"] != 1 || attrs["feedState"] != test.feed || attrs["nozzleTemp2"] != 210 ||
+			detector := 1
+			if test.feed != 0 {
+				detector = 0
+			}
+			if attrs["materialDetector1"] != detector || attrs["state"] != test.code || attrs["connect"] != 1 || attrs["feedState"] != test.feed || attrs["nozzleTemp2"] != 210 ||
 				attrs["boxTemp2"] != 40 || telemetry["printProgress"] != test.progress ||
 				telemetry["printJobTime"] != 45 || telemetry["nozzleTemp"] != 199 || telemetry["boxTemp"] != 39 {
 				t.Errorf("unexpected snapshot: %v, %v", attrs, telemetry)
@@ -147,7 +151,7 @@ func TestSnapshotRejectsIncompleteJobMetadata(t *testing.T) {
 	}
 }
 
-func TestOpenKlipperSnapshotReportsLocalPrintActivity(t *testing.T) {
+func TestNativeSnapshotReportsLocalPrintActivity(t *testing.T) {
 	for _, scenario := range []struct {
 		state string
 		want  int
@@ -160,9 +164,9 @@ func TestOpenKlipperSnapshotReportsLocalPrintActivity(t *testing.T) {
 					"virtual_sdcard":{"progress":0.2},
 					"extruder":{"temperature":24,"target":0},
 					"heater_bed":{"temperature":25,"target":0},
-					"fan":{"speed":0},"fan_generic exhaust_fan":{"speed":0},
+					"fan":{"speed":0},"temperature_fan chamber_exhaust_fans":{"speed":0},
 					"fan_generic auxiliary_fan":{"speed":0},"output_pin chamber_led":{"value":0},
-					"k2_cfs":{"fitted":false},"hark_cfs_slots":{"slots":{}}
+					"box":{"api_version":1}
 				}}}`, scenario.state)
 			}))
 			defer server.Close()
@@ -170,7 +174,7 @@ func TestOpenKlipperSnapshotReportsLocalPrintActivity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			attrs, telemetry, err := snapshot(context.Background(), backend, "", registration.ControlConfig{BackendProfile: "k2-openklipper"})
+			attrs, telemetry, err := snapshot(context.Background(), backend, "", registration.ControlConfig{BackendProfile: "k2-unlocked"})
 			remaining, present := telemetry["printLeftTime"]
 			if !present || remaining != scenario.want*80 {
 				t.Fatalf("printLeftTime=%d, want %d", remaining, scenario.want*80)

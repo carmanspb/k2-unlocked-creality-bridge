@@ -19,13 +19,19 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 	var script string
 	switch key {
 	case "cAutoFeed", "cSelfTest":
-		if !controls.NativeCFS || controls.PeripheralProfile != "stock-k2" || value > 1 {
+		if !controls.NativeCFS || value > 1 {
 			return false
 		}
-		if _, supported := d.backend.cfsPreloadSettings(ctx)[key]; !supported {
+		if _, supported := d.backend.cfsSwitchSettings(ctx, controls)[key]; !supported {
 			return false
 		}
-		if key == "cAutoFeed" {
+		if controls.PeripheralProfile != "stock-k2" {
+			command := "_BOX_SET_RFID_STARTUP_READING"
+			if key == "cAutoFeed" {
+				command = "_BOX_SET_RFID_INSERT_READING"
+			}
+			script = fmt.Sprintf("%s ENABLE=%d", command, value)
+		} else if key == "cAutoFeed" {
 			script = [2]string{"BOX_SET_PRE_LOADING ACTION=CLOSE", "BOX_SET_PRE_LOADING ACTION=OPEN"}[value]
 		} else {
 			script = [2]string{"BOX_SET_PRE_LOADING POWER_ON=DISABLE", "BOX_SET_PRE_LOADING POWER_ON=ENABLE"}[value]
@@ -50,15 +56,12 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 				return false
 			}
 		}
-		if key == "boxTemp2" && controls.BackendProfile == "k2-openklipper" {
-			limit := openChamberLimit(configuredBackendLimits(ctx, d.backend), object)
-			if limit == 0 || value > limit {
-				return false
-			}
-			script = fmt.Sprintf("CHAMBER_HEAT TARGET=%d", value)
-			break
+		limits := configuredBackendLimits(ctx, d.backend)
+		limit := limits[object].MaxTemp
+		maximum, known := int(limit), limit >= 1 && limit <= 1000
+		if key == "boxTemp2" {
+			maximum, known = chamberTargetLimit(limits, object)
 		}
-		maximum, known := configuredHeaterLimits(ctx, d.backend)[object]
 		if !known || value > maximum {
 			return false
 		}
@@ -83,12 +86,16 @@ func (d *rpcDispatcher) setting(ctx context.Context, key, raw string) bool {
 	if script == "" || d.backend.script(ctx, script) != nil {
 		return false
 	}
-	d.requestFanReadback(profile.fanStatusKey(key))
+	d.requestFanReadback(fanStatusKey(key))
+	d.requestStatusReadback()
+	return true
+}
+
+func (d *rpcDispatcher) requestStatusReadback() {
 	select {
 	case d.statusRefresh <- struct{}{}:
 	default:
 	}
-	return true
 }
 
 func peripheralCommand(profile, key string, value int) string {

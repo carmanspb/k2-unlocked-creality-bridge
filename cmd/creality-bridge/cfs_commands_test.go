@@ -44,14 +44,21 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 				calls <- "read"
 			} else {
 				calls <- "edit"
+				want := map[string]any{"brand": "Example", "name": "Blue PLA", "material": "PLA", "color": "3366FF"}
+				changes, _ := body.Request["changes"].(map[string]any)
+				switch changes["name"] {
+				case "Renamed PLA":
+					want["name"] = "Renamed PLA"
+				case "Hotter PLA":
+					want["name"] = "Hotter PLA"
+					want["target_temp"] = float64(225)
+				}
 				if body.Request["if_revision"] != "fixture-revision" || body.Request["topology"] != "fixture-topology" ||
-					!reflect.DeepEqual(body.Request["changes"], map[string]any{
-						"brand": "Example", "name": "Blue PLA", "material": "PLA", "color": "3366FF",
-					}) {
-					t.Error("profile edit lacks expected revision, topology, or changed fields")
+					!reflect.DeepEqual(changes, want) {
+					t.Errorf("unexpected profile edit: %v", changes)
 				}
 			}
-			fmt.Fprint(w, `{"result":{"ok":true,"api_version":1,"revision":"fixture-revision","topology":"fixture-topology","profile":{"brand":"Example","name":"Blue PLA","material":"PLA","color":"3366FF"}}}`)
+			fmt.Fprint(w, `{"result":{"ok":true,"api_version":1,"revision":"fixture-revision","topology":"fixture-topology","profile":{"brand":"Example","name":"Blue PLA","material":"PLA","color":"3366FF","target_temperature":220}}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -80,22 +87,45 @@ func TestCFSOperationsUseSharedAPI(t *testing.T) {
 	} {
 		topic, reply, _ := d.dispatch(context.Background(), fmt.Sprintf("%s%d", requestPrefix, i+1), false, []byte(step.body))
 		var value struct {
-			Code           *int
-			FilamentsColor string
+			Code                         *int
+			FilamentsColor               string
+			NozzleTempMin, NozzleTempMax string
 		}
 		if topic == "" || json.Unmarshal(reply, &value) != nil || value.Code == nil || *value.Code != step.code {
 			t.Fatalf("unexpected reply: %s", reply)
 		}
-		if i == 2 && value.FilamentsColor != "#FF3366FF" {
-			t.Errorf("unexpected profile color: %s", reply)
+		if i == 2 && (value.FilamentsColor != "#FF3366FF" || value.NozzleTempMin != "215" || value.NozzleTempMax != "220") {
+			t.Errorf("unexpected profile readback: %s", reply)
 		}
 	}
+	_, detail, _ := d.dispatch(t.Context(), requestPrefix+"21", false, []byte(`{"method":"get","params":{"cId":"T1B"}}`))
+	var slot struct{ Result map[string]any }
+	if err := json.Unmarshal(detail, &slot); err != nil || slot.Result == nil {
+		t.Fatalf("unexpected slot detail: %s", detail)
+	}
+	for i, edit := range []struct{ name, maximum string }{
+		{"Renamed PLA", "220"},
+		{"Hotter PLA", "225"},
+	} {
+		slot.Result["name"] = edit.name
+		slot.Result["nozzleTempMax"] = edit.maximum
+		params, err := json.Marshal(slot.Result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := fmt.Appendf(nil, `{"method":"set","params":%s}`, params)
+		_, reply, _ := d.dispatch(t.Context(), fmt.Sprintf("%s%d", requestPrefix, 22+i), false, request)
+		if string(reply) != `{"code":0}` {
+			t.Fatalf("unexpected result for %s: %s", edit.name, reply)
+		}
+	}
+
 	close(calls)
 	var got []string
 	for call := range calls {
 		got = append(got, call)
 	}
-	if want := []string{"info", "rfid_refresh", "info", "load", "read", "read", "edit", "info", "unload"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"info", "rfid_refresh", "info", "load", "read", "read", "edit", "read", "info", "unload", "read", "read", "edit", "read", "edit"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls: %v, want %v", got, want)
 	}
 }

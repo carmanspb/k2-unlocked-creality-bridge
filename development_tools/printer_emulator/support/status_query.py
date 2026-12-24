@@ -15,6 +15,8 @@ STRING_FIELDS=('state','filament','temperature','dry_and_humidity','filament_det
 
 ARRAY_FIELDS=('vender','remain_len','color_value','material_type','change_color_num')
 
+CFS_RFID_FIELDS = 'rfid_insert_reading_enabled,rfid_startup_reading_enabled'
+
 CFS_SETTINGS_QUERY = 'api_version,api_revision,data_ready,driver_ready,runout_swap_enabled'
 
 JOB_QUERY = {'print_stats': 'state,filename,print_duration,info',
@@ -34,6 +36,9 @@ def valid_status_query(params):
             if (not isinstance(fields,str) or not fields or fields != ','.join(sorted(set(fields.split(','))))
                     or not set(fields.split(',')) <= {'fan0_min','fan1_min','fan2_min'}):return False
             continue
+        if name == 'toolhead':
+            if fields != 'homed_axes':return False
+            continue
         if name == 'gcode_move':
             if fields not in ('speed_factor,gcode_position','extrude_factor',
                               'speed_factor,gcode_position,extrude_factor',
@@ -45,16 +50,11 @@ def valid_status_query(params):
         if name == 'fan' or (isinstance(name,str) and re.fullmatch(r'(?:fan_generic|temperature_fan) [A-Za-z0-9_\-]{1,64}',name)):
             if fields != 'speed':return False
             continue
-        if name in ('k2_cfs', 'hark_cfs_slots'):
-            expected = ('fitted,online,humidity,temperature,active_slot'
-                        if name == 'k2_cfs' else None)
-            if (fields != expected if expected else fields not in ('slots', 'revision', 'revision,slots')):
-                return False
-            continue
         if name == 'box':
             if fields not in ('cloud_cfs_settings', CFS_FIELDS, STOCK_FIELDS, AUTO_FIELDS, CFS_SETTINGS_QUERY, CFS_PRINT_FIELDS,
                               CFS_FIELDS+',runout_swap_enabled', CFS_FIELDS+',runout_swap_enabled,operation',
-                              CFS_FIELDS+',runout_swap_enabled,operation,cloud_cfs_settings', AUTO_FIELDS+',runout_swap_enabled',
+                              CFS_FIELDS+',runout_swap_enabled,operation,filament_detected,cloud_cfs_settings', CFS_RFID_FIELDS,
+                              CFS_FIELDS+',runout_swap_enabled,operation,filament_detected,'+CFS_RFID_FIELDS, AUTO_FIELDS+',runout_swap_enabled',
                               CFS_FIELDS+',runout_swap_enabled,print_mapping_version,print_info'):
                 return False
             continue

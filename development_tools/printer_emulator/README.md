@@ -6,16 +6,15 @@ Run from the repository root with Python 3.11+. The HTTP backend and profiling u
 python -m development_tools.printer_emulator --cpu-profile
 ```
 
-This standalone process serves a synthetic Moonraker HTTP backend at
-`http://127.0.0.1:17127`. It opens no printer connection, uses no account/key,
-and does not connect to Creality Cloud. Stop with Ctrl+C or SIGTERM.
-Use `--port 0` for an automatically allocated port; the startup JSON prints it.
+The emulator serves a synthetic Moonraker HTTP backend at
+`http://127.0.0.1:17127`. It runs locally without a printer or Cloud account.
+Stop it with Ctrl+C or SIGTERM. Use `--port 0` to allocate a port automatically.
+The startup JSON reports the selected port.
 
 The repeating cycle is idle (60 s), heating (30 s), printing (90 s), paused
 (20 s), final printing (30 s), complete (20 s), cooling (30 s): 4 min 40 s total.
-Every stage is under two minutes. Position, progress, layers and filament levels
-change while printing, along with fan/speed/flow readings; temperatures and humidity change continuously. Idle also
-occasionally removes/reinserts a simulated spool. Use `--stage-seconds 2` for
+Position, job progress, layers, temperatures, humidity, and filament readings
+change as the scenario runs. The idle stage simulates spool removal and insertion. Use `--stage-seconds 2` for
 fast checks, or any integer 1..120 to override each stage.
 
 Queries and commands affect only generated state and an in-memory file catalog.
@@ -62,7 +61,6 @@ python -m development_tools.printer_emulator --port 0 --stage-seconds 2 --durati
 ## Fast-print workload
 
 Use `--workload fast-print` or set `"workload": "fast-print"` in the emulator JSON to run a repeating high-motion print. The emulator updates simulated state at 10 Hz by default in this mode. Use `--tick-seconds` to override that interval. The bridge reads the latest state on each Moonraker poll, so the emulator update rate does not change the Cloud reporting cadence.
-
 
 ## Media fixtures
 
