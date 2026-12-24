@@ -1,6 +1,6 @@
 # Sessions and MQTT topics
 
-A Cloud session uses account-issued device credentials for the selected region. See [Registration](registration.md) for how to export the TK file. Treat the exported key, broker token, and video token as credentials and keep them out of fixtures and logs.
+A Cloud session uses account-issued device credentials for the selected region. See [Registration](https://k2unlocked.org/walkthrough-registration.html) for how to export the TK file. Treat the exported key, broker token, and video token as credentials and keep them out of fixtures and logs.
 
 The printer-side client opens an outbound MQTT connection. The table shows message direction from the client's point of view.
 

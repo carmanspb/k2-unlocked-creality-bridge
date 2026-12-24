@@ -29,6 +29,6 @@ The packaged OpenRC service uses `-managed`. For standalone testing, `-lan-only`
 
 ## Reference
 
-- [Packaged defaults and migration](configuration.md) and [registration](creality-cloud/registration.md)
+- [Packaged defaults and migration](configuration.md) and [registration](https://k2unlocked.org/walkthrough-registration.html)
 - [API reference](api.md) and [Cloud message formats](creality-cloud/README.md)
 - [Verification](creality-cloud/verification.md) and [printer emulator](../development_tools/printer_emulator/README.md)

@@ -6,7 +6,7 @@ This reference covers the **Stock K2** message format and the **TK** key-file co
 
 | Topic | What it covers |
 | --- | --- |
-| [Registration](registration.md) | Download a key, register on the touchscreen and manage Cloud access. |
+| [Registration](https://k2unlocked.org/walkthrough-registration.html) | Download a key, register on the touchscreen and manage Cloud access. |
 | [Registration protocol](registration-protocol.md) | Manual import, request fields and issued credentials. |
 | [Sessions and MQTT topics](session.md) | Device credentials, topic directions, and delivery behavior |
 | [Commands and replies](commands.md) | Request envelope, correlation, reply shapes, and example fields |
