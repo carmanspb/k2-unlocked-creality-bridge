@@ -2,8 +2,8 @@
 
 ## User guides
 
-- [Register your printer with Creality Cloud](creality-cloud/registration.md)
-- [Connect your printer to Creality Print](creality-print/connect.md)
+- [Register your printer with Creality Cloud](https://k2unlocked.org/walkthrough-registration.html) · [Markdown source](https://github.com/carmanspb/k2-unlocked/blob/main/site/content/guides/04-registration.md)
+- [Connect your printer to Creality Print](https://k2unlocked.org/features/creality-bridge/index.html#creality-print) · [Markdown source](https://github.com/carmanspb/k2-unlocked/blob/main/site/content/features/12-creality-bridge/overview.md)
 
 ## Developer reference
 

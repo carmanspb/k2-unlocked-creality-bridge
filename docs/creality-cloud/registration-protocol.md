@@ -1,6 +1,6 @@
 # Creality Cloud registration protocol
 
-For touchscreen instructions, see [Register your printer with Creality Cloud](registration.md).
+For touchscreen instructions, see [Register your printer with Creality Cloud](https://k2unlocked.org/walkthrough-registration.html).
 
 ## Manual registration
 

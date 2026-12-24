@@ -26,7 +26,7 @@ Example reply after registration with only Print running
 {"print_enabled":true,"cloud_enabled":false,"registration":{"registered":true,"key_status":"missing"}}
 ```
 
-The switches report active services. A running Cloud worker may still be connecting. `registered` means the saved credentials match the configured printer and region. It does not confirm broker acceptance. Key status is `available`, `missing`, `multiple` or `unavailable`. See [registration](creality-cloud/registration.md) for key handling.
+The switches report active services. A running Cloud worker may still be connecting. `registered` means the saved credentials match the configured printer and region. It does not confirm broker acceptance. Key status is `available`, `missing`, `multiple` or `unavailable`. See [registration](https://k2unlocked.org/walkthrough-registration.html) for key handling.
 
 | Optional `error` | How to handle it |
 | --- | --- |
