@@ -137,9 +137,15 @@ inspection is unavailable. It includes `filamentColorUsedList` in tool order
 when the backend provides a valid `used_mm` for every inspected tool. The
 native Klipper backend reports tool identity without usage length.
 
-The local start path can record `enableSelfTest:1` when the backend supports
-the preparation endpoint. Cloud-download starts require self-test to be
-disabled. The stock Cloud-download envelope accepts `enableSelfTest:-1` to
+For a saved file on K2 Unlocked, set `enableSelfTest` to the integer `1` in
+the same `opGcodeFile` request to run bed calibration before printing.
+The bridge checks for `virtual_sdcard.calibrate`, then sends `CALIBRATE=1`
+with `SDCARD_PRINT_FILE` or with `BOX_PRINT_START` for a mapped job.
+If the printer lacks that capability, the bridge rejects the request.
+Omit the field or use `0` for a normal start. Stock K2 continues to use
+its preparation endpoint.
+
+Cloud-download starts require self-test to be disabled. The stock Cloud-download envelope accepts `enableSelfTest:-1` to
 leave the setting unchanged. It also accepts an empty `gcodeName` or
 `printId`.
 
