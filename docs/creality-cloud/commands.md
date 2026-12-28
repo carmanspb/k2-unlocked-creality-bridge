@@ -17,11 +17,30 @@ The device publishes its reply on `v1/devices/me/rpc/response/42`. The topic car
 | --- | --- | --- |
 | `set` | `nozzleTemp2` integer | Requested nozzle target in Celsius |
 | `set` | `led` integer | Requested light state |
+| `get` | `spaceInfo` integer `1` | Check available Cloud transfer capacity in MiB |
 | `get` | `cfsList` | Request CFS inventory in the stock K2 profile |
 | `get` | `pFileList` integer | Request a stock K2 file-list page |
 | `set` | `jwtToken` string | Deliver a video signaling token |
 
 A successful control reply acknowledges the request. Printer state changes and job progress are reported separately.
+
+## Check storage before a Cloud print
+
+Creality Print 7.3.4 checks storage before a WAN print. For a request of
+`{"method":"get","params":{"spaceInfo":1}}`, a device with 64 MiB available
+returns the following RPC body.
+
+```json
+{"code":0,"canUseSize":64,"result":{"canUseSize":64}}
+```
+
+The Cloud service wraps the device reply. Creality Print reads the device’s
+`code` and `canUseSize` directly. The bridge also includes the nested data for
+clients that read `result`. The check works without a CFS. A full staging
+directory returns zero. An unavailable directory returns `{"code":-1}`.
+
+The value is a snapshot of [transfer capacity](../configuration.md#transfer-capacity)
+for an uncompressed Cloud file, capped at 128 MiB. The request reserves no space.
 
 ## Put the request and result together
 

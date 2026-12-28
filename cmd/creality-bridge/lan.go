@@ -430,6 +430,13 @@ func (l *lanService) request(ctx context.Context, req lanRequest, printMatch *la
 	switch req.Method {
 	case "get":
 		reply := make(map[string]any)
+		if string(req.Params["spaceInfo"]) == "1" {
+			size, err := l.backend.storage.usableMiB(l.cfg.LAN.UploadDir, maxLANUpload)
+			if err != nil {
+				return lanFailure(503, "Upload storage unavailable")
+			}
+			reply["spaceInfo"] = map[string]any{"canUseSize": size}
+		}
 		if string(req.Params["reqGcodeFile"]) == "1" || string(req.Params["reqGcodeList"]) == "1" {
 			files, err := l.listFiles(ctx)
 			if err != nil {

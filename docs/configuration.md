@@ -34,6 +34,16 @@ There is no fallback to the system temporary directory. Old `lan-uploads`
 files from earlier versions are left untouched; after stopping the older
 service, abandoned `creality-lan-gcode-*` files there can be removed.
 
+### Transfer capacity
+
+The `spaceInfo` query reports whole MiB available to stage a single file.
+The bridge checks the configured transfer filesystem, subtracts headroom and
+active reservations, then applies the remaining shared budget and the file
+size limit for that protocol. The packaged configuration stages files on the
+printer data partition. With custom paths, the result describes the staging
+filesystem only. Moonraker still needs space for its own copy. Other transfers,
+multipart overhead and decompression can reduce what fits at upload time.
+
 The shared reservation budget is 768 MiB, with 16 MiB free-space headroom.
 Known upload lengths reserve their bounded length; unknown LAN lengths reserve
 the 512 MiB file limit. Gzip downloads also reserve the 128 MiB decoded-file
