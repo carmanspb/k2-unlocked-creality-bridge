@@ -502,7 +502,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		}
 	}
 	backend.storage = testTransferStorage(t, cfg.LAN.UploadDir)
-	upload := func(partName string, status int, complete bool) {
+	upload := func(filename, partName string, status int, complete bool, agent, want string) {
 		t.Helper()
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
@@ -514,25 +514,32 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 		if complete {
 			_ = form.Close()
 		}
-		resp, err := httpServer.Client().Post(httpServer.URL+"/upload/fixture-upload.gcode", form.FormDataContentType(), &body)
+		req, err := http.NewRequest(http.MethodPost, httpServer.URL+"/upload/"+filename, &body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		req.Header.Set("User-Agent", agent)
+		resp, err := httpServer.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
 		reply, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != status || status == 200 && string(reply) != "OK" {
+		if resp.StatusCode != status || status == 200 && string(reply) != want {
 			t.Fatalf("upload returned %d: %s", resp.StatusCode, reply)
 		}
-		if partName == "fixture-upload.gcode" {
+		if partName == filename {
 			entries, err := os.ReadDir(cfg.LAN.UploadDir)
 			if err != nil || len(entries) != 1 || entries[0].Name() != ".bridge-transfer.lock" {
 				t.Fatalf("upload staging after HTTP %d: %v (%v)", status, entries, err)
 			}
 		}
 	}
-	upload("mismatch.gcode", 400, true)
-	upload("fixture-upload.gcode", 400, false)
-	upload("fixture-upload.gcode", 200, true)
+	upload("fixture-upload.gcode", "mismatch.gcode", 400, true, "CrealityPrint/7.3.4.6465", "")
+	upload("fixture-upload.gcode", "fixture-upload.gcode", 400, false, "CrealityPrint/7.3.4.6465", "")
+	upload("orca.gcode", "orca.gcode", 200, true, "OrcaSlicer/2.5.5", "OK")
+	upload("fixture-upload.gcode", "fixture-upload.gcode", 200, true, "CrealityPrint/7.3.4.6465", `{"code":0,"message":"OK"}`)
 	for _, transition := range []struct{ command, state string }{
 		{"start", `"state":1`}, {"pause", `"state":5`},
 		{"resume", `"state":1`}, {"cancel", `"state":4`},
@@ -549,7 +556,7 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 	_ = cmd.Process.Kill()
 	l.requestStatusRefresh(false)
 	assertEqualJSON(fixture["unavailable"], read())
-	upload("fixture-upload.gcode", 502, true)
+	upload("fixture-upload.gcode", "fixture-upload.gcode", 502, true, "CrealityPrint/7.3.4.6465", "")
 }
 
 func TestLANViewersShareStatusNotifications(t *testing.T) {

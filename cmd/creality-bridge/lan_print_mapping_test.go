@@ -16,7 +16,16 @@ import (
 const testLANColorMatch = `{"method":"set","params":{"colorMatch":{"path":"/mnt/UDISK/printer_data/gcodes/part.gcode","list":[{"id":"T1B","type":"PLA","color":"#123456","boxId":1,"materialId":3},{"id":"T1C","type":"PETG","color":"#654321","boxId":2,"materialId":0}]}}}`
 const testLANMultiColorPrint = `{"method":"set","params":{"multiColorPrint":{"gcode":"/usr/data/printer_data/gcodes/part.gcode","enableSelfTest":0}}}`
 
+const submissionAgent = "Creality-Slicer/v7.3.4.6465 (dark) Mozilla/5.0"
+
 func TestLANMappedPrintSurvivesClientClosingSocket(t *testing.T) {
+	t.Run("native", func(t *testing.T) { testLANMappedPrint(t, nil) })
+	t.Run("submission window", func(t *testing.T) {
+		testLANMappedPrint(t, http.Header{"Origin": {"null"}, "User-Agent": {submissionAgent}})
+	})
+}
+
+func testLANMappedPrint(t *testing.T, headers http.Header) {
 	scripts := make(chan string, 2)
 	moonraker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -53,7 +62,7 @@ func TestLANMappedPrintSurvivesClientClosingSocket(t *testing.T) {
 	service := &lanService{ctx: ctx, backend: backend}
 	server := httptest.NewServer(http.HandlerFunc(service.websocket))
 	defer server.Close()
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), headers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,6 +181,31 @@ func TestLANCalibratedSpoolStartUsesKlipperCommand(t *testing.T) {
 			want := `SDCARD_PRINT_FILE FILENAME="Part \"A\"; test.gcode" CALIBRATE=1`
 			if got := <-scripts; got != want {
 				t.Errorf("Moonraker command %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLANRejectsBrowserHandshakes(t *testing.T) {
+	service := &lanService{ctx: context.Background()}
+	server := httptest.NewServer(http.HandlerFunc(service.websocket))
+	defer server.Close()
+	for name, headers := range map[string]http.Header{
+		"browser":         {"Origin": {"https://example.org"}, "User-Agent": {submissionAgent}},
+		"opaque":          {"Origin": {"null"}, "User-Agent": {"Mozilla/5.0"}},
+		"missing agent":   {"Origin": {"null"}},
+		"empty origin":    {"Origin": {""}},
+		"duplicate":       {"Origin": {"null", "https://example.org"}, "User-Agent": {submissionAgent}},
+		"suffix":          {"Origin": {"null"}, "User-Agent": {"Mozilla/5.0 " + submissionAgent}},
+		"invalid version": {"Origin": {"null"}, "User-Agent": {"Creality-Slicer/v7.3.4fake"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), headers)
+			if conn != nil {
+				conn.Close()
+			}
+			if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("expected forbidden, got %v, %v", resp, err)
 			}
 		})
 	}
