@@ -17,7 +17,7 @@ _FAN_SCRIPT = re.compile(r'M106 (?:P[012] S(0|[1-9][0-9]{0,2}) F1|S(0|[1-9][0-9]
 _RATIO_SCRIPT = re.compile(
     r'(?:SET_PIN PIN=(?:LED|chamber_led) VALUE=|'
     r'SET_FAN_SPEED FAN=auxiliary_fan SPEED=|'
-    r'SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=)'
+    r'SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_fan SPEED=)'
     r'(?:0\.[0-9]{2}|1\.00)')
 
 def valid_peripheral_script(script):
@@ -47,7 +47,7 @@ def native_k2_script(key, percent):
     ratio = f'{percent / 100:.2f}'
     if key == 'caseFanPct':
         return ('SET_TEMPERATURE_FAN_MANUAL_SPEED '
-                f'TEMPERATURE_FAN=chamber_exhaust_fans SPEED={ratio}')
+                f'TEMPERATURE_FAN=chamber_fan SPEED={ratio}')
     if key == 'auxiliaryFanPct':
         return f'SET_FAN_SPEED FAN=auxiliary_fan SPEED={ratio}'
     return f'SET_PIN PIN=chamber_led VALUE={ratio}'

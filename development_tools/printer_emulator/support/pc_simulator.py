@@ -54,7 +54,7 @@ class PCSimulatorTransport:
         })
         self._status.update({'fan': {'speed': 0.0},
             'fan_generic auxiliary_fan': {'speed': 0.0},
-            'temperature_fan chamber_exhaust_fans': {'speed': 0.0},
+            'temperature_fan chamber_fan': {'speed': 0.0},
             'output_pin chamber_led': {'value': 1.0}})
         if cfs_schema=='stock-t1':
             self._status['box']=self._stock_cfs()
@@ -164,7 +164,7 @@ class PCSimulatorTransport:
                     elif key == 'caseFanPct':
                         # Generated fixture assumes no automatic cooling demand.
                         # It does not model the backend temperature controller.
-                        self._status['temperature_fan chamber_exhaust_fans']['speed'] = percent/100
+                        self._status['temperature_fan chamber_fan']['speed'] = percent/100
                     else:
                         self._status['output_pin chamber_led']['value'] = percent/100
                 self.events.append({'operation': 'simulated_peripheral', 'property': key, 'percent': percent})

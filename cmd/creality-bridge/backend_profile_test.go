@@ -17,7 +17,7 @@ func TestEmbeddedBackendProfiles(t *testing.T) {
 	}
 	unlocked := map[string]json.RawMessage{
 		"fan": json.RawMessage(`{"speed":0}`), "fan_generic auxiliary_fan": json.RawMessage(`{"speed":0}`),
-		"temperature_fan chamber_exhaust_fans": json.RawMessage(`{"speed":0}`), "output_pin chamber_led": json.RawMessage(`{"value":1}`),
+		"temperature_fan chamber_fan": json.RawMessage(`{"speed":0}`), "output_pin chamber_led": json.RawMessage(`{"value":1}`),
 		"box": json.RawMessage(`{"api_version":1}`),
 	}
 	for _, test := range []struct {
@@ -25,7 +25,7 @@ func TestEmbeddedBackendProfiles(t *testing.T) {
 		status                              map[string]json.RawMessage
 	}{
 		{"stock-k2", "output_pin fan1", "M106 P1 S127 F1", stock},
-		{"k2-unlocked", "temperature_fan chamber_exhaust_fans", "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.50", unlocked},
+		{"k2-unlocked", "temperature_fan chamber_fan", "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_fan SPEED=0.50", unlocked},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for name, profile := range backendProfiles {
