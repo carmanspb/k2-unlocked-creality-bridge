@@ -164,7 +164,7 @@ func TestNativeSnapshotReportsLocalPrintActivity(t *testing.T) {
 					"virtual_sdcard":{"progress":0.2},
 					"extruder":{"temperature":24,"target":0},
 					"heater_bed":{"temperature":25,"target":0},
-					"fan":{"speed":0},"temperature_fan chamber_exhaust_fans":{"speed":0},
+					"fan":{"speed":0},"temperature_fan chamber_fan":{"speed":0},
 					"fan_generic auxiliary_fan":{"speed":0},"output_pin chamber_led":{"value":0},
 					"box":{"api_version":1}
 				}}}`, scenario.state)

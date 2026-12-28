@@ -15,13 +15,13 @@
   "commands_profile": "native-k2",
   "fan_objects": [
     "fan",
-    "temperature_fan chamber_exhaust_fans",
+    "temperature_fan chamber_fan",
     "fan_generic auxiliary_fan"
   ],
   "fan_field": "speed",
   "fan_commands": [
     "M106 S%d",
-    "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=%.2f",
+    "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_fan SPEED=%.2f",
     "SET_FAN_SPEED FAN=auxiliary_fan SPEED=%.2f"
   ],
   "led_object": "output_pin chamber_led",

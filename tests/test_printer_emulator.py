@@ -40,9 +40,9 @@ class PrinterEmulatorTests(unittest.IsolatedAsyncioTestCase):
                  'output_pin fan2': 'value', 'output_pin LED': 'value'},
             ),
             'native-k2': (
-                ('M106 S127', 'SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.50',
+                ('M106 S127', 'SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_fan SPEED=0.50',
                  'SET_FAN_SPEED FAN=auxiliary_fan SPEED=0.50', 'SET_PIN PIN=chamber_led VALUE=0.00'),
-                {'fan': 'speed', 'temperature_fan chamber_exhaust_fans': 'speed',
+                {'fan': 'speed', 'temperature_fan chamber_fan': 'speed',
                  'fan_generic auxiliary_fan': 'speed', 'output_pin chamber_led': 'value'},
             ),
         }

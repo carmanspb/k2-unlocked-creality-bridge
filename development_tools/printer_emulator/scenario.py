@@ -16,7 +16,7 @@ MATERIALS=(('PLA','FF0000','Fixture PLA'),('PETG','00FF00','Fixture PETG'),
 
 
 STOCK_FANS = ('output_pin fan0', 'output_pin fan1', 'output_pin fan2')
-NATIVE_FANS = ('fan', 'temperature_fan chamber_exhaust_fans', 'fan_generic auxiliary_fan')
+NATIVE_FANS = ('fan', 'temperature_fan chamber_fan', 'fan_generic auxiliary_fan')
 STOCK_LED, NATIVE_LED = 'output_pin LED', 'output_pin chamber_led'
 
 
