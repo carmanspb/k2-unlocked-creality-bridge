@@ -337,7 +337,7 @@ func (t *cloudTransfers) transfer(ctx context.Context, job *cloudDownload) error
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := t.backend.startPrint(ctx, name, job.assignments); err != nil {
+		if err := t.backend.startPrint(ctx, name, job.assignments, false); err != nil {
 			return err
 		}
 	}

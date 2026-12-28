@@ -117,11 +117,11 @@ func printSourceID(tool int) string {
 	return fmt.Sprintf("T%d%c", tool/4+1, "ABCD"[tool%4])
 }
 
-func (m *moonraker) startPrint(ctx context.Context, name string, assignments []printAssignment) error {
+func (m *moonraker) startPrint(ctx context.Context, name string, assignments []printAssignment, calibrate bool) error {
 	if len(assignments) == 0 {
-		return m.startUnmappedPrint(ctx, name, false)
+		return m.startUnmappedPrint(ctx, name, calibrate)
 	}
-	return m.startMappedPrint(ctx, name, assignments, false, false)
+	return m.startMappedPrint(ctx, name, assignments, false, calibrate)
 }
 
 func (m *moonraker) startUnmappedPrint(ctx context.Context, name string, calibrate bool) error {
@@ -129,7 +129,7 @@ func (m *moonraker) startUnmappedPrint(ctx context.Context, name string, calibra
 		if err := m.requirePrintCalibration(ctx); err != nil {
 			return err
 		}
-		// LAN names have already passed relativeFile, including its control-character checks.
+		// LAN and Cloud local filenames have already passed relativeFile, including its control-character checks.
 		filename := strings.ReplaceAll(name, `"`, `\"`)
 		return m.script(ctx, fmt.Sprintf(`SDCARD_PRINT_FILE FILENAME="%s" CALIBRATE=1`, filename))
 	}

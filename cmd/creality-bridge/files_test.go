@@ -149,6 +149,17 @@ func TestCloudCatalogAndLocalPrint(t *testing.T) {
 			t.Fatalf("unsupported preparation reply=%s starts=%d", reply, starts)
 		}
 	}
+	// This backend has no virtual_sdcard.calibrate field. Never silently
+	// start without calibration or fall back to the stock preparation API.
+	d.cfg.Printer.Controls.PeripheralProfile = "native-k2"
+	for i, flag := range []string{"1", "2", "true", `"1"`} {
+		body := fmt.Sprintf(`{"method":"set","params":{"opGcodeFile":"printbox:/local/sub/bracket + lid.gcode","enableSelfTest":%s}}`, flag)
+		_, reply, attrs := d.dispatch(ctx, fmt.Sprintf("%s%d", requestPrefix, 501+i), false, []byte(body))
+		if string(reply) != `{"code":-1}` || len(attrs) != 0 || starts != 2 {
+			t.Fatalf("unsupported native calibration: %s, starts=%d", reply, starts)
+		}
+	}
+
 }
 
 func TestCloudLocalFileDeletion(t *testing.T) {

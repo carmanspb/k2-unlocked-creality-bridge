@@ -28,6 +28,10 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 			scripts = append(scripts, body.Script)
 			fmt.Fprint(w, `{"result":"ok"}`)
 		case "/printer/objects/query":
+			if r.URL.Query().Get("virtual_sdcard") == "calibrate" {
+				fmt.Fprint(w, `{"result":{"status":{"virtual_sdcard":{"calibrate":false}}}}`)
+				return
+			}
 			fmt.Fprint(w, `{"result":{"status":{"box":{
 				"api_version":1,"api_revision":6,"data_ready":true,"driver_ready":true,"runout_swap_enabled":true,
 				"boxes":[{"address":1,"online":true,"slots":[0,1,2,3]}],
@@ -85,5 +89,23 @@ func TestCloudLocalMappedPrint(t *testing.T) {
 	want := []string{`BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_START FILENAME="part.gcode" MAP=0:2,1:16`}
 	if !slices.Equal(scripts, want) {
 		t.Fatalf("Moonraker commands=%q want=%q", scripts, want)
+	}
+
+	d.cfg.Printer.Controls.PeripheralProfile = "native-k2"
+	for _, tc := range []struct {
+		id, options string
+		want        []string
+	}{
+		{"201", `"enableCfs":0`, []string{`SDCARD_PRINT_FILE FILENAME="part.gcode" CALIBRATE=1`}},
+		{"202", `"enableCfs":1,"filamentsList":[{"filamentId":"1","cId":"T1C"},{"filamentId":"2","cId":"R1A"}]`, []string{`BOX_PRINT_INFO FILENAME="part.gcode"`, `BOX_PRINT_START FILENAME="part.gcode" MAP=0:2,1:16 CALIBRATE=1`}},
+	} {
+		scripts = nil
+		body := []byte(`{"method":"set","params":{"opGcodeFile":"printbox:/mnt/UDISK/printer_data/gcodes/part.gcode","enableSelfTest":1,"printId":"fixture",` + tc.options + `}}`)
+		for range 2 {
+			_, reply, attrs := d.dispatch(t.Context(), requestPrefix+tc.id, false, body)
+			if string(reply) != `{"code":0}` || len(attrs) != 1 || string(attrs[0]) != `{"opGcodeFile":"printbox:/local/part.gcode","printId":"fixture"}` || !slices.Equal(scripts, tc.want) {
+				t.Fatalf("calibrated local start: reply=%s attrs=%s scripts=%q", reply, attrs, scripts)
+			}
+		}
 	}
 }

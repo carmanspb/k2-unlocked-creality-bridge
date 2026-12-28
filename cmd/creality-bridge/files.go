@@ -303,7 +303,10 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 			return reply, attrs, true
 		}
 		name, ok := localFile(raw, "printbox:")
-		id, assignments, optionsOK := printOptions(params, "opGcodeFile", d.cfg.Printer.Controls.NativeCFS, d.cfg.Printer.Controls.PeripheralProfile == "stock-k2")
+		controls := d.cfg.Printer.Controls
+		stock := controls.PeripheralProfile == "stock-k2"
+		native := controls.PeripheralProfile == "native-k2"
+		id, assignments, optionsOK := printOptions(params, "opGcodeFile", controls.NativeCFS, stock || native)
 		if !ok || !optionsOK {
 			return controlReply(false), nil, true
 		}
@@ -312,7 +315,7 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 		}
 		var reference string
 		_ = json.Unmarshal(raw, &reference)
-		appStart := d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" &&
+		appStart := stock &&
 			(len(params) > 1 || strings.HasPrefix(reference, "printbox:"+gcodeRoot))
 		if appStart {
 			_, err := d.backend.readPreparationOptions(ctx)
@@ -331,13 +334,14 @@ func (d *rpcDispatcher) fileRPC(ctx context.Context, method string, params map[s
 					return controlReply(false), nil, true
 				}
 			}
-		} else if d.cfg.Printer.Controls.PeripheralProfile == "stock-k2" && string(params["enableSelfTest"]) == "1" {
+		} else if stock && string(params["enableSelfTest"]) == "1" {
 			reply, _, _ := d.preparationOptions(ctx, map[string]json.RawMessage{"enableSelfTest": params["enableSelfTest"]})
 			if string(reply) != string(controlReply(true)) {
 				return controlReply(false), nil, true
 			}
 		}
-		if !d.actionResult(d.backend.startPrint(ctx, name, assignments)) {
+		calibrate := native && string(params["enableSelfTest"]) == "1"
+		if !d.actionResult(d.backend.startPrint(ctx, name, assignments, calibrate)) {
 			return controlReply(false), nil, true
 		}
 		if appStart {
