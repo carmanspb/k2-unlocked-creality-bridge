@@ -27,6 +27,8 @@ import (
 
 const maxPrintBytes int64 = 128 * 1024 * 1024
 
+var errUploadFileInUse = errors.New("Moonraker refused upload: file currently in use")
+
 var tkPrintFilename = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_. -]*\.gcode(?:\.gz)?$`)
 
 type cloudTransfers struct {
@@ -378,12 +380,41 @@ func (m *moonraker) uploadGcode(ctx context.Context, name string, data io.Reader
 	defer resp.Body.Close()
 	const limit = 64 * 1024
 	reply, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err == nil && len(reply) <= limit && resp.StatusCode == http.StatusForbidden && uploadFileInUse(reply) {
+		return errUploadFileInUse
+	}
 	var response struct{ Item struct{ Path, Root string } }
 	if err != nil || len(reply) > limit || resp.StatusCode < 200 || resp.StatusCode >= 300 ||
 		json.Unmarshal(reply, &response) != nil || response.Item.Path != name || response.Item.Root != "gcodes" {
 		return errors.New("Moonraker did not acknowledge the uploaded G-code")
 	}
 	return nil
+}
+
+// Moonraker rejects overwriting its loaded print before replacing the file.
+// Its Tornado upload handler can put the precise reason in the final traceback
+// line instead of the HTTP reason. Recognize only that known rejection, never
+// expose upstream diagnostic text or turn unrelated authorization into an
+// in-use error.
+func uploadFileInUse(reply []byte) bool {
+	var response struct {
+		Error struct {
+			Code               int
+			Message, Traceback string
+		}
+	}
+	if json.Unmarshal(reply, &response) != nil || response.Error.Code != http.StatusForbidden {
+		return false
+	}
+	if response.Error.Message == "File is loaded, upload not permitted" {
+		return true
+	}
+	if response.Error.Message != "Forbidden" {
+		return false
+	}
+	traceback := strings.TrimSpace(response.Error.Traceback)
+	lastLine := traceback[strings.LastIndexByte(traceback, '\n')+1:]
+	return lastLine == "tornado.web.HTTPError: HTTP 403: Forbidden (File is loaded, upload not permitted)"
 }
 
 func validTKPrintURL(source string) bool {
