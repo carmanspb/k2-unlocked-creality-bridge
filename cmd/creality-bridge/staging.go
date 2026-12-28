@@ -145,21 +145,48 @@ func stagingName(name string) bool {
 	return false
 }
 
+// capacityLocked uses the same conservative accounting for preflight and
+// admission. A snapshot does not promise space to a future transfer.
+func (s *transferStorage) capacityLocked(directory string) (int64, error) {
+	root := s.roots[filepath.Clean(directory)]
+	if root == nil {
+		return 0, errStagingBusy
+	}
+	free, err := s.available(root)
+	if err != nil {
+		return 0, err
+	}
+	keep := uint64(s.reserved) + stagingFreeBytes
+	if free <= keep {
+		return 0, nil
+	}
+	return int64(min(free-keep, uint64(s.limit-s.reserved))), nil
+}
+
+func (s *transferStorage) usableMiB(directory string, fileLimit int64) (int64, error) {
+	if s == nil {
+		return 0, errStagingBusy
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	capacity, err := s.capacityLocked(directory)
+	return min(capacity, fileLimit) / (1024 * 1024), err
+}
+
 func (s *transferStorage) reserve(directory string, amount int64) (func(), error) {
 	if s == nil {
 		return nil, errors.New("Bridge temporary storage is unavailable")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if amount <= 0 || amount > s.limit-s.reserved || s.roots[filepath.Clean(directory)] == nil {
+	if amount <= 0 || amount > s.limit-s.reserved {
 		return nil, errStagingBusy
 	}
-	available, err := s.available(s.roots[filepath.Clean(directory)])
+	available, err := s.capacityLocked(directory)
 	if err != nil {
 		return nil, err
 	}
-	// Conservative reservations include space promised to other transfers.
-	if available < uint64(s.reserved+amount)+stagingFreeBytes {
+	if available < amount {
 		return nil, errStagingBusy
 	}
 	s.reserved += amount

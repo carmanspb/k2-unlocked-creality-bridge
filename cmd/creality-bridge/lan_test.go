@@ -553,6 +553,11 @@ func testLANAgainstPrinterEmulator(t *testing.T, profile, commands, cfs string) 
 			expectControl("deleteActiveGcode", `"errcode":403`)
 		}
 	}
+	send("space")
+	var space struct{ SpaceInfo struct{ CanUseSize *int64 } }
+	if err := json.Unmarshal(read(), &space); err != nil || space.SpaceInfo.CanUseSize == nil || *space.SpaceInfo.CanUseSize < 0 || *space.SpaceInfo.CanUseSize > 512 {
+		t.Fatalf("invalid LAN spaceInfo: %+v, %v", space, err)
+	}
 	_ = cmd.Process.Kill()
 	l.requestStatusRefresh(false)
 	assertEqualJSON(fixture["unavailable"], read())

@@ -124,6 +124,13 @@ func (d *rpcDispatcher) execute(ctx context.Context, method string, params map[s
 		return d.timelapsePage(ctx, params), nil
 	}
 	if method == "get" {
+		if len(params) == 1 && string(params["spaceInfo"]) == "1" {
+			size, err := d.backend.storage.usableMiB(d.backend.temporaryDirectory, maxPrintBytes)
+			if err != nil {
+				return controlReply(false), nil
+			}
+			return rpcDataReply(map[string]any{"canUseSize": size}), nil
+		}
 		return d.readRPC(ctx, params), nil
 	}
 	if reply, publications, handled := d.preparationOptions(ctx, params); handled {
