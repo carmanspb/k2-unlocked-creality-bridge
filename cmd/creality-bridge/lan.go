@@ -238,6 +238,10 @@ func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := l.backend.uploadGcode(ctx, name, file, size); err != nil {
+		if errors.Is(err, errUploadFileInUse) {
+			http.Error(w, "File is currently in use. Finish or cancel the print, or upload under a different filename.", http.StatusConflict)
+			return
+		}
 		http.Error(w, "Moonraker did not accept the upload", http.StatusBadGateway)
 		return
 	}
