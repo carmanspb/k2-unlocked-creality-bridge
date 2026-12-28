@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -240,6 +241,13 @@ func (l *lanService) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Moonraker did not accept the upload", http.StatusBadGateway)
 		return
 	}
+	// Creality Print checks for OK, then parses the same body as JSON.
+	// Other LAN clients may require the original two-byte response.
+	if strings.HasPrefix(r.UserAgent(), "CrealityPrint/") {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"code":0,"message":"OK"}`)
+		return
+	}
 	_, _ = io.WriteString(w, "OK")
 }
 
@@ -248,13 +256,26 @@ type lanRequest struct {
 	Params map[string]json.RawMessage
 }
 
+// Creality Print's embedded submission window sends a literal null origin.
+// The product token distinguishes it from ordinary sandboxed browser pages.
+// This is a compatibility check, not authentication. LAN access requires a trusted network.
+var crealitySlicerAgent = regexp.MustCompile(`^Creality-Slicer/v[0-9]+(\.[0-9]+){2,3}( |$)`)
+
+func allowLANWebSocketOrigin(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true
+	}
+	return len(origins) == 1 && origins[0] == "null" &&
+		len(r.Header.Values("User-Agent")) == 1 && crealitySlicerAgent.MatchString(r.UserAgent())
+}
+
 func (l *lanService) websocket(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
-	// Native Creality Print proxies this connection without a browser Origin.
-	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "" }}
+	upgrader := websocket.Upgrader{CheckOrigin: allowLANWebSocketOrigin}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
