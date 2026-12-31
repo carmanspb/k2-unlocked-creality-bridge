@@ -106,8 +106,12 @@ func (l *lanService) identity() map[string]any {
 	info := map[string]any{
 		"model": l.cfg.ModelCode(), "mac": strings.ToUpper(l.cfg.Printer.MAC),
 		"hostname": "K2 Unlocked", "modelVersion": l.cfg.Printer.FirmwareVersion,
+		"video": 0,
 	}
 	if l.cfg.LAN.Camera {
+		// Creality Print's LAN submission dialog checks video before
+		// selecting the WebRTC transport advertised by webrtcSupport.
+		info["video"] = 1
 		info["webrtcSupport"] = 1
 	}
 	return info

@@ -43,6 +43,81 @@ func TestLANDiscoveryOnlyServesIdentity(t *testing.T) {
 	}
 }
 
+func TestLANCameraAdvertisement(t *testing.T) {
+	// Creality Print's Device view uses webrtcSupport. The Send to LAN
+	// Printer dialog also requires the video field before it opens a peer.
+	for _, tc := range []struct {
+		name      string
+		lan       registration.LANConfig
+		port      int
+		wantVideo int
+	}{
+		{"enabled", registration.LANConfig{Camera: true}, 1984, 1},
+		{"disabled", registration.LANConfig{}, 1984, 0},
+		{"no camera", registration.LANConfig{}, 0, 0},
+		{"discovery only", registration.LANConfig{DiscoveryOnly: true}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend, err := newMoonraker("http://backend.example.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			service := &lanService{
+				ctx: context.Background(),
+				cfg: registration.Config{
+					LAN: tc.lan,
+					Printer: registration.PrinterConfig{
+						Model: "K2 Plus", MAC: "020000000008", CameraPort: tc.port,
+					},
+				},
+				backend: backend,
+			}
+			checkCamera := func(identity map[string]any) {
+				t.Helper()
+				if identity["video"] != float64(tc.wantVideo) {
+					t.Errorf("camera presence = %v, want %d", identity["video"], tc.wantVideo)
+				}
+				if tc.wantVideo == 1 {
+					if identity["webrtcSupport"] != float64(1) {
+						t.Errorf("WebRTC support = %v, want 1", identity["webrtcSupport"])
+					}
+				} else if _, ok := identity["webrtcSupport"]; ok {
+					t.Errorf("disabled camera unexpectedly advertised WebRTC support")
+				}
+			}
+
+			response := httptest.NewRecorder()
+			service.httpHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/info", nil))
+			var identity map[string]any
+			if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &identity) != nil {
+				t.Fatalf("invalid LAN identity response: %d", response.Code)
+			}
+			checkCamera(identity)
+
+			// The real print submission WebSocket also receives identity
+			// before any status request. Discovery-only doesn't serve it.
+			if tc.lan.DiscoveryOnly {
+				return
+			}
+			server := httptest.NewServer(http.HandlerFunc(service.websocket))
+			defer server.Close()
+			conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), http.Header{
+				"Origin": {"null"}, "User-Agent": {submissionAgent},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			identity = nil
+			if err := conn.ReadJSON(&identity); err != nil {
+				t.Fatal(err)
+			}
+			checkCamera(identity)
+		})
+	}
+}
+
 func TestLANReadOnlyRejectsMutations(t *testing.T) {
 	service := &lanService{
 		cfg: registration.Config{LAN: registration.LANConfig{ReadOnly: true}},

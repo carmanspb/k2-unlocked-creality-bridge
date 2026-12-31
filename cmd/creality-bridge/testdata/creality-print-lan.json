@@ -1,5 +1,5 @@
 {
-  "info": {"model":"F008","mac":"020000000008","hostname":"K2 Unlocked","modelVersion":"1.1.3.13"},
+  "info": {"model":"F008","mac":"020000000008","hostname":"K2 Unlocked","modelVersion":"1.1.3.13","video":0},
   "init": {"method":"get","params":{"reqGcodeFile":1,"reqGcodeList":1,"reqMaterials":1,"boxsInfo":1,"boxConfig":1,"getToken":1}},
   "space": {"method":"get","params":{"spaceInfo":1}},
   "cfs": {"method":"get","params":{"boxsInfo":1}},
