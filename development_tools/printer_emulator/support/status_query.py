@@ -55,7 +55,11 @@ def valid_status_query(params):
                               CFS_FIELDS+',runout_swap_enabled', CFS_FIELDS+',runout_swap_enabled,operation',
                               CFS_FIELDS+',runout_swap_enabled,operation,filament_detected,cloud_cfs_settings', CFS_RFID_FIELDS,
                               CFS_FIELDS+',runout_swap_enabled,operation,filament_detected,'+CFS_RFID_FIELDS, AUTO_FIELDS+',runout_swap_enabled',
-                              CFS_FIELDS+',runout_swap_enabled,print_mapping_version,print_info'):
+                              CFS_FIELDS+',runout_swap_enabled,print_mapping_version,print_info',
+                              CFS_FIELDS+',runout_swap_enabled,runout',
+                              CFS_FIELDS+',runout_swap_enabled,runout,operation,filament_detected,cloud_cfs_settings',
+                              CFS_FIELDS+',runout_swap_enabled,runout,operation,filament_detected,'+CFS_RFID_FIELDS,
+                              CFS_FIELDS+',runout_swap_enabled,runout,print_mapping_version,print_info'):
                 return False
             continue
         if name in JOB_QUERY:

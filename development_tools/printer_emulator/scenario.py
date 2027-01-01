@@ -209,7 +209,7 @@ class PrinterScenario(PCSimulatorTransport):
             for spool,slot in zip(self.spools,box['slots']):
                 slot.update(present=spool['present'],loaded=spool['selected'],material=spool['material'],
                     color=spool['color'],brand=self.material_details.get('T1'+'ABCD'[slot['index']], {}).get('brand', 'PC fixture'),name=spool['name'],rfid_percent=spool['percent'],
-                    rfid_refresh_active=self.rfid_deadlines.get('T1'+'ABCD'[slot['index']], 0) > self.elapsed,
+                    rfid_reading=self.rfid_deadlines.get('T1'+'ABCD'[slot['index']], 0) > self.elapsed,
                     cloud_compatibility=dict(rfid='', rfidState=1 if spool['present'] else 2,
                                              editStatus=int(spool['present']), state=0, scrap=0))
             box['slots'][4].update(material=self.external_spool['material'],color=self.external_spool['color'],

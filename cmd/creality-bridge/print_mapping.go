@@ -160,7 +160,7 @@ func (m *moonraker) startMappedPrint(ctx context.Context, name string, assignmen
 	if err != nil {
 		return err
 	}
-	if _, err := box.inventory(""); err != nil {
+	if _, err := box.inventory("", false); err != nil {
 		return err
 	}
 	destinations := make(map[string]int)
