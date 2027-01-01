@@ -96,13 +96,13 @@ func TestNativeCFSInventoryAndSettingsRPC(t *testing.T) {
 func TestNativeCFSSnapshotRejectsNotReady(t *testing.T) {
 	refill := false
 	box := nativeCFS{Version: 1, Revision: 6, DriverReady: true, Refill: &refill}
-	if _, err := box.inventory(""); err == nil {
+	if _, err := box.inventory("", false); err == nil {
 		t.Fatal("accepted stale CFS inventory")
 	}
 	box.DataReady = true
 	index := 0
 	box.Slots = []nativeCFSSlot{{Index: &index, External: true, Present: &refill}}
-	inventory, err := box.inventory("")
+	inventory, err := box.inventory("", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestNativeCFSInventoryOrdersBoxesByAddress(t *testing.T) {
 	for index := range 8 {
 		status.Slots = append(status.Slots, nativeCFSSlot{Index: &index})
 	}
-	inventory, err := status.inventory("")
+	inventory, err := status.inventory("", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestExternalSpoolPreservesExplicitAttachment(t *testing.T) {
 	inventory, err := (nativeCFS{
 		Version: 1, Revision: 6, DataReady: true, DriverReady: true,
 		Refill: &attached, LoadedSlot: &index, Slots: []nativeCFSSlot{slot},
-	}).inventory("MF003")
+	}).inventory("MF003", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,5 +264,103 @@ func TestPCCFSInventoryReplay(t *testing.T) {
 	if err != nil || json.Unmarshal(boxes, &actual) != nil || fixture.PeriodicAttributes["boxsInfo"] == nil ||
 		!reflect.DeepEqual(actual, fixture.PeriodicAttributes["boxsInfo"]) {
 		t.Fatalf("periodic boxsInfo returned %s, want %v", boxes, fixture.PeriodicAttributes["boxsInfo"])
+	}
+}
+
+// Native box._runout_status and box._slot_status fields from the merged
+// Klipper contract; synthetic spool profiles replace owner-specific values.
+func TestNativeActiveRefillAndRFIDRPC(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, chain, expected string
+	}{
+		{"printing", "printing", `[3,1]`, `[["PLA","#FF3366FF",["T1A","T1D","T1B"],"PLA"]]`},
+		{"paused", "paused", `[3,1]`, `[["PLA","#FF3366FF",["T1A","T1D","T1B"],"PLA"]]`},
+		{"idle", "standby", `[3,1]`, `[]`},
+		{"duplicate", "printing", `[3,3]`, `[]`},
+		{"external", "printing", `[4]`, `[]`},
+		{"source in chain", "printing", `[0]`, `[]`},
+		{"wrong material", "printing", `[3,2]`, `[]`},
+		{"empty", "printing", `[]`, `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/printer/objects/query" || (r.URL.Query().Get("box") != nativeCFSFields && r.URL.Query().Get("box") != nativeCFSFields+",operation,filament_detected,"+nativeRFIDFields) {
+					t.Errorf("unexpected inventory request %s", r.URL)
+				}
+				fmt.Fprintf(w, `{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":%q,"filename":"fixture.gcode","print_duration":40},"virtual_sdcard":{"progress":0.2},"extruder":{"temperature":210,"target":210},"heater_bed":{"temperature":60,"target":60},"box":{
+				"api_version":1,"api_revision":7,"data_ready":true,"driver_ready":true,
+				"loaded_slot":-1,"runout_swap_enabled":true,"runout":{"loaded_slot":0,"chain":%s,"leftover_mm":1400},
+				"boxes":[{"address":1,"online":true,"slots":[0,1,2,3]}],
+				"slots":[{"index":0,"present":false,"material":"","color":"","rfid_reading":false,"rfid_refresh_active":true},
+				{"index":1,"present":true,"material":"PLA","color":"#3366ff","rfid_percent":null,"rfid_reading":true,"rfid_refresh_active":false},
+				{"index":2,"present":true,"material":"PETG","color":"#ff0000","rfid_percent":20,"rfid_refresh_active":true},
+				{"index":3,"present":true,"material":"PLA","color":"#3366ff","rfid_percent":null,"rfid_reading":false},
+				{"index":4,"external":true,"present":true}]}}}}`, tc.state, tc.chain)
+			}))
+			defer server.Close()
+			backend, err := newMoonraker(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &rpcDispatcher{backend: backend, cfg: registration.Config{Printer: registration.PrinterConfig{
+				Controls: registration.ControlConfig{NativeCFS: true},
+			}}}
+			_, reply, _ := d.dispatch(context.Background(), requestPrefix+"1", false, []byte(`{"method":"get","params":{"cfsList":1}}`))
+			var data struct {
+				Code   *int
+				Groups json.RawMessage                       `json:"same_material"`
+				Boxes  []struct{ PortList []map[string]any } `json:"cfsList"`
+			}
+			if json.Unmarshal(reply, &data) != nil || data.Code == nil || *data.Code != 0 || string(data.Groups) != tc.expected || len(data.Boxes) != 1 {
+				t.Fatalf("unexpected reply: %s", reply)
+			}
+			ports := data.Boxes[0].PortList
+			if ports[0]["attach"] != false || ports[0]["state"] != float64(0) || ports[1]["state"] != float64(1) || ports[2]["state"] != float64(1) || ports[3]["state"] != float64(0) {
+				t.Fatalf("incorrect attachment/RFID status: %v", ports)
+			}
+			periodic, _, err := snapshot(context.Background(), backend, "", d.cfg.Printer.Controls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups, err := json.Marshal(periodic["same_material"])
+			if err != nil || string(groups) != tc.expected {
+				t.Fatalf("periodic groups %s, error %v", groups, err)
+			}
+		})
+	}
+}
+
+func TestNativeRunoutCapturedStatusReplay(t *testing.T) {
+	// Reduced from a real revision-7 printing snapshot: source inlet 1
+	// already empty, candidate 3 present, chain [3], 688 mm of tail.
+	// No printer identity, filename, user profile names or private details.
+	const payload = `{"api_version":1,"api_revision":7,"data_ready":true,"driver_ready":true,
+	"loaded_slot":1,"runout_swap_enabled":true,"runout":{"loaded_slot":1,"chain":[3],"leftover_mm":688},
+	"boxes":[{"address":1,"online":true,"slots":[0,1,2,3]}],"slots":[
+	{"index":0,"present":true,"material":"PLA","color":"#FCE300","rfid_percent":32,"rfid_reading":false},
+	{"index":1,"present":false,"material":"PLA","color":"#C12E1F","rfid_percent":null,"rfid_reading":false},
+	{"index":2,"present":true,"material":"PLA","color":"#4C8D2B","rfid_percent":68,"rfid_reading":false},
+	{"index":3,"present":true,"material":"PLA","color":"#C12E1F","rfid_percent":100,"rfid_reading":false},
+	{"index":4,"external":true,"present":true,"material":"PLA","color":"#9D432C","rfid_percent":null,"rfid_reading":false}]}`
+	var native nativeCFS
+	if err := json.Unmarshal([]byte(payload), &native); err != nil {
+		t.Fatal(err)
+	}
+	for _, refilled := range []bool{false, true} {
+		if refilled {
+			// Refilled inlet now has a different profile; the chain still
+			// describes the outgoing filament, not the replacement at inlet 1.
+			present := true
+			native.Slots[1].Present = &present
+			native.Slots[1].Material, native.Slots[1].Color = "PETG", "#112233"
+		}
+		inventory, err := native.inventory("", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups, err := json.Marshal(inventory["same_material"])
+		if err != nil || string(groups) != `[["PLA","#FFC12E1F",["T1B","T1D"],"PLA"]]` {
+			t.Fatalf("refilled=%t: groups %s, error %v", refilled, groups, err)
+		}
 	}
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/carmanspb/k2-unlocked-creality-bridge/internal/registration"
 )
 
-const nativeCFSFields = "api_version,api_revision,data_ready,driver_ready,boxes,slots,loaded_slot,runout_swap_enabled"
+const nativeCFSFields = "api_version,api_revision,data_ready,driver_ready,boxes,slots,loaded_slot,runout_swap_enabled,runout"
 
 type nativeCFS struct {
 	Version     int   `json:"api_version"`
@@ -25,6 +25,12 @@ type nativeCFS struct {
 	LoadedSlot  *int  `json:"loaded_slot"`
 	Boxes       []nativeCFSBox
 	Slots       []nativeCFSSlot
+	Runout      *nativeCFSRunout
+}
+
+type nativeCFSRunout struct {
+	LoadedSlot *int `json:"loaded_slot"`
+	Chain      []int
 }
 
 type nativeCFSBox struct {
@@ -51,6 +57,7 @@ type nativeCFSSlot struct {
 	Color             string
 	TargetTemperature *int     `json:"target_temp"`
 	RFIDPercent       *float64 `json:"rfid_percent"`
+	RFIDReading       *bool    `json:"rfid_reading"`
 	RFIDRefreshActive *bool    `json:"rfid_refresh_active"`
 	Compatibility     *struct {
 		RFID                                string
@@ -61,14 +68,17 @@ type nativeCFSSlot struct {
 }
 
 func (m *moonraker) cfsInventory(ctx context.Context, model string) (map[string]any, error) {
-	var status struct{ Box nativeCFS }
-	if err := m.query(ctx, url.Values{"box": {nativeCFSFields}}, &status); err != nil {
+	var status struct {
+		Box        nativeCFS
+		PrintStats struct{ State string } `json:"print_stats"`
+	}
+	if err := m.query(ctx, url.Values{"box": {nativeCFSFields}, "print_stats": {"state"}}, &status); err != nil {
 		return nil, err
 	}
-	return status.Box.inventory(model)
+	return status.Box.inventory(model, status.PrintStats.State == "printing" || status.PrintStats.State == "paused")
 }
 
-func (c nativeCFS) inventory(model string) (map[string]any, error) {
+func (c nativeCFS) inventory(model string, printActive bool) (map[string]any, error) {
 	invalid := errors.New("native CFS status is unavailable or incompatible")
 	if c.Version != 1 || c.Revision < 6 || !c.DataReady || !c.DriverReady || c.Refill == nil ||
 		len(c.Boxes) > 4 || len(c.Slots) > 17 {
@@ -150,7 +160,11 @@ func (c nativeCFS) inventory(model string) (map[string]any, error) {
 		refill = 1
 	}
 	// Determine refill eligibility from the measured levels before formatting them.
-	groups := refillGroups(boxes)
+	var runout *nativeCFSRunout
+	if printActive {
+		runout = c.Runout
+	}
+	groups := refillGroups(boxes, runout)
 	for _, box := range boxes {
 		for _, port := range box["portList"].([]map[string]any) {
 			formatFilamentProgress(port)
@@ -175,12 +189,16 @@ func cfsWireDecimal(value float64) float64 {
 	return rounded
 }
 
-func refillGroups(boxes []map[string]any) [][]any {
+func refillGroups(boxes []map[string]any, runout *nativeCFSRunout) [][]any {
 	type materialKey struct{ material, color string }
 	slots := make(map[materialKey][]string)
 	var order []materialKey
+	physicalPorts := make(map[int]map[string]any)
 	for _, box := range boxes {
 		for _, port := range box["portList"].([]map[string]any) {
+			id := port["cId"].(string)
+			index := int(id[1]-'1')*4 + int(id[2]-'A')
+			physicalPorts[index] = port
 			material, _ := port["filamentType"].(string)
 			color, _ := port["filamentsColor"].(string)
 			level, _ := port["filamentProgress"].(float64)
@@ -192,6 +210,38 @@ func refillGroups(boxes []map[string]any) [][]any {
 				order = append(order, key)
 			}
 			slots[key] = append(slots[key], port["cId"].(string))
+		}
+	}
+	// The outgoing inlet can already be empty or refilled. Only Klipper
+	// knows the material still in the print path and its replacement order.
+	// The existing positional wire row has no independent source profile,
+	// so derive its material/color from validated, live candidate slots.
+	if runout != nil && runout.LoadedSlot != nil && len(runout.Chain) > 0 {
+		source := physicalPorts[*runout.LoadedSlot]
+		if source != nil {
+			seen := map[int]bool{*runout.LoadedSlot: true}
+			chain := []string{source["cId"].(string)}
+			var key materialKey
+			valid := true
+			for _, index := range runout.Chain {
+				candidate := physicalPorts[index]
+				material, _ := candidate["filamentType"].(string)
+				color, _ := candidate["filamentsColor"].(string)
+				candidateKey := materialKey{material, color}
+				if seen[index] || candidate["attach"] != true || material == "" || color == "" || (len(chain) > 1 && candidateKey != key) {
+					valid = false
+					break
+				}
+				seen[index] = true
+				key = candidateKey
+				chain = append(chain, candidate["cId"].(string))
+			}
+			if valid {
+				if slots[key] == nil {
+					order = append(order, key)
+				}
+				slots[key] = chain
+			}
 		}
 	}
 	groups := make([][]any, 0, len(order))
@@ -296,9 +346,13 @@ func (c nativeCFS) port(id string, slot nativeCFSSlot) map[string]any {
 	}) == -1 {
 		port["filamentsColor"] = "#FF" + color
 	}
-	if !slot.External && slot.RFIDRefreshActive != nil {
+	rfidReading := slot.RFIDReading
+	if rfidReading == nil {
+		rfidReading = slot.RFIDRefreshActive
+	}
+	if !slot.External && rfidReading != nil {
 		port["state"] = 0
-		if *slot.RFIDRefreshActive {
+		if *rfidReading {
 			port["state"] = 1
 		}
 	}

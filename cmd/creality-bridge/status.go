@@ -274,7 +274,7 @@ func snapshot(ctx context.Context, backend *moonraker, chamber string, controls 
 					attributes["materialDetector1"] = 0
 				}
 			}
-			if inventory, err := box.inventory(controls.CFSModel); err == nil {
+			if inventory, err := box.inventory(controls.CFSModel, status.PrintStats.State == "printing" || status.PrintStats.State == "paused"); err == nil {
 				attributes["feedState"] = 0
 				if box.Operation != nil {
 					var operation struct {

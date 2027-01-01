@@ -40,7 +40,7 @@ class PCSimulatorTransport:
                             'info': {'current_layer': None, 'total_layer': None}},
             'virtual_sdcard': {'progress': 0.0},
             'box': {'api_version': 1, 'api_revision': 6, 'data_ready': True,
-                    'driver_ready': True, 'loaded_slot': -1, 'runout_swap_enabled': False,
+                    'driver_ready': True, 'loaded_slot': -1, 'runout_swap_enabled': False, 'runout': None,
                     'boxes': [{'address': 1, 'online': True, 'slots': [0, 1, 2, 3],
                                'temp_c': 30.0, 'humidity_pct': 45}],
                     'slots': [self._slot(i) for i in range(5)]},

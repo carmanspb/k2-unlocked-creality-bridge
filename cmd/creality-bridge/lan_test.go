@@ -258,7 +258,7 @@ func TestLANShowsLoadedFilament(t *testing.T) {
 			for _, index := range []int{0, 1, 2, 3, 16} {
 				native.Slots = append(native.Slots, nativeCFSSlot{Index: &index, External: index == 16})
 			}
-			inventory, err := native.inventory("")
+			inventory, err := native.inventory("", false)
 			if err != nil {
 				t.Fatal(err)
 			}
